@@ -64,10 +64,7 @@ fn apply_build_requests(
     }
 }
 
-pub fn apply_build_request(
-    map: &mut MapResource,
-    request: BuildRequested,
-) -> Option<TileChanged> {
+pub fn apply_build_request(map: &mut MapResource, request: BuildRequested) -> Option<TileChanged> {
     let tile = map.get_mut(request.position)?;
     let before = *tile;
     let mut after = before;

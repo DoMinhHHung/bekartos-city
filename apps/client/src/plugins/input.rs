@@ -1,8 +1,4 @@
-use bevy::{
-    input::touch::Touches,
-    prelude::*,
-    window::PrimaryWindow,
-};
+use bevy::{input::touch::Touches, prelude::*, window::PrimaryWindow};
 use game_shared::{BuildKind, BuildRequested, MapResource, TileCoord, ZoneKind};
 use simulation::SimulationSet;
 
@@ -56,8 +52,7 @@ fn send_pointer_build_requests(
 
     if mouse_buttons.just_pressed(MouseButton::Left)
         && let Some(cursor_position) = window.cursor_position()
-        && let Some(position) =
-            screen_to_tile(camera, camera_transform, cursor_position, &map)
+        && let Some(position) = screen_to_tile(camera, camera_transform, cursor_position, &map)
     {
         requests.write(BuildRequested {
             position,
@@ -66,9 +61,7 @@ fn send_pointer_build_requests(
     }
 
     for touch in touches.iter_just_pressed() {
-        if let Some(position) =
-            screen_to_tile(camera, camera_transform, touch.position(), &map)
-        {
+        if let Some(position) = screen_to_tile(camera, camera_transform, touch.position(), &map) {
             requests.write(BuildRequested {
                 position,
                 kind: active_tool.0,

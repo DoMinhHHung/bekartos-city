@@ -63,8 +63,7 @@ fn sync_tile_visuals(
     map: Res<MapResource>,
     mut visuals: Query<(&TileVisual, &mut Sprite)>,
 ) {
-    let changed_positions: HashSet<_> =
-        changes.read().map(|change| change.position).collect();
+    let changed_positions: HashSet<_> = changes.read().map(|change| change.position).collect();
 
     if changed_positions.is_empty() {
         return;

@@ -115,10 +115,8 @@ impl MapResource {
     pub fn tile_center(&self, position: TileCoord) -> Option<Vec2> {
         self.index_of(position)?;
 
-        let x = (position.x as f32 + 0.5 - self.width_tiles as f32 * 0.5)
-            * self.tile_size_meters;
-        let y = (position.y as f32 + 0.5 - self.height_tiles as f32 * 0.5)
-            * self.tile_size_meters;
+        let x = (position.x as f32 + 0.5 - self.width_tiles as f32 * 0.5) * self.tile_size_meters;
+        let y = (position.y as f32 + 0.5 - self.height_tiles as f32 * 0.5) * self.tile_size_meters;
 
         Some(Vec2::new(x, y))
     }
