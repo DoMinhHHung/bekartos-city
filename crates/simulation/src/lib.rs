@@ -1,6 +1,6 @@
 use bevy_app::{App, FixedUpdate, Plugin, Startup, Update};
 use bevy_ecs::{
-    prelude::{MessageReader, MessageWriter, Res, ResMut, SystemSet},
+    prelude::{MessageReader, MessageWriter, Res, ResMut, Resource, SystemSet},
     schedule::IntoScheduleConfigs,
 };
 use bevy_time::{Fixed, Time};
@@ -20,6 +20,17 @@ pub enum SimulationStartupSet {
     InitializeWorld,
 }
 
+/// Locked simulation clock policy after Startup.
+///
+/// `AppConfig.simulation_tick_hz` is read once when the fixed clock is configured.
+/// Changing `AppConfig` afterward does not update Bevy's fixed timestep or this policy;
+/// the simulation clock is intentionally immutable after startup.
+#[derive(Resource, Clone, Copy, Debug)]
+struct SimulationClockState {
+    /// When false, FixedUpdate may still run at the fallback rate but game time stays frozen.
+    advances_game_time: bool,
+}
+
 pub struct SimulationPlugin;
 
 impl Plugin for SimulationPlugin {
@@ -29,6 +40,9 @@ impl Plugin for SimulationPlugin {
             .init_resource::<RoadGraph>()
             .init_resource::<CityBudget>()
             .init_resource::<TimeResource>()
+            .insert_resource(SimulationClockState {
+                advances_game_time: true,
+            })
             .add_message::<BuildRequested>()
             .add_message::<RoadSegmentRequested>()
             .add_message::<RoadSegmentRemovalRequested>()
@@ -62,13 +76,26 @@ impl Plugin for SimulationPlugin {
     }
 }
 
-/// Applies the configured simulation tick rate to Bevy's fixed clock.
+/// Applies `AppConfig.simulation_tick_hz` to Bevy's fixed clock exactly once at Startup.
 ///
-/// Uses [`AppConfig::effective_simulation_tick_hz`] so invalid rates never reach
-/// the scheduler. Runs at Startup so a custom `AppConfig` inserted before the
-/// plugin still controls the fixed timestep.
-fn configure_fixed_timestep(mut fixed: ResMut<Time<Fixed>>, config: Res<AppConfig>) {
-    *fixed = Time::<Fixed>::from_hz(config.effective_simulation_tick_hz());
+/// The effective rate is locked into [`Time<Fixed>`] and [`SimulationClockState`].
+/// Later mutations of `AppConfig` are ignored for both schedule cadence and game time.
+fn configure_fixed_timestep(
+    mut fixed: ResMut<Time<Fixed>>,
+    mut clock: ResMut<SimulationClockState>,
+    config: Res<AppConfig>,
+) {
+    let valid = config.has_valid_simulation_tick_hz();
+    let hz = config.effective_simulation_tick_hz();
+    if !valid {
+        // One-shot warning at configuration time; never spam FixedUpdate.
+        eprintln!(
+            "warning: invalid AppConfig.simulation_tick_hz={}; using default {} Hz for the fixed clock and freezing game time",
+            config.simulation_tick_hz, hz
+        );
+    }
+    *fixed = Time::<Fixed>::from_hz(hz);
+    clock.advances_game_time = valid;
 }
 
 fn initialize_map(mut map: ResMut<MapResource>, config: Res<AppConfig>) {
@@ -325,24 +352,31 @@ fn segment_positions(start: TileCoord, end: TileCoord) -> Vec<TileCoord> {
     }
 }
 
-fn advance_simulation_time(mut game_time: ResMut<TimeResource>, config: Res<AppConfig>) {
-    // Invalid rates do not advance game time; the fixed clock still runs at the
-    // substituted effective rate for schedule cadence only.
-    if game_time.paused || !config.has_valid_simulation_tick_hz() {
+fn advance_simulation_time(
+    mut game_time: ResMut<TimeResource>,
+    fixed: Res<Time<Fixed>>,
+    clock: Res<SimulationClockState>,
+) {
+    // Invalid startup config freezes game time while the fixed schedule may still run
+    // at the fallback rate. Step length always comes from Time<Fixed>, not AppConfig.
+    if game_time.paused || !clock.advances_game_time {
         return;
     }
     game_time.tick = game_time.tick.saturating_add(1);
-    game_time.game_seconds +=
-        (1.0 / config.simulation_tick_hz) * f64::from(game_time.speed_multiplier);
+    game_time.game_seconds += fixed.delta_secs_f64() * f64::from(game_time.speed_multiplier);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy_app::App;
+    use bevy_time::{TimePlugin, TimeUpdateStrategy};
     use game_shared::{
         AppConfig, DEFAULT_CITY_BUDGET_MINOR_UNITS, DEFAULT_SIMULATION_TICK_HZ,
-        ROAD_COST_PER_TILE_MINOR_UNITS, RoadType, TileCoord, TimeResource, ZoneKind,
+        MAX_SIMULATION_TICK_HZ, MIN_SIMULATION_TICK_HZ, ROAD_COST_PER_TILE_MINOR_UNITS, RoadType,
+        TileCoord, TimeResource, ZoneKind,
     };
+    use std::time::Duration;
 
     fn test_map() -> MapResource {
         MapResource::from_config(&AppConfig {
@@ -507,64 +541,111 @@ mod tests {
     }
 
     #[test]
-    fn effective_simulation_tick_hz_rejects_invalid_rates() {
-        let valid = AppConfig {
-            simulation_tick_hz: 20.0,
-            ..AppConfig::default()
-        };
-        assert!(valid.has_valid_simulation_tick_hz());
-        assert_eq!(valid.effective_simulation_tick_hz(), 20.0);
+    fn explicit_clear_removes_zone_while_road_removal_keeps_it() {
+        let mut map = test_map();
+        let mut roads = RoadGraph::default();
+        let mut budget = CityBudget::default();
+        let road_start = TileCoord { x: 2, y: 3 };
+        let road_end = TileCoord { x: 6, y: 3 };
+        let zone_position = TileCoord { x: 4, y: 4 };
 
-        for invalid in [0.0, -1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        apply_road_segment(
+            &mut map,
+            &mut roads,
+            &mut budget,
+            RoadSegmentRequested {
+                start: road_start,
+                end: road_end,
+                road_type: RoadType::Local,
+            },
+        )
+        .expect("road should build");
+
+        apply_build_request(
+            &mut map,
+            &mut roads,
+            BuildRequested {
+                position: zone_position,
+                kind: BuildKind::Zone(ZoneKind::Industrial),
+            },
+        )
+        .expect("zone should place");
+
+        let cleared = apply_build_request(
+            &mut map,
+            &mut roads,
+            BuildRequested {
+                position: zone_position,
+                kind: BuildKind::Clear,
+            },
+        )
+        .expect("zone clear should succeed");
+        assert_eq!(cleared.len(), 1);
+        assert_eq!(cleared[0].after.zone, ZoneKind::None);
+        assert_eq!(
+            map.get(zone_position).map(|t| t.zone),
+            Some(ZoneKind::None)
+        );
+
+        apply_build_request(
+            &mut map,
+            &mut roads,
+            BuildRequested {
+                position: zone_position,
+                kind: BuildKind::Zone(ZoneKind::Industrial),
+            },
+        )
+        .expect("zone should re-place while road exists");
+
+        roads
+            .remove_segment(&mut map, road_start, road_end)
+            .expect("road removal");
+        assert!(!roads.has_road_frontage(zone_position));
+        assert_eq!(
+            map.get(zone_position).map(|t| t.zone),
+            Some(ZoneKind::Industrial)
+        );
+    }
+
+    #[test]
+    fn tick_rate_bounds_reject_sub_min_super_max_and_non_finite() {
+        let boundary_ok = [
+            MIN_SIMULATION_TICK_HZ,
+            DEFAULT_SIMULATION_TICK_HZ,
+            MAX_SIMULATION_TICK_HZ,
+        ];
+        for hz in boundary_ok {
             let config = AppConfig {
-                simulation_tick_hz: invalid,
+                simulation_tick_hz: hz,
                 ..AppConfig::default()
             };
-            assert!(!config.has_valid_simulation_tick_hz());
+            assert!(config.has_valid_simulation_tick_hz());
+            assert_eq!(config.effective_simulation_tick_hz(), hz);
+        }
+
+        let invalid = [
+            0.0,
+            -1.0,
+            MIN_SIMULATION_TICK_HZ - f64::EPSILON,
+            MAX_SIMULATION_TICK_HZ + 1.0,
+            1_000.0,
+            f64::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+        ];
+        for hz in invalid {
+            let config = AppConfig {
+                simulation_tick_hz: hz,
+                ..AppConfig::default()
+            };
+            assert!(
+                !config.has_valid_simulation_tick_hz(),
+                "expected invalid for {hz}"
+            );
             assert_eq!(
                 config.effective_simulation_tick_hz(),
                 DEFAULT_SIMULATION_TICK_HZ
             );
-        }
-    }
-
-    fn advance_once(game_time: &mut TimeResource, config: &AppConfig) {
-        if game_time.paused || !config.has_valid_simulation_tick_hz() {
-            return;
-        }
-        game_time.tick = game_time.tick.saturating_add(1);
-        game_time.game_seconds +=
-            (1.0 / config.simulation_tick_hz) * f64::from(game_time.speed_multiplier);
-    }
-
-    #[test]
-    fn non_default_tick_rate_advances_game_seconds_accordingly() {
-        let mut game_time = TimeResource::default();
-        let config = AppConfig {
-            simulation_tick_hz: 5.0,
-            ..AppConfig::default()
-        };
-
-        advance_once(&mut game_time, &config);
-        assert_eq!(game_time.tick, 1);
-        assert!((game_time.game_seconds - 0.2).abs() < 1e-12);
-
-        advance_once(&mut game_time, &config);
-        assert_eq!(game_time.tick, 2);
-        assert!((game_time.game_seconds - 0.4).abs() < 1e-12);
-    }
-
-    #[test]
-    fn invalid_tick_rate_does_not_advance_game_time() {
-        let mut game_time = TimeResource::default();
-        for invalid in [0.0, -5.0, f64::NAN, f64::INFINITY] {
-            let config = AppConfig {
-                simulation_tick_hz: invalid,
-                ..AppConfig::default()
-            };
-            advance_once(&mut game_time, &config);
-            assert_eq!(game_time.tick, 0);
-            assert_eq!(game_time.game_seconds, 0.0);
         }
     }
 
@@ -610,7 +691,6 @@ mod tests {
             .expect("segment removal should succeed");
         assert!(!changes.is_empty());
         assert!(!roads.has_road_frontage(zone_position));
-        // Player-placed zones are preserved; lost frontage leaves them unserved.
         assert_eq!(
             map.get(zone_position).map(|t| t.zone),
             Some(ZoneKind::Residential)
@@ -626,7 +706,6 @@ mod tests {
         let road_start = TileCoord { x: 2, y: 3 };
         let road_end = TileCoord { x: 6, y: 3 };
         let zone_position = TileCoord { x: 4, y: 4 };
-        // Tile that provides frontage to the zone (directly south of zone).
         let frontage_tile = TileCoord { x: 4, y: 3 };
 
         apply_road_segment(
@@ -673,5 +752,79 @@ mod tests {
             Some(ZoneKind::Commercial)
         );
         assert!(roads.is_valid_for_map(&map));
+    }
+
+    #[test]
+    fn bevy_app_configures_fixed_timestep_from_app_config() {
+        let mut app = App::new();
+        app.insert_resource(AppConfig {
+            simulation_tick_hz: 20.0,
+            map_width_tiles: 8,
+            map_height_tiles: 8,
+            ..AppConfig::default()
+        });
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+            50,
+        )));
+        app.add_plugins((TimePlugin, SimulationPlugin));
+
+        app.update();
+        {
+            let fixed = app.world().resource::<Time<Fixed>>();
+            assert_eq!(fixed.timestep(), Duration::from_millis(50));
+            let clock = app.world().resource::<SimulationClockState>();
+            assert!(clock.advances_game_time);
+            let game_time = app.world().resource::<TimeResource>();
+            assert_eq!(game_time.tick, 0);
+            assert_eq!(game_time.game_seconds, 0.0);
+        }
+
+        app.update();
+        {
+            let game_time = app.world().resource::<TimeResource>();
+            assert!(
+                game_time.tick >= 1,
+                "expected at least one simulation tick, got {}",
+                game_time.tick
+            );
+            assert!(
+                (game_time.game_seconds - 0.05 * game_time.tick as f64).abs() < 1e-9,
+                "game_seconds={} tick={} (must track fixed 50 ms delta)",
+                game_time.game_seconds,
+                game_time.tick
+            );
+        }
+    }
+
+    #[test]
+    fn bevy_app_invalid_tick_rate_freezes_game_time_at_default_fixed_clock() {
+        let mut app = App::new();
+        app.insert_resource(AppConfig {
+            simulation_tick_hz: 0.0,
+            map_width_tiles: 8,
+            map_height_tiles: 8,
+            ..AppConfig::default()
+        });
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+            100,
+        )));
+        app.add_plugins((TimePlugin, SimulationPlugin));
+
+        app.update();
+        {
+            let fixed = app.world().resource::<Time<Fixed>>();
+            assert_eq!(
+                fixed.timestep(),
+                Duration::from_secs_f64(1.0 / DEFAULT_SIMULATION_TICK_HZ)
+            );
+            let clock = app.world().resource::<SimulationClockState>();
+            assert!(!clock.advances_game_time);
+        }
+
+        app.update();
+        app.update();
+        let game_time = app.world().resource::<TimeResource>();
+        assert_eq!(game_time.tick, 0);
+        assert_eq!(game_time.game_seconds, 0.0);
     }
 }
