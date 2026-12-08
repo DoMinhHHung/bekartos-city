@@ -106,7 +106,7 @@ Road geometry is currently an abstract centerline graph. Curves, lanes, geometri
 
 ## 7. Simulation time and determinism
 
-The foundation configures FixedUpdate from `AppConfig.simulation_tick_hz` (default 10 Hz). Invalid rates (zero, negative, NaN, infinite) are substituted with the default for the fixed clock and do not advance game time. Render frames and camera movement run independently of simulation ticks.
+The foundation configures FixedUpdate from `AppConfig.simulation_tick_hz` once at Startup (default 10 Hz; valid range 1–240 Hz inclusive). Invalid rates (NaN, infinite, zero, negative, below 1 Hz, above 240 Hz) fall back to the default fixed clock and freeze game time; a one-shot warning is emitted. Game-time steps are taken from `Time<Fixed>::delta`, not by re-reading `AppConfig` each tick, so post-startup config changes do not desynchronize the clock. Render frames and camera movement run independently of simulation ticks.
 
 A fixed timestep does not guarantee deterministic simulation. Floating-point behavior, unordered iteration, random generation, and command ordering can still diverge. Before relying on replay/lockstep, add a seeded RNG, stable command order, integer minor units for money, state hashes, and replay tests. First define repeatability on the same server build/platform; cross-platform determinism is a separate requirement.
 
