@@ -452,11 +452,7 @@ pub fn apply_build_request(
     }
 }
 
-fn for_each_segment_position(
-    start: TileCoord,
-    end: TileCoord,
-    mut visit: impl FnMut(TileCoord),
-) {
+fn for_each_segment_position(start: TileCoord, end: TileCoord, mut visit: impl FnMut(TileCoord)) {
     if start.x == end.x {
         for y in start.y.min(end.y)..=start.y.max(end.y) {
             visit(TileCoord { x: start.x, y });

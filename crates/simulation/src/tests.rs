@@ -402,9 +402,10 @@ fn schedule_test_app(tick_hz: f64, frame_ms: u64) -> App {
     app.add_plugins((TimePlugin, SimulationPlugin));
     app.add_systems(Update, (enqueue_from_update, collect_output_messages));
     app.update();
-    app.world_mut().insert_resource(TimeUpdateStrategy::ManualDuration(
-        Duration::from_millis(frame_ms),
-    ));
+    app.world_mut()
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+            frame_ms,
+        )));
     app
 }
 
@@ -710,11 +711,7 @@ fn queue_capacity_is_preserved_across_drains() {
         }
     }
 
-    let capacity_before = app
-        .world()
-        .resource::<CommandQueue>()
-        .pending
-        .capacity();
+    let capacity_before = app.world().resource::<CommandQueue>().pending.capacity();
     assert_eq!(app.world().resource::<CommandQueue>().len(), 8);
     assert!(capacity_before >= 8);
 
@@ -739,7 +736,9 @@ fn queue_capacity_is_preserved_across_drains() {
         16
     );
     assert_eq!(
-        app.world().resource::<OutputMessageCounts>().road_graph_changed,
+        app.world()
+            .resource::<OutputMessageCounts>()
+            .road_graph_changed,
         16
     );
 
