@@ -9,8 +9,10 @@ pub struct CameraPlugin;
 
 impl Plugin for CameraPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, spawn_camera)
-            .add_systems(Update, move_camera);
+        app.add_systems(Startup, spawn_camera).add_systems(
+            Update,
+            (move_camera, zoom_camera, clamp_camera_to_map).chain(),
+        );
     }
 }
 
@@ -22,15 +24,11 @@ fn move_camera(
     input: Res<ButtonInput<KeyCode>>,
     mouse_buttons: Res<ButtonInput<MouseButton>>,
     mouse_motion: Res<AccumulatedMouseMotion>,
-    mouse_scroll: Res<AccumulatedMouseScroll>,
-    scroll_conversion: Res<MouseScrollPixelsPerLine>,
     time: Res<Time>,
-    window: Single<&Window, With<PrimaryWindow>>,
-    map: Res<MapResource>,
-    camera: Single<(&mut Transform, &mut Projection), With<Camera2d>>,
+    camera: Single<(&mut Transform, &Projection), With<Camera2d>>,
 ) {
-    let (mut transform, mut projection) = camera.into_inner();
-    let zoom_scale = match &*projection {
+    let (mut transform, projection) = camera.into_inner();
+    let zoom_scale = match projection {
         Projection::Orthographic(orthographic) => orthographic.scale,
         _ => 1.0,
     };
@@ -60,33 +58,53 @@ fn move_camera(
         transform.translation.x -= mouse_motion.delta.x * zoom_scale;
         transform.translation.y += mouse_motion.delta.y * zoom_scale;
     }
+}
 
+fn zoom_camera(
+    mouse_scroll: Res<AccumulatedMouseScroll>,
+    scroll_conversion: Res<MouseScrollPixelsPerLine>,
+    window: Single<&Window, With<PrimaryWindow>>,
+    camera: Single<(&mut Transform, &mut Projection), With<Camera2d>>,
+) {
+    let (mut transform, mut projection) = camera.into_inner();
     let scroll = mouse_scroll.to_lines(&scroll_conversion).delta.y;
-    if scroll.abs() > f32::EPSILON
-        && let Projection::Orthographic(orthographic) = &mut *projection
-    {
-        let previous_scale = orthographic.scale;
-        let next_scale = (previous_scale * (-scroll * 0.12).exp()).clamp(0.35, 4.0);
 
-        if let Some(cursor_position) = window.cursor_position() {
-            let cursor_offset = Vec2::new(
-                cursor_position.x - window.width() * 0.5,
-                window.height() * 0.5 - cursor_position.y,
-            );
-            let world_before = transform.translation.truncate() + cursor_offset * previous_scale;
-            let world_after = transform.translation.truncate() + cursor_offset * next_scale;
-
-            orthographic.scale = next_scale;
-            transform.translation += (world_before - world_after).extend(0.0);
-        } else {
-            orthographic.scale = next_scale;
-        }
+    if scroll.abs() <= f32::EPSILON {
+        return;
     }
 
-    clamp_camera_to_map(&mut transform, &projection, *window, &map);
+    let Projection::Orthographic(orthographic) = &mut *projection else {
+        return;
+    };
+
+    let previous_scale = orthographic.scale;
+    let next_scale = (previous_scale * (-scroll * 0.12).exp()).clamp(0.35, 4.0);
+
+    if let Some(cursor_position) = window.cursor_position() {
+        let cursor_offset = Vec2::new(
+            cursor_position.x - window.width() * 0.5,
+            window.height() * 0.5 - cursor_position.y,
+        );
+        let world_before = transform.translation.truncate() + cursor_offset * previous_scale;
+        let world_after = transform.translation.truncate() + cursor_offset * next_scale;
+
+        orthographic.scale = next_scale;
+        transform.translation += (world_before - world_after).extend(0.0);
+    } else {
+        orthographic.scale = next_scale;
+    }
 }
 
 fn clamp_camera_to_map(
+    window: Single<&Window, With<PrimaryWindow>>,
+    map: Res<MapResource>,
+    camera: Single<(&mut Transform, &Projection), With<Camera2d>>,
+) {
+    let (mut transform, projection) = camera.into_inner();
+    clamp_camera_bounds(&mut transform, projection, *window, &map);
+}
+
+fn clamp_camera_bounds(
     transform: &mut Transform,
     projection: &Projection,
     window: &Window,
