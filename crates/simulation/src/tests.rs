@@ -660,6 +660,52 @@ fn bevy_app_invalid_tick_rate_freezes_game_time_at_default_fixed_clock() {
 }
 
 #[test]
+fn queued_road_removal_applies_and_emits_presentation_messages() {
+    let mut app = schedule_test_app(10.0, 100);
+    let start = TileCoord { x: 2, y: 2 };
+    let end = TileCoord { x: 4, y: 2 };
+    app.world_mut()
+        .resource_mut::<CommandQueue>()
+        .enqueue_road_segment(RoadSegmentRequested {
+            start,
+            end,
+            road_type: RoadType::Local,
+        });
+
+    app.update();
+    assert_eq!(app.world().resource::<RoadGraph>().node_count(), 3);
+    assert_eq!(app.world().resource::<RoadGraph>().edge_count(), 2);
+    assert_eq!(
+        app.world().resource::<OutputMessageCounts>().build_outcome,
+        1
+    );
+
+    app.world_mut()
+        .resource_mut::<CommandQueue>()
+        .enqueue_road_removal(RoadSegmentRemovalRequested { start, end });
+    app.update();
+
+    assert!(app.world().resource::<CommandQueue>().is_empty());
+    assert_eq!(app.world().resource::<RoadGraph>().node_count(), 0);
+    assert_eq!(app.world().resource::<RoadGraph>().edge_count(), 0);
+    for x in start.x..=end.x {
+        assert!(
+            !app.world()
+                .resource::<MapResource>()
+                .get(TileCoord { x, y: start.y })
+                .expect("road tile remains in map")
+                .has_road
+        );
+    }
+
+    let counts = app.world().resource::<OutputMessageCounts>();
+    assert_eq!(counts.build_outcome, 2);
+    assert_eq!(counts.tile_changed, 6);
+    assert_eq!(counts.road_graph_changed, 6);
+    assert_eq!(counts.last_accepted_cost, Some(0));
+}
+
+#[test]
 fn segment_position_traversal_is_inclusive_and_order_independent() {
     let mut horizontal = Vec::new();
     for_each_segment_position(
