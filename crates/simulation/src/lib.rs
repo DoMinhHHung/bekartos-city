@@ -4,7 +4,11 @@ use bevy_ecs::{
     schedule::IntoScheduleConfigs,
 };
 use bevy_time::{Fixed, Time};
-use game_shared::{AppConfig, BuildKind, BuildRequested, MapResource, TileChanged, TimeResource};
+use game_shared::{
+    AppConfig, BuildAction, BuildKind, BuildOutcome, BuildOutcomeStatus, BuildRejectionReason,
+    BuildRequested, CityBudget, MapResource, RoadGraph, RoadGraphError, RoadSegmentRemovalRequested,
+    RoadSegmentRequested, TileChanged, TimeResource,
+};
 
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SimulationSet {
@@ -22,12 +26,15 @@ impl Plugin for SimulationPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<AppConfig>()
             .init_resource::<MapResource>()
+            .init_resource::<RoadGraph>()
+            .init_resource::<CityBudget>()
             .init_resource::<TimeResource>()
             .add_message::<BuildRequested>()
+            .add_message::<RoadSegmentRequested>()
+            .add_message::<RoadSegmentRemovalRequested>()
+            .add_message::<BuildOutcome>()
             .add_message::<TileChanged>()
-            .insert_resource(Time::<Fixed>::from_hz(
-                AppConfig::default().simulation_tick_hz,
-            ))
+            .insert_resource(Time::<Fixed>::from_hz(AppConfig::default().simulation_tick_hz))
             .configure_sets(Startup, SimulationStartupSet::InitializeWorld)
             .configure_sets(Update, SimulationSet::ApplyCommands)
             .add_systems(
@@ -36,7 +43,13 @@ impl Plugin for SimulationPlugin {
             )
             .add_systems(
                 Update,
-                apply_build_requests.in_set(SimulationSet::ApplyCommands),
+                (
+                    apply_road_segment_requests,
+                    apply_road_segment_removal_requests,
+                    apply_build_requests,
+                )
+                    .chain()
+                    .in_set(SimulationSet::ApplyCommands),
             )
             .add_systems(FixedUpdate, advance_simulation_time);
     }
@@ -48,50 +61,201 @@ fn initialize_map(mut map: ResMut<MapResource>, config: Res<AppConfig>) {
     }
 }
 
-fn apply_build_requests(
-    mut requests: MessageReader<BuildRequested>,
+fn apply_road_segment_requests(
+    mut requests: MessageReader<RoadSegmentRequested>,
     mut map: ResMut<MapResource>,
+    mut roads: ResMut<RoadGraph>,
+    mut budget: ResMut<CityBudget>,
     mut changes: MessageWriter<TileChanged>,
+    mut outcomes: MessageWriter<BuildOutcome>,
 ) {
     for request in requests.read().copied() {
-        if let Some(change) = apply_build_request(&mut map, request) {
-            changes.write(change);
+        let action = BuildAction::PlaceRoadSegment {
+            start: request.start,
+            end: request.end,
+            road_type: request.road_type,
+        };
+
+        match apply_road_segment(&mut map, &mut roads, &mut budget, request) {
+            Ok((tile_changes, cost_minor_units)) => {
+                for change in tile_changes {
+                    changes.write(change);
+                }
+                outcomes.write(BuildOutcome {
+                    action,
+                    status: BuildOutcomeStatus::Accepted { cost_minor_units },
+                });
+            }
+            Err(reason) => {
+                outcomes.write(BuildOutcome {
+                    action,
+                    status: BuildOutcomeStatus::Rejected(reason),
+                });
+            }
         }
     }
 }
 
-pub fn apply_build_request(map: &mut MapResource, request: BuildRequested) -> Option<TileChanged> {
-    let tile = map.get_mut(request.position)?;
-    let before = *tile;
-    let mut after = before;
+pub fn apply_road_segment(
+    map: &mut MapResource,
+    roads: &mut RoadGraph,
+    budget: &mut CityBudget,
+    request: RoadSegmentRequested,
+) -> Result<(Vec<TileChanged>, i64), BuildRejectionReason> {
+    let plan = roads
+        .plan_segment(map, request.start, request.end, request.road_type)
+        .map_err(BuildRejectionReason::RoadGraph)?;
+    let cost = plan.cost_minor_units();
 
-    match request.kind {
-        BuildKind::Road => after.has_road = true,
-        BuildKind::Zone(kind) => after.zone = kind,
-        BuildKind::Clear => {
-            after.zone = Default::default();
-            after.has_road = false;
+    if budget.available_minor_units < cost {
+        return Err(BuildRejectionReason::InsufficientFunds);
+    }
+
+    let changes = roads.apply_segment(map, plan);
+    budget.available_minor_units -= cost;
+    Ok((changes, cost))
+}
+
+fn apply_road_segment_removal_requests(
+    mut requests: MessageReader<RoadSegmentRemovalRequested>,
+    mut map: ResMut<MapResource>,
+    mut roads: ResMut<RoadGraph>,
+    mut changes: MessageWriter<TileChanged>,
+    mut outcomes: MessageWriter<BuildOutcome>,
+) {
+    for request in requests.read().copied() {
+        let action = BuildAction::RemoveRoadSegment {
+            start: request.start,
+            end: request.end,
+        };
+
+        match roads.remove_segment(&mut map, request.start, request.end) {
+            Ok(tile_changes) => {
+                for change in tile_changes {
+                    changes.write(change);
+                }
+                outcomes.write(BuildOutcome {
+                    action,
+                    status: BuildOutcomeStatus::Accepted { cost_minor_units: 0 },
+                });
+            }
+            Err(error) => {
+                outcomes.write(BuildOutcome {
+                    action,
+                    status: BuildOutcomeStatus::Rejected(BuildRejectionReason::RoadGraph(error)),
+                });
+            }
         }
     }
+}
 
-    if before == after {
-        return None;
+fn apply_build_requests(
+    mut requests: MessageReader<BuildRequested>,
+    mut map: ResMut<MapResource>,
+    mut roads: ResMut<RoadGraph>,
+    mut changes: MessageWriter<TileChanged>,
+    mut outcomes: MessageWriter<BuildOutcome>,
+) {
+    for request in requests.read().copied() {
+        let action = match request.kind {
+            BuildKind::Road => BuildAction::PlaceRoadSegment {
+                start: request.position,
+                end: request.position,
+                road_type: Default::default(),
+            },
+            BuildKind::Zone(kind) => BuildAction::PaintZone {
+                position: request.position,
+                kind,
+            },
+            BuildKind::Clear => BuildAction::ClearTile {
+                position: request.position,
+            },
+        };
+
+        match apply_build_request(&mut map, &mut roads, request) {
+            Ok(Some(change)) => {
+                changes.write(change);
+                outcomes.write(BuildOutcome {
+                    action,
+                    status: BuildOutcomeStatus::Accepted { cost_minor_units: 0 },
+                });
+            }
+            Ok(None) => {
+                outcomes.write(BuildOutcome {
+                    action,
+                    status: BuildOutcomeStatus::NoChange,
+                });
+            }
+            Err(reason) => {
+                outcomes.write(BuildOutcome {
+                    action,
+                    status: BuildOutcomeStatus::Rejected(reason),
+                });
+            }
+        }
     }
+}
 
-    *tile = after;
+pub fn apply_build_request(
+    map: &mut MapResource,
+    roads: &mut RoadGraph,
+    request: BuildRequested,
+) -> Result<Option<TileChanged>, BuildRejectionReason> {
+    let before = *map
+        .get(request.position)
+        .ok_or(BuildRejectionReason::RoadGraph(RoadGraphError::OutOfBounds))?;
 
-    Some(TileChanged {
-        position: request.position,
-        before,
-        after,
-    })
+    match request.kind {
+        BuildKind::Road => Err(BuildRejectionReason::InvalidRoadCommand),
+        BuildKind::Zone(kind) => {
+            if before.has_road {
+                return Err(BuildRejectionReason::OccupiedByRoad);
+            }
+            if kind != Default::default() && !roads.has_road_frontage(request.position) {
+                return Err(BuildRejectionReason::NoRoadAccess);
+            }
+            if before.zone == kind {
+                return Ok(None);
+            }
+
+            let tile = map
+                .get_mut(request.position)
+                .ok_or(BuildRejectionReason::RoadGraph(RoadGraphError::OutOfBounds))?;
+            tile.zone = kind;
+            Ok(Some(TileChanged {
+                position: request.position,
+                before,
+                after: *tile,
+            }))
+        }
+        BuildKind::Clear => {
+            if before.has_road {
+                let change = roads
+                    .remove_road_tile(map, request.position)
+                    .map_err(BuildRejectionReason::RoadGraph)?;
+                return Ok(Some(change));
+            }
+            if before.zone == Default::default() {
+                return Ok(None);
+            }
+
+            let tile = map
+                .get_mut(request.position)
+                .ok_or(BuildRejectionReason::RoadGraph(RoadGraphError::OutOfBounds))?;
+            tile.zone = Default::default();
+            Ok(Some(TileChanged {
+                position: request.position,
+                before,
+                after: *tile,
+            }))
+        }
+    }
 }
 
 fn advance_simulation_time(mut game_time: ResMut<TimeResource>, config: Res<AppConfig>) {
     if game_time.paused || config.simulation_tick_hz <= 0.0 {
         return;
     }
-
     game_time.tick = game_time.tick.saturating_add(1);
     game_time.game_seconds +=
         (1.0 / config.simulation_tick_hz) * f64::from(game_time.speed_multiplier);
@@ -100,94 +264,158 @@ fn advance_simulation_time(mut game_time: ResMut<TimeResource>, config: Res<AppC
 #[cfg(test)]
 mod tests {
     use super::*;
-    use game_shared::{TileCoord, ZoneKind};
+    use game_shared::{
+        AppConfig, RoadType, TileCoord, ZoneKind, DEFAULT_CITY_BUDGET_MINOR_UNITS,
+        ROAD_COST_PER_TILE_MINOR_UNITS,
+    };
+
+    fn test_map() -> MapResource {
+        MapResource::from_config(&AppConfig {
+            map_width_tiles: 12,
+            map_height_tiles: 12,
+            ..AppConfig::default()
+        })
+    }
 
     #[test]
-    fn accepted_build_request_changes_tile_and_returns_change_record() {
-        let position = TileCoord { x: 3, y: 2 };
-        let mut map = MapResource::new(8, 8, 16.0);
+    fn road_build_spends_budget_only_after_successful_validation() {
+        let mut map = test_map();
+        let mut roads = RoadGraph::default();
+        let mut budget = CityBudget::default();
+        let request = RoadSegmentRequested {
+            start: TileCoord { x: 2, y: 2 },
+            end: TileCoord { x: 5, y: 2 },
+            road_type: RoadType::Local,
+        };
+
+        let (changes, cost) =
+            apply_road_segment(&mut map, &mut roads, &mut budget, request)
+                .expect("valid road should build");
+        assert_eq!(changes.len(), 4);
+        assert_eq!(cost, 4 * ROAD_COST_PER_TILE_MINOR_UNITS);
+        assert_eq!(
+            budget.available_minor_units,
+            DEFAULT_CITY_BUDGET_MINOR_UNITS - cost
+        );
+
+        let after_build = budget.available_minor_units;
+        assert_eq!(
+            apply_road_segment(&mut map, &mut roads, &mut budget, request),
+            Err(BuildRejectionReason::RoadGraph(RoadGraphError::AlreadyExists))
+        );
+        assert_eq!(budget.available_minor_units, after_build);
+        assert!(roads.is_valid_for_map(&map));
+    }
+
+    #[test]
+    fn insufficient_budget_does_not_mutate_graph_or_map() {
+        let mut map = test_map();
+        let mut roads = RoadGraph::default();
+        let mut budget = CityBudget { available_minor_units: 1 };
+        let before = map.tiles.clone();
+
+        let result = apply_road_segment(
+            &mut map,
+            &mut roads,
+            &mut budget,
+            RoadSegmentRequested {
+                start: TileCoord { x: 2, y: 3 },
+                end: TileCoord { x: 7, y: 3 },
+                road_type: RoadType::Local,
+            },
+        );
+        assert_eq!(result, Err(BuildRejectionReason::InsufficientFunds));
+        assert_eq!(map.tiles, before);
+        assert_eq!(roads.node_count(), 0);
+        assert_eq!(roads.edge_count(), 0);
+        assert_eq!(budget.available_minor_units, 1);
+    }
+
+    #[test]
+    fn zoning_requires_adjacent_road_and_rejects_without_mutation() {
+        let mut map = test_map();
+        let mut roads = RoadGraph::default();
+        let position = TileCoord { x: 4, y: 4 };
+
+        assert_eq!(
+            apply_build_request(
+                &mut map,
+                &mut roads,
+                BuildRequested {
+                    position,
+                    kind: BuildKind::Zone(ZoneKind::Residential),
+                }
+            ),
+            Err(BuildRejectionReason::NoRoadAccess)
+        );
+        assert_eq!(map.get(position).map(|tile| tile.zone), Some(ZoneKind::None));
+
+        let plan = roads
+            .plan_segment(
+                &map,
+                TileCoord { x: 2, y: 3 },
+                TileCoord { x: 6, y: 3 },
+                RoadType::Local,
+            )
+            .expect("road should validate");
+        roads.apply_segment(&mut map, plan);
 
         let change = apply_build_request(
             &mut map,
+            &mut roads,
             BuildRequested {
                 position,
                 kind: BuildKind::Zone(ZoneKind::Residential),
             },
         )
-        .expect("valid zone placement should change the tile");
-
-        assert_eq!(change.before.zone, ZoneKind::None);
+        .expect("zone should have road frontage")
+        .expect("zone should change");
         assert_eq!(change.after.zone, ZoneKind::Residential);
-        assert_eq!(
-            map.get(position).map(|tile| tile.zone),
-            Some(ZoneKind::Residential)
-        );
     }
 
     #[test]
-    fn invalid_build_request_does_not_change_the_map() {
-        let mut map = MapResource::new(4, 4, 16.0);
-        let before = map.tiles.clone();
+    fn clearing_road_or_zone_preserves_generated_elevation() {
+        let mut map = test_map();
+        let mut roads = RoadGraph::default();
+        let plan = roads
+            .plan_segment(
+                &map,
+                TileCoord { x: 2, y: 3 },
+                TileCoord { x: 6, y: 3 },
+                RoadType::Local,
+            )
+            .expect("road should validate");
+        roads.apply_segment(&mut map, plan);
 
+        let zone_position = TileCoord { x: 4, y: 4 };
+        apply_build_request(
+            &mut map,
+            &mut roads,
+            BuildRequested {
+                position: zone_position,
+                kind: BuildKind::Zone(ZoneKind::Residential),
+            },
+        )
+        .expect("zone should be adjacent");
+
+        let road_position = TileCoord { x: 3, y: 3 };
+        let elevation = map.get(road_position).expect("tile exists").elevation_meters;
         let change = apply_build_request(
             &mut map,
+            &mut roads,
             BuildRequested {
-                position: TileCoord { x: 9, y: 0 },
-                kind: BuildKind::Road,
+                position: road_position,
+                kind: BuildKind::Clear,
             },
-        );
+        )
+        .expect("road should be cleared")
+        .expect("road tile should change");
 
-        assert!(change.is_none());
-        assert_eq!(map.tiles, before);
-    }
-
-    #[test]
-    fn repeated_identical_request_is_a_no_op() {
-        let position = TileCoord { x: 1, y: 1 };
-        let mut map = MapResource::new(4, 4, 16.0);
-        let request = BuildRequested {
-            position,
-            kind: BuildKind::Road,
-        };
-
-        assert!(apply_build_request(&mut map, request).is_some());
-        assert!(apply_build_request(&mut map, request).is_none());
-    }
-
-    #[test]
-    fn clearing_a_tile_preserves_generated_elevation() {
-        let config = AppConfig {
-            map_width_tiles: 8,
-            map_height_tiles: 8,
-            ..AppConfig::default()
-        };
-        let mut map = MapResource::from_config(&config);
-        let position = TileCoord { x: 3, y: 4 };
-        let elevation = map.get(position).expect("tile exists").elevation_meters;
-
-        assert!(
-            apply_build_request(
-                &mut map,
-                BuildRequested {
-                    position,
-                    kind: BuildKind::Zone(ZoneKind::Residential),
-                }
-            )
-            .is_some()
-        );
-        assert!(
-            apply_build_request(
-                &mut map,
-                BuildRequested {
-                    position,
-                    kind: BuildKind::Clear,
-                }
-            )
-            .is_some()
-        );
+        assert!(!change.after.has_road);
         assert_eq!(
-            map.get(position).map(|tile| tile.elevation_meters),
+            map.get(road_position).map(|tile| tile.elevation_meters),
             Some(elevation)
         );
+        assert!(roads.is_valid_for_map(&map));
     }
 }

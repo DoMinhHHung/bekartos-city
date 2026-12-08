@@ -2,6 +2,9 @@ use bevy_ecs::prelude::{Component, Message, Resource};
 use bevy_math::Vec2;
 use serde::{Deserialize, Serialize};
 
+pub mod roads;
+pub use roads::*;
+
 pub const DEFAULT_MAP_WIDTH_TILES: usize = 64;
 pub const DEFAULT_MAP_HEIGHT_TILES: usize = 64;
 pub const DEFAULT_TILE_SIZE_METERS: f32 = 16.0;
@@ -35,7 +38,7 @@ impl Default for AppConfig {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct TileCoord {
     pub x: i32,
     pub y: i32,
@@ -399,12 +402,8 @@ mod tests {
 
         for y in 0..map.height_tiles {
             for x in 0..map.width_tiles {
-                let position = TileCoord {
-                    x: x as i32,
-                    y: y as i32,
-                };
+                let position = TileCoord { x: x as i32, y: y as i32 };
                 let center = map.tile_center(position).expect("tile should be in bounds");
-
                 assert_eq!(map.world_to_tile(center), Some(position));
             }
         }
@@ -415,17 +414,13 @@ mod tests {
         let map = MapResource::with_world_settings(33, 18, 16.0, 16, DEFAULT_WORLD_SEED);
         let (chunks_wide, chunks_high) = map.chunk_grid_size();
         assert_eq!((chunks_wide, chunks_high), (3, 2));
-
         let mut visits = vec![0_u8; map.width_tiles * map.height_tiles];
 
         for chunk in map.chunk_coords() {
             let (minimum, maximum) = map.chunk_bounds(chunk).expect("chunk should be in bounds");
-
             for y in minimum.y..maximum.y {
                 for x in minimum.x..maximum.x {
-                    let index = map
-                        .index_of(TileCoord { x, y })
-                        .expect("chunk tile should be in map bounds");
+                    let index = map.index_of(TileCoord { x, y }).expect("chunk tile should be in map bounds");
                     visits[index] = visits[index].saturating_add(1);
                     assert_eq!(map.chunk_of(TileCoord { x, y }), Some(chunk));
                 }
@@ -438,12 +433,8 @@ mod tests {
     #[test]
     fn chunk_lookup_rejects_invalid_tiles_and_chunks() {
         let map = MapResource::new(32, 32, 16.0);
-
         assert_eq!(map.chunk_of(TileCoord { x: -1, y: 0 }), None);
-        assert_eq!(
-            map.chunk_of(TileCoord { x: 16, y: 31 }),
-            Some(ChunkCoord { x: 1, y: 1 })
-        );
+        assert_eq!(map.chunk_of(TileCoord { x: 16, y: 31 }), Some(ChunkCoord { x: 1, y: 1 }));
         assert_eq!(map.chunk_bounds(ChunkCoord { x: -1, y: 0 }), None);
         assert_eq!(map.chunk_bounds(ChunkCoord { x: 2, y: 0 }), None);
     }
@@ -457,7 +448,6 @@ mod tests {
         };
         let first = MapResource::from_config(&config);
         let second = MapResource::from_config(&config);
-
         assert_eq!(first.tiles, second.tiles);
         assert!(first.tiles.iter().any(|tile| tile.elevation_meters != 0.0));
     }
@@ -474,17 +464,14 @@ mod tests {
             world_seed: config.world_seed.wrapping_add(1),
             ..config
         });
-
         assert_ne!(first.tiles, second.tiles);
     }
 
     #[test]
     fn world_to_tile_rejects_invalid_positions_and_tile_sizes() {
         let mut map = MapResource::new(2, 2, 10.0);
-
         assert_eq!(map.world_to_tile(Vec2::new(10.0, 0.0)), None);
         assert_eq!(map.world_to_tile(Vec2::new(f32::NAN, 0.0)), None);
-
         map.tile_size_meters = 0.0;
         assert_eq!(map.world_to_tile(Vec2::ZERO), None);
         assert_eq!(map.tile_center(TileCoord { x: 0, y: 0 }), None);

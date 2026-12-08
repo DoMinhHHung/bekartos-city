@@ -36,7 +36,7 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Run Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
   check:
     name: Cargo check (${{ matrix.os }})
@@ -60,7 +60,7 @@ jobs:
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
       - name: Check workspace
-        run: cargo check --workspace --all-targets
+        run: cargo check --locked --workspace --all-targets
 
   test:
     name: Workspace tests
@@ -79,7 +79,7 @@ jobs:
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
       - name: Run tests
-        run: cargo test --workspace
+        run: cargo test --locked --workspace
 
   wasm:
     name: WebAssembly build
@@ -95,7 +95,7 @@ jobs:
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
       - name: Build client for WebAssembly
-        run: cargo build -p bekartos-client --target wasm32-unknown-unknown --release
+        run: cargo build --locked -p bekartos-client --target wasm32-unknown-unknown --release
 
   audit:
     name: Dependency security audit
@@ -107,8 +107,6 @@ jobs:
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.100.1
-      - name: Generate dependency lockfile
-        run: cargo generate-lockfile
       - name: Install cargo-audit
         run: cargo install cargo-audit --locked
       - name: Audit dependencies

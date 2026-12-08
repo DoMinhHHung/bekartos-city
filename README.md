@@ -6,23 +6,18 @@ Repository: https://github.com/DoMinhHHung/bekartos-city
 
 ## Current project status
 
-The repository now contains the initial development foundation and the first world-data slice. It is not a complete playable city-builder yet.
+This branch establishes the initial development foundation. It is not a playable city-builder yet.
 
-Implemented:
+Implemented in the foundation:
 - Cargo workspace split into shared domain types, simulation, client, and server bootstrap.
 - Bevy 0.20.1 2D client shell.
-- Configurable map dimensions, tile size, 16 x 16 tile chunk size, world seed, and terrain amplitude through AppConfig.
-- Reproducible seeded terrain generation stored as domain tile data.
-- Tile and chunk coordinate conversion, clipped edge-chunk bounds, and boundary/seed tests.
-- Chunk-grouped tile visual creation and dirty-chunk visual refresh.
-- Orthographic camera movement, middle-mouse drag pan, map bounds, and mouse-wheel zoom anchored at the pointer.
+- A sample 64 x 64 tile map, orthographic camera movement and zoom.
 - Mouse and touch-tap placement input for roads and basic R/C/I zones.
 - A fixed-step simulation clock and a reusable build-command handler.
 - GitHub Actions checks for formatting, Clippy, Windows/macOS/Linux compilation, tests, WebAssembly compilation, and dependency auditing.
-- Architecture, product-scope, contribution, roadmap, and architecture decision records.
+- Architecture, product-scope, contribution, and roadmap documentation.
 
 Not implemented yet:
-- Visible-chunk culling/streaming, slope visualization, pinch zoom, and loading maps from an external file.
 - A road graph, road geometry, building growth, full economy, public services, or traffic simulation.
 - Save/load and save migrations.
 - Network transport, lobby/session management, replication, authentication, or online multiplayer.
@@ -36,7 +31,7 @@ The server executable is currently a headless bootstrap that initializes the sam
       client/                 Bevy rendering, camera, and player input
       server/                 Headless simulation bootstrap
     crates/
-      game-shared/            Shared domain data, coordinates, terrain, and messages
+      game-shared/            Shared domain data, ECS types, and messages
       simulation/              Reusable simulation plugin and command handling
     docs/
       ARCHITECTURE.md
@@ -55,7 +50,7 @@ The shared and simulation crates must not depend on rendering or windowing code.
 
 ## Requirements
 
-- Rust 1.100.1 toolchain (Bevy 0.20.1 minimum version is 1.97.1).
+- Rust 1.100.1 toolchain (the Bevy 0.20.1 minimum is Rust 1.97.1).
 - Cargo and rustup.
 - A desktop graphics environment and the native dependencies required by Bevy/winit.
 - For WebAssembly builds: the wasm32-unknown-unknown target.
@@ -68,17 +63,14 @@ Install the target:
 
     cargo run -p bekartos-client
 
-Controls:
+Controls in the current prototype:
 - WASD or arrow keys: move the camera.
-- Middle-mouse drag: pan the camera.
-- Mouse wheel: zoom toward the pointer.
+- Comma / period: zoom out / zoom in.
 - 1: road tool.
 - 2: residential zoning.
 - 3: commercial zoning.
 - 4: industrial zoning.
 - Left mouse click or a touch tap: apply the selected tool to a tile.
-
-The default world is 64 x 64 tiles, with a 16 x 16 tile chunk grid. Terrain elevations are generated from AppConfig.world_seed and AppConfig.terrain_amplitude_meters. The visual prototype still creates one sprite per tile; chunk grouping currently limits dirty visual refreshes but does not yet cull off-screen chunks.
 
 The map is only a visual and input prototype. Road placement currently marks a tile; it does not create a connected road network.
 
@@ -109,7 +101,7 @@ Read these documents before starting a feature:
 - docs/ARCHITECTURE.md — crate boundaries, ECS conventions, simulation authority, and data flow.
 - docs/ROADMAP.md — phase-by-phase checklist and acceptance criteria.
 - docs/CONTRIBUTING.md — branch, test, and pull-request workflow.
-- docs/decisions/ — accepted and provisional architecture decision records.
+- docs/decisions/ — accepted and provisional architecture decisions.
 
 The simulation core is designed to be reusable by both the embedded single-player host and a future authoritative multiplayer server. Do not duplicate gameplay rules in the client.
 

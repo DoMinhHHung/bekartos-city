@@ -1,18 +1,18 @@
 # Bekartos-City Roadmap
 
-Date: 2026-12-08
+Date: 2026-12-07
 
 Effort: XS = hours; S = 1-2 focused days; M = 3-5 days; L = 1-2 focused weeks for one experienced contributor. Estimates exclude major art/UX work and are planning ranges, not commitments.
 
-Status: [x] foundation scaffolded; [x] first world-data slice implemented; [ ] remaining work in progress.
+Status: [x] foundation scaffolded; [ ] still to implement or verify.
 
 ## Baseline / Phase 0 — Repository audit and decisions (S)
 
 - [x] Inspect initial repository commit and file set.
-- [x] Create branch feat/init-repo.
+- [x] Create branch `feat/init-repo`.
 - [x] Record crate boundaries, product scope, and provisional platform choices.
 - [ ] Build from a clean checkout; generate and commit Cargo.lock.
-- [x] Verify Rust/Bevy compatibility, native dependencies, and WASM build on CI for the foundation commit.
+- [ ] Verify Rust/Bevy compatibility, native dependencies, and WASM build on CI.
 - [ ] Record CI failures, dependency advisories, and unsupported assumptions.
 
 Deliverable: verified build baseline, lockfile, and accepted technical decisions.
@@ -21,28 +21,26 @@ Acceptance: clean checkout builds all packages; Cargo.lock is tracked; CI is gre
 
 ## Phase 1 — Workspace, CI, and app shell (M)
 
-- [x] Create game-shared, simulation, client, and server packages.
+- [x] Create `game-shared`, `simulation`, `client`, and `server` packages.
 - [x] Add domain components, AppConfig, MapResource, TimeResource, and build/change messages.
 - [x] Add SimulationPlugin, MapPlugin, CameraPlugin, and InputPlugin.
 - [x] Add desktop client and headless server bootstrap.
 - [x] Add formatting, Clippy, native checks, tests, WASM compile, and audit workflows.
-- [x] Confirm all foundation CI jobs pass; commit Cargo.lock remains outstanding.
+- [ ] Confirm all CI jobs pass; commit Cargo.lock.
 - [ ] Add a screenshot/capture of the running map to the PR.
 
-Deliverable: desktop client opens a configurable prototype map and accepts placement input; headless app initializes simulation.
+Deliverable: desktop client opens a 64x64 prototype map and accepts placement input; headless app initializes simulation.
 
-Acceptance: cargo fmt, cargo check, cargo test, Clippy, and WASM build pass; client map/camera/input work on a native machine; server runs without a renderer. Risk: framework APIs. Mitigation: isolate rendering code.
+Acceptance: `cargo fmt`, `cargo check`, `cargo test`, Clippy, and WASM build pass; client map/camera/input work on a native machine; server runs without a renderer. Risk: framework APIs. Mitigation: isolate rendering code.
 
 ## Phase 2 — World data, terrain, camera, and chunks (M)
 
-- [x] Define coordinate, tile, world, and chunk conversion invariants.
-- [x] Add configurable dimensions, tile size, seed, and procedural terrain generation.
-- [ ] Add a versioned external map-loading format.
-- [x] Add 16x16 tile chunk coordinates, clipped chunk bounds, and dirty-chunk visual refresh.
-- [ ] Add visible-chunk culling/streaming and profile tile sprites versus batched meshes.
-- [x] Add elevation coloring, map camera bounds, drag pan, and zoom-to-cursor.
-- [ ] Add slope visualization and pinch zoom for touch devices.
-- [x] Add boundary and terrain-seed regression tests.
+- [ ] Define coordinate, tile, world, and chunk conversion invariants.
+- [ ] Add configurable dimensions, tile size, seed, terrain, and map loading.
+- [ ] Spike 16x16 tile chunks, dirty tracking, and visible-chunk rendering.
+- [ ] Add elevation/slope visualization and camera bounds.
+- [ ] Add drag pan, zoom-to-cursor, pinch zoom, and touch ergonomics.
+- [ ] Add property tests for coordinate/chunk boundaries.
 
 Deliverable: configurable world data independent from visual entities.
 
