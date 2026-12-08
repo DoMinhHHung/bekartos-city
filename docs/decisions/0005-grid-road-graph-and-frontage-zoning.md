@@ -1,0 +1,26 @@
+# ADR-0005: Grid Road Graph and Frontage-Based Zoning
+
+- Status: Accepted for the prototype
+- Date: 2026-12-08
+
+## Context
+
+The prototype recorded roads as independent boolean flags on tiles. That cannot represent connectivity, intersections, segment removal, road access, or stable references for future routing and multiplayer commands.
+
+## Decision
+
+- Model roads as a graph over tile-center nodes. Each road node is identified by its TileCoord.
+- Connect only orthogonally adjacent nodes. A requested straight segment expands into an inclusive sequence of tile nodes and unit edges.
+- Give an edge a stable identity from its canonical ordered endpoint pair; no sequence counter or runtime entity ID is required.
+- Store graph nodes and edges in BTreeMap/BTreeSet so simulation iteration is stable.
+- Build the whole plan and validate bounds, alignment, occupied zones, road type compatibility, duplicates, and available funds before mutation.
+- Merge intersections by reusing an existing node at a shared tile. Removing a segment deletes its edges and removes only nodes that become disconnected. Removing one road tile removes that node and its incident edges.
+- Require a zone tile to have at least one orthogonally adjacent road node. Road and zone cannot occupy the same tile.
+- Use integer minor units for construction costs. The initial starting budget and local road price are placeholders for the later economy balancing pass.
+- Emit a structured BuildOutcome for accepted, rejected, and no-change commands. TileChanged is emitted only for committed state changes.
+
+## Consequences
+
+The graph supports straight roads, intersections, cardinal frontage, and future graph-based routing without coupling simulation to presentation.
+
+Curved roads, lanes, geometric intersections, grade separation, road upgrades, parcels/lots, and sophisticated invalid-placement visuals are deferred. Node identity changes if a saved city's map coordinate system is migrated; persistence must version the coordinate convention before saving road graphs.

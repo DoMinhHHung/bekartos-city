@@ -6,19 +6,28 @@ Repository: https://github.com/DoMinhHHung/bekartos-city
 
 ## Current project status
 
-This branch establishes the initial development foundation. It is not a playable city-builder yet.
+The repository contains the initial development foundation, seeded world data, and the first road-network/zoning slice. It is still an early prototype, not a complete playable city-builder.
 
-Implemented in the foundation:
+Implemented:
 - Cargo workspace split into shared domain types, simulation, client, and server bootstrap.
 - Bevy 0.20.1 2D client shell.
-- A sample 64 x 64 tile map, orthographic camera movement and zoom.
-- Mouse and touch-tap placement input for roads and basic R/C/I zones.
-- A fixed-step simulation clock and a reusable build-command handler.
-- GitHub Actions checks for formatting, Clippy, Windows/macOS/Linux compilation, tests, WebAssembly compilation, and dependency auditing.
-- Architecture, product-scope, contribution, and roadmap documentation.
+- Configurable map dimensions, tile size, 16 x 16 tile chunk size, world seed, and terrain amplitude through AppConfig.
+- Reproducible seeded terrain generation stored as domain tile data.
+- Tile and chunk coordinate conversion, clipped edge-chunk bounds, and boundary/seed tests.
+- Chunk-grouped tile visual creation and dirty-chunk visual refresh.
+- Orthographic camera movement, middle-mouse drag pan, map bounds, and mouse-wheel zoom anchored at the pointer.
+- Stable road node IDs based on tile coordinates and stable edge IDs based on canonical endpoint pairs.
+- Straight, grid-aligned road placement/removal, automatic intersection merging, duplicate/overlap validation, and road-graph consistency tests.
+- A small city construction budget with integer minor units and structured build outcomes.
+- R/C/I zoning that requires a cardinally adjacent road tile.
+- Desktop drag road placement with an axis-aligned preview; touch placement uses two taps to define a road segment.
+- GitHub Actions checks for formatting, Clippy, locked Windows/macOS/Linux compilation, locked workspace tests, locked WebAssembly compilation, and dependency auditing against Cargo.lock.
+- Architecture, product-scope, contribution, roadmap, and architecture decision records.
 
 Not implemented yet:
-- A road graph, road geometry, building growth, full economy, public services, or traffic simulation.
+- Versioned external map loading, visible-chunk culling/streaming, mesh profiling, slope visualization, and pinch zoom.
+- Curved roads, lane geometry, road upgrades, advanced intersections, and invalid-placement UI feedback.
+- Developable lots, building growth, full economy, public services, or traffic simulation.
 - Save/load and save migrations.
 - Network transport, lobby/session management, replication, authentication, or online multiplayer.
 - A tested browser deployment pipeline or verified smartphone performance.
@@ -31,7 +40,7 @@ The server executable is currently a headless bootstrap that initializes the sam
       client/                 Bevy rendering, camera, and player input
       server/                 Headless simulation bootstrap
     crates/
-      game-shared/            Shared domain data, ECS types, and messages
+      game-shared/            Shared domain data, coordinates, terrain, road graph, and messages
       simulation/              Reusable simulation plugin and command handling
     docs/
       ARCHITECTURE.md
@@ -50,7 +59,7 @@ The shared and simulation crates must not depend on rendering or windowing code.
 
 ## Requirements
 
-- Rust 1.100.1 toolchain (the Bevy 0.20.1 minimum is Rust 1.97.1).
+- Rust 1.100.1 toolchain (Bevy 0.20.1 minimum version is 1.97.1).
 - Cargo and rustup.
 - A desktop graphics environment and the native dependencies required by Bevy/winit.
 - For WebAssembly builds: the wasm32-unknown-unknown target.
@@ -63,16 +72,23 @@ Install the target:
 
     cargo run -p bekartos-client
 
-Controls in the current prototype:
+Controls:
 - WASD or arrow keys: move the camera.
-- Comma / period: zoom out / zoom in.
-- 1: road tool.
+- Middle-mouse drag: pan the camera.
+- Mouse wheel: zoom toward the pointer.
+- 1: road tool; drag between tile centers to place a straight road.
 - 2: residential zoning.
 - 3: commercial zoning.
 - 4: industrial zoning.
-- Left mouse click or a touch tap: apply the selected tool to a tile.
+- 5: clear/demolish a road tile or remove a zone.
+- Left mouse click or a touch tap: apply the selected zoning/clear tool.
+- On touch, use two taps to set the start and end of a road segment.
 
-The map is only a visual and input prototype. Road placement currently marks a tile; it does not create a connected road network.
+Roads are centerline graph paths over the tile grid. Segment endpoints must share the same row or column. Intersections merge when paths share a tile. Each new road tile costs 150.00 currency units; the initial prototype budget is 50,000.00. Currency is stored as integer minor units. These balance values are provisional and will be tuned during the economy phase.
+
+Zoning requires an adjacent road tile (four-way/cardinal adjacency). A zone cannot occupy a road tile. Build commands return structured accepted/rejected outcomes; a future UI will display these results. Road removal removes the selected segment and preserves a shared intersection when other edges still use it.
+
+The default world is 64 x 64 tiles, with a 16 x 16 tile chunk grid. Terrain elevations are generated from AppConfig.world_seed and AppConfig.terrain_amplitude_meters. The visual prototype still creates one sprite per tile; chunk grouping limits dirty visual refreshes but does not yet cull off-screen chunks.
 
 ## Run the headless bootstrap
 
@@ -83,16 +99,13 @@ The command initializes the headless simulation plugin, reports the sample map d
 ## Build and test
 
     cargo fmt --all -- --check
-    cargo check --workspace --all-targets
-    cargo test --workspace
-    cargo clippy --workspace --all-targets -- -D warnings
-    cargo build -p bekartos-client --target wasm32-unknown-unknown --release
+    cargo check --locked --workspace --all-targets
+    cargo test --locked --workspace
+    cargo clippy --locked --workspace --all-targets -- -D warnings
+    cargo build --locked -p bekartos-client --target wasm32-unknown-unknown --release
+    cargo audit
 
-Generate a lockfile before the first local reproducible build and commit it to the repository:
-
-    cargo generate-lockfile
-
-The CI audit job also generates a lockfile in its ephemeral runner before running cargo-audit. The initial foundation commit does not claim that a committed Cargo.lock has been generated or validated.
+Cargo.lock is committed and is the dependency-resolution source for CI and reproducible workspace builds. Do not regenerate it implicitly in CI. Update it intentionally when dependency manifests or pinned package versions change.
 
 ## Project decisions and roadmap
 
@@ -101,7 +114,7 @@ Read these documents before starting a feature:
 - docs/ARCHITECTURE.md — crate boundaries, ECS conventions, simulation authority, and data flow.
 - docs/ROADMAP.md — phase-by-phase checklist and acceptance criteria.
 - docs/CONTRIBUTING.md — branch, test, and pull-request workflow.
-- docs/decisions/ — accepted and provisional architecture decisions.
+- docs/decisions/ — accepted and provisional architecture decision records.
 
 The simulation core is designed to be reusable by both the embedded single-player host and a future authoritative multiplayer server. Do not duplicate gameplay rules in the client.
 

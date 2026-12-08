@@ -1,63 +1,65 @@
 # Bekartos-City Roadmap
 
-Date: 2026-12-07
+Date: 2026-12-08
 
 Effort: XS = hours; S = 1-2 focused days; M = 3-5 days; L = 1-2 focused weeks for one experienced contributor. Estimates exclude major art/UX work and are planning ranges, not commitments.
 
-Status: [x] foundation scaffolded; [ ] still to implement or verify.
+Status: [x] foundation scaffolded; [x] seeded world-data slice; [x] first road-graph/zoning core; [ ] remaining work in progress.
 
 ## Baseline / Phase 0 — Repository audit and decisions (S)
 
 - [x] Inspect initial repository commit and file set.
-- [x] Create branch `feat/init-repo`.
+- [x] Create branch feat/init-repo.
 - [x] Record crate boundaries, product scope, and provisional platform choices.
-- [ ] Build from a clean checkout; generate and commit Cargo.lock.
-- [ ] Verify Rust/Bevy compatibility, native dependencies, and WASM build on CI.
-- [ ] Record CI failures, dependency advisories, and unsupported assumptions.
+- [x] Build from a clean checkout; generate and commit Cargo.lock.
+- [x] Verify Rust/Bevy compatibility, native dependencies, and WASM build on CI for the foundation commit.
+- [x] Run dependency audit against the committed lockfile.
 
-Deliverable: verified build baseline, lockfile, and accepted technical decisions.
+Deliverable: verified build baseline, tracked lockfile, and accepted technical decisions.
 
-Acceptance: clean checkout builds all packages; Cargo.lock is tracked; CI is green or exceptions are documented. Risk: Bevy API/feature changes. Mitigation: pin versions and validate early.
+Acceptance: clean checkout builds all packages with --locked; Cargo.lock is tracked; CI is green or exceptions are documented. Risk: Bevy API/feature changes. Mitigation: pin versions and validate early.
 
 ## Phase 1 — Workspace, CI, and app shell (M)
 
-- [x] Create `game-shared`, `simulation`, `client`, and `server` packages.
+- [x] Create game-shared, simulation, client, and server packages.
 - [x] Add domain components, AppConfig, MapResource, TimeResource, and build/change messages.
 - [x] Add SimulationPlugin, MapPlugin, CameraPlugin, and InputPlugin.
 - [x] Add desktop client and headless server bootstrap.
 - [x] Add formatting, Clippy, native checks, tests, WASM compile, and audit workflows.
-- [ ] Confirm all CI jobs pass; commit Cargo.lock.
+- [x] Confirm foundation CI jobs pass with the committed Cargo.lock.
 - [ ] Add a screenshot/capture of the running map to the PR.
 
-Deliverable: desktop client opens a 64x64 prototype map and accepts placement input; headless app initializes simulation.
+Deliverable: desktop client opens a configurable prototype map and accepts placement input; headless app initializes simulation.
 
-Acceptance: `cargo fmt`, `cargo check`, `cargo test`, Clippy, and WASM build pass; client map/camera/input work on a native machine; server runs without a renderer. Risk: framework APIs. Mitigation: isolate rendering code.
+Acceptance: cargo fmt, locked cargo check, locked cargo test, locked Clippy, and locked WASM build pass; client map/camera/input work on a native machine; server runs without a renderer. Risk: framework APIs. Mitigation: isolate rendering code.
 
 ## Phase 2 — World data, terrain, camera, and chunks (M)
 
-- [ ] Define coordinate, tile, world, and chunk conversion invariants.
-- [ ] Add configurable dimensions, tile size, seed, terrain, and map loading.
-- [ ] Spike 16x16 tile chunks, dirty tracking, and visible-chunk rendering.
-- [ ] Add elevation/slope visualization and camera bounds.
-- [ ] Add drag pan, zoom-to-cursor, pinch zoom, and touch ergonomics.
-- [ ] Add property tests for coordinate/chunk boundaries.
+- [x] Define coordinate, tile, world, and chunk conversion invariants.
+- [x] Add configurable dimensions, tile size, seed, and procedural terrain generation.
+- [ ] Add a versioned external map-loading format.
+- [x] Add 16x16 tile chunk coordinates, clipped chunk bounds, and dirty-chunk visual refresh.
+- [ ] Add visible-chunk culling/streaming and profile tile sprites versus batched meshes.
+- [x] Add elevation coloring, map camera bounds, drag pan, and zoom-to-cursor.
+- [ ] Add slope visualization and pinch zoom for touch devices.
+- [x] Add boundary and terrain-seed regression tests.
 
 Deliverable: configurable world data independent from visual entities.
 
-Acceptance: coordinate round-trips; invalid coordinates are rejected; chunk boundaries never lose/duplicate tiles; only dirty/visible chunks are rebuilt. Dependency: Phase 1. Risk: entity/render cost. Mitigation: profile tile sprites vs batched meshes before scaling.
+Acceptance: coordinate round-trips; invalid coordinates are rejected; chunk boundaries never lose/duplicate tiles; only dirty/visible chunks are rebuilt. Dependency: Phase 1. Risk: entity/render cost. Mitigation: profile tile sprites vs batched meshes.
 
 ## Phase 3 — Road graph and zoning (L)
 
-- [ ] Define stable road node/edge IDs, road types, and graph invariants.
-- [ ] Implement straight road placement preview, validation, insert, remove, and intersection merge.
-- [ ] Reject duplicate, invalid, overlapping, or out-of-bounds segments.
-- [ ] Add build costs and structured rejection reasons.
-- [ ] Add R/C/I zones, road frontage/access checks, and developable lots.
-- [ ] Add road/zoning/invalid-placement overlays and graph property tests.
+- [x] Define stable road node/edge IDs, road types, and graph invariants.
+- [x] Implement straight road placement validation, insert, remove, and intersection merge.
+- [x] Reject duplicate, invalid, overlapping, conflicting-type, and out-of-bounds segments atomically.
+- [x] Add construction costs and structured accepted/rejected/no-op outcomes.
+- [x] Add R/C/I zones with cardinal road-frontage checks.
+- [ ] Add polished road/zoning/invalid-placement overlays and graph property tests.
 
-Deliverable: connected basic roads and valid zoned lots.
+Deliverable: connected basic roads and valid zoned tiles. The graph uses tile-center nodes and orthogonal edges; curved geometry and developable lots remain out of scope.
 
-Acceptance: graph connectivity is correct; repeated commands do not duplicate edges; rejected commands do not mutate state or money; no zone can be placed without valid road access. Dependency: Phase 2. Risk: geometry complexity. Mitigation: grid-aligned straight roads first; curves/elevation later.
+Acceptance: graph connectivity and invariants hold; repeated commands do not duplicate edges; rejected commands do not mutate state or money; no zone can be placed without valid road access. Dependency: Phase 2. Risk: geometry complexity. Mitigation: grid-aligned straight roads first; curves/elevation later.
 
 ## Phase 4 — Simulation tick, growth, and demand (L)
 

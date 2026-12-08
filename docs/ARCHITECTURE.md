@@ -1,7 +1,7 @@
 # Bekartos-City Architecture
 
-Date: 2026-12-07  
-Status: Foundation architecture. Transport, save format, and determinism guarantees remain provisional until their technical spikes are complete.
+Date: 2026-12-08  
+Status: Foundation, seeded world data, and grid road-network prototype. Transport, save format, and cross-platform determinism remain provisional until their technical spikes are complete.
 
 ## 1. Goals and boundaries
 
@@ -9,8 +9,8 @@ Gameplay rules must not depend on rendering, input devices, transport, or save-f
 
 | Package | Owns | Must not own |
 |---|---|---|
-| game-shared | Domain types, integer coordinates, shared ECS components, command/change message contracts | Rendering, sockets, persistence implementation |
-| simulation | World state transitions, validation, fixed-step simulation systems | Renderer, UI, camera, client input |
+| game-shared | Domain types, integer coordinates, chunk coordinates, seeded terrain data, road graph model, shared ECS components, command/change contracts | Rendering, sockets, persistence implementation |
+| simulation | World state transitions, road/zoning validation, build budget, fixed-step simulation systems | Renderer, UI, camera, client input |
 | client | Bevy app, presentation, UI, camera, desktop/touch input mapping | Authoritative multiplayer world mutation |
 | server | Future process lifecycle, sessions, command ingress, authority, persistence, replication | Rendering and client input |
 
@@ -41,7 +41,7 @@ Start replication with a full snapshot on join and versioned deltas afterward. P
 
 ## 3. ECS conventions
 
-Bevy 0.20 provides buffered Messages for pull-based system communication. BuildRequested and TileChanged derive Message and are registered with add_message. Use observer Events for reactive observer patterns; do not use legacy EventReader for buffered messages.
+Bevy 0.20 provides buffered Messages for pull-based system communication. BuildRequested, RoadSegmentRequested, RoadSegmentRemovalRequested, BuildOutcome, and TileChanged derive Message and are registered with add_message. Use observer Events for reactive observer patterns; do not use legacy EventReader for buffered messages.
 
 ### Shared domain components
 
@@ -51,67 +51,81 @@ Bevy 0.20 provides buffered Messages for pull-based system communication. BuildR
 - Building: building kind and level.
 - Population: aggregate resident and job counts.
 
-The client-only TileVisual marker is presentation data. Never persist it or treat it as authoritative world state.
+The client-only TileVisual and RoadPreviewVisual markers are presentation data. Never persist them or treat them as authoritative world state.
 
 ### Resources
 
-- AppConfig: default map dimensions, tile size, simulation tick frequency.
-- MapResource: canonical grid data in the prototype.
+- AppConfig: configurable map dimensions, tile size, chunk size, world seed, terrain amplitude, and simulation tick frequency.
+- MapResource: canonical tile data plus coordinate/chunk conversion rules and generated elevation.
+- RoadGraph: canonical centerline road nodes and edges. Node IDs are tile coordinates; edge IDs are canonical ordered endpoint pairs. BTreeMap/BTreeSet provide stable iteration.
+- CityBudget: available funds in integer minor units; current road construction values are provisional and will be tuned with the economy.
 - TimeResource: simulation tick, game time, pause state, speed multiplier.
 
-Simulation owns mutation of MapResource and TimeResource. Client input sends commands; server will own the authoritative instance in multiplayer.
-
-### Plugins and systems
-
-- SimulationPlugin: registers resources/messages, initializes map data, applies build commands, advances fixed-step time.
-- MapPlugin: creates tile visuals and refreshes changed tiles.
-- CameraPlugin: creates and controls the orthographic camera.
-- InputPlugin: converts keyboard, mouse, and touch input to BuildRequested.
-
-Keep plugin registration in the app entry point. Group related systems into explicit sets and keep domain transitions inside simulation.
+Simulation owns mutation of MapResource, RoadGraph, CityBudget, and TimeResource. Client input sends commands; server will own the authoritative instance in multiplayer.
 
 ## 4. Current command flow
 
-    Mouse/touch
+    Mouse drag / touch endpoint taps
       -> InputPlugin
+      -> RoadSegmentRequested
+      -> SimulationPlugin validates geometry, map bounds, zone occupancy, road type, and budget
+      -> RoadGraph + MapResource mutation
+      -> TileChanged + BuildOutcome
+      -> MapPlugin refreshes affected chunks
+
+    Zone / clear click
       -> BuildRequested
-      -> SimulationPlugin validates and mutates MapResource
-      -> TileChanged
-      -> MapPlugin refreshes tile presentation
+      -> SimulationPlugin validates road frontage and tile state
+      -> MapResource / RoadGraph mutation
+      -> TileChanged + BuildOutcome
 
-BuildRequested is intent, not accepted state. TileChanged is emitted only after a successful state transition. A future network adapter will carry the same command DTO to the server; a network client must not mutate authoritative MapResource directly.
+Build messages express intent, not accepted state. BuildOutcome reports accepted cost, a structured rejection, or a no-op. TileChanged is emitted only after a successful state transition. A future network adapter will carry the same command DTO to the server; a network client must not mutate authoritative resources directly.
 
-## 5. World and coordinates
+## 5. World, tile, and chunk coordinates
 
-The prototype map is 64 x 64 tiles at 16 world metres per tile (1,024 m x 1,024 m). Coordinates are integers and origin-relative; rendering positions are derived from tile centres.
+TileCoord is a zero-based integer coordinate. Valid positions satisfy 0 <= x < width_tiles and 0 <= y < height_tiles. The world origin is at the map center; tile centers are derived from the integer coordinate and tile size. world_to_tile uses floor-based, half-open tile bounds, so a point on the positive outer map edge is outside the map.
 
-64 x 64 means tiles, not chunks, and is not a performance or final city-size promise. A future spike may group tiles into 16 x 16 chunks, track dirty chunks, and render visible chunks only. Adopt that model only after profiling. Keep world coordinates independent from chunk coordinates.
+ChunkCoord is also zero-based. The default chunk edge is 16 tiles. A tile belongs to the chunk obtained by integer division of its non-negative tile coordinate by chunk_size_tiles. chunk_bounds returns a minimum-inclusive, maximum-exclusive rectangle. Edge chunks are clipped to map dimensions, so every valid tile belongs to exactly one chunk even when the map dimensions are not multiples of 16.
 
-## 6. Simulation time and determinism
+AppConfig is the configuration seam for width, height, tile pitch, chunk edge, world seed, and terrain amplitude. MapResource::from_config creates the canonical tile grid and generates elevation with deterministic seeded value noise. The generator has no external RNG dependency and produces identical tile data for the same config and seed in the same implementation. This is not a cross-platform floating-point determinism guarantee.
+
+The initial 64 x 64 map therefore contains 4 x 4 chunks. Chunk grouping is used for presentation invalidation: changing a tile refreshes the visuals in its containing chunk. The client still creates one sprite per tile; off-screen chunk culling/streaming is not implemented yet. Elevation currently affects base terrain coloring; slope shading remains future work.
+
+## 6. Road graph and zoning
+
+Road nodes occupy tile centers and have IDs derived directly from TileCoord. Road edges join orthogonally adjacent nodes and use a canonical ordered endpoint pair as their stable ID. A straight segment expands to an inclusive sequence of tile nodes and one edge between each adjacent pair. Segment endpoints must share the same row or column. Crossing paths reuse the shared node, which merges intersections without duplicate edges.
+
+RoadGraph plans a complete segment before mutation. Out-of-bounds, zero-length, diagonal, zone-overlap, road-type-conflict, and duplicate requests are rejected. The simulation checks available funds before applying the plan, so rejected commands do not mutate graph, tile data, or balance. Removing a segment deletes only its edges and prunes nodes that no longer have a connection; a crossing road retains the shared intersection. Removing one road tile removes that node and its incident edges.
+
+Zones may be placed only on non-road tiles with a road node in one of the four cardinally adjacent tiles. Diagonal adjacency does not count. The first construction budget is intentionally small and provisional; money is represented as integer minor units rather than floating point.
+
+Road geometry is currently an abstract centerline graph. Curves, lanes, geometric intersections, grade separation, road upgrades, parcels/lots, and sophisticated invalid-placement visuals are not implemented.
+
+## 7. Simulation time and determinism
 
 The foundation configures FixedUpdate at 10 Hz. Render frames and camera movement run independently of simulation ticks.
 
 A fixed timestep does not guarantee deterministic simulation. Floating-point behavior, unordered iteration, random generation, and command ordering can still diverge. Before relying on replay/lockstep, add a seeded RNG, stable command order, integer minor units for money, state hashes, and replay tests. First define repeatability on the same server build/platform; cross-platform determinism is a separate requirement.
 
-## 7. Persistence plan
+## 8. Persistence plan
 
 Persist explicit domain DTOs, not the full Bevy World or renderer entities. The future save envelope should contain format ID, schema version, game build, world seed/config, map/chunks, roads, zones, buildings, services, economy, and simulation clock.
 
 Use explicit migrations. Add temporary-file + atomic replacement, backup recovery, corruption handling, and golden fixtures before calling save/load production-ready. Choose text vs binary serialization after measuring size and time.
 
-## 8. Networking plan
+## 9. Networking plan
 
 No transport is implemented or finally selected. WebSocket over TLS is the first low-risk candidate because browsers expose WebSocket APIs and standard HTTP/TCP infrastructure is widely available. Benchmark framing, acknowledgement latency, snapshot bandwidth, reconnect, and head-of-line blocking.
 
 Evaluate WebTransport/QUIC or native UDP only after validating target browser/device support and deployment complexity. The first multiplayer slice should implement protocol versioning, command sequence IDs, server validation, initial snapshots, state versions, deltas, reconnect, and late join. Do not start with rollback.
 
-## 9. Server responsibility
+## 10. Server responsibility
 
 Future server owns session identity, lobby/join access, authoritative simulation, server-controlled pause/speed, snapshot/delta generation, persistence/recovery, rate limits, logging, metrics, and abuse detection. Never trust client-submitted final world state, balance, population, cost, or ownership.
 
-## 10. Testing and platform gates
+## 11. Testing and platform gates
 
-- Unit tests: coordinates, bounds, validation, economy arithmetic.
+- Unit tests: coordinates, bounds, validation, graph invariants, economy arithmetic.
 - Integration tests: command -> state change -> message.
 - Fixed-clock/replay tests before making determinism claims.
 - Save schema/migration fixtures before changing persisted formats.
@@ -120,10 +134,10 @@ Future server owns session identity, lobby/join access, authoritative simulation
 
 Desktop uses native Bevy/winit backends. The current feature set omits Bevy multi_threaded to make a single-thread WASM build easier to evaluate; this may reduce desktop parallelism and must be profiled. WASM CI proves compilation only, not browser hosting, WebGL runtime, iOS Safari, Android compatibility, memory use, touch UX, or smartphone FPS.
 
-For mobile web, keep input actions device-independent, avoid assumptions about browser threads/shared-memory atomics, validate WebGL2 and assets, and test browser storage, page lifecycle, memory pressure, and touch gestures on real devices.
+For mobile web, keep input actions device-independent, avoid assumptions about browser threads/shared-memory atomics, validate WebGL2 and assets, and test browser storage, page lifecycle, memory pressure, and touch gestures on real devices. Touch pan/pinch is not yet implemented in the desktop camera controller.
 
-## 11. Security and observability
+## 12. Security and observability
 
 Treat all client commands as untrusted. Validate coordinates, payload sizes, command rates, permissions, ownership, and funds at the authority boundary. Version network messages before deserialization into domain state. Keep server secrets/dependencies out of WASM.
 
-Use structured tracing for session lifecycle, command accept/reject, tick duration, state version, and save failures. Do not log secrets or tokens.
+Use structured tracing for session lifecycle, command accept/reject, tick duration, state version, and save failures.
