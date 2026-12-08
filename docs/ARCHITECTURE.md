@@ -60,27 +60,38 @@ The client-only TileVisual and RoadPreviewVisual markers are presentation data. 
 - RoadGraph: canonical centerline road nodes and edges. Node IDs are tile coordinates; edge IDs are canonical ordered endpoint pairs. BTreeMap/BTreeSet provide stable iteration.
 - CityBudget: available funds in integer minor units; current road construction values are provisional and will be tuned with the economy.
 - TimeResource: simulation tick, game time, pause state, speed multiplier.
+- CommandQueue: simulation-owned persistent FIFO of typed construction commands (`VecDeque<SimulationCommand>`).
 
-Simulation owns mutation of MapResource, RoadGraph, CityBudget, and TimeResource. Client input sends commands; server will own the authoritative instance in multiplayer.
+Simulation owns mutation of MapResource, RoadGraph, CityBudget, TimeResource, and CommandQueue. Client input enqueues commands; server will own the authoritative instance in multiplayer.
 
 ## 4. Current command flow
 
-    Mouse drag / touch endpoint taps
-      -> InputPlugin
-      -> RoadSegmentRequested
-      -> SimulationPlugin validates geometry, map bounds, zone occupancy, road type, and budget
-      -> RoadGraph + MapResource mutation
-      -> TileChanged + RoadGraphChanged + BuildOutcome
-      -> MapPlugin refreshes affected terrain, road surfaces/markings, and intersections
+Authoritative construction is fixed-tick, not render-frame:
 
-    Zone / clear click
-      -> BuildRequested
-      -> SimulationPlugin validates road frontage and tile state
-      -> MapResource / RoadGraph mutation
-      -> TileChanged + RoadGraphChanged (when a road is cleared) + BuildOutcome
-      -> MapPlugin updates zone and road overlays
+    Client input (Update)
+      -> InputPlugin maps mouse/touch to intent
+      -> enqueue into simulation `CommandQueue` (persistent FIFO `VecDeque`)
+      -> commands survive frames with zero FixedUpdate runs
 
-Build messages express intent, not accepted state. BuildOutcome reports accepted cost, a structured rejection, or a no-op. TileChanged is emitted only after a successful state transition. A future network adapter will carry the same command DTO to the server; a network client must not mutate authoritative resources directly.
+    FixedUpdate per simulation tick (ordered sets)
+      1. SimulationFixedSet::ApplyCommands
+           drain the entire pending queue once
+           apply each command exactly once in FIFO enqueue order
+           validate geometry, bounds, occupancy, frontage, budget
+           mutate RoadGraph / MapResource / CityBudget
+           emit TileChanged + RoadGraphChanged + BuildOutcome
+      2. SimulationFixedSet::AdvanceClock
+           advance TimeResource when not paused and tick rate is valid
+
+    Client presentation (Update)
+      -> MapPlugin reads TileChanged / RoadGraphChanged produced by fixed ticks
+      -> refreshes terrain, road surfaces/markings, zone overlays
+
+Input collection stays in Update because pointer/touch state is frame-timed. The durable queue is a simulation-owned resource, not a short-lived Bevy Message buffer, so pending commands are not lost when a frame does not run FixedUpdate and are not re-applied when a frame runs multiple fixed ticks.
+
+Build intent expresses a request, not accepted state. BuildOutcome reports accepted cost, a structured rejection, or a no-op. TileChanged is emitted only after a successful state transition. A future network adapter will carry the same command DTO to the server; a network client must not mutate authoritative resources directly.
+
+Future demand and growth systems should schedule after AdvanceClock (or in a new set ordered after it) so they observe the post-command world and the updated clock. Do not insert growth systems before ApplyCommands without an explicit ADR.
 
 ## 5. World, tile, and chunk coordinates
 
@@ -108,7 +119,9 @@ Road geometry is currently an abstract centerline graph. Curves, lanes, geometri
 
 The foundation configures FixedUpdate from `AppConfig.simulation_tick_hz` once at Startup (default 10 Hz; valid range 1–240 Hz inclusive). Invalid rates (NaN, infinite, zero, negative, below 1 Hz, above 240 Hz) fall back to the default fixed clock and freeze game time; a one-shot warning is emitted. Game-time steps are taken from `Time<Fixed>::delta`, not by re-reading `AppConfig` each tick, so post-startup config changes do not desynchronize the clock. Render frames and camera movement run independently of simulation ticks.
 
-A fixed timestep does not guarantee deterministic simulation. Floating-point behavior, unordered iteration, random generation, and command ordering can still diverge. Before relying on replay/lockstep, add a seeded RNG, stable command order, integer minor units for money, state hashes, and replay tests. First define repeatability on the same server build/platform; cross-platform determinism is a separate requirement.
+Within each FixedUpdate tick, system order is locked by `SimulationFixedSet`: ApplyCommands (drain FIFO `CommandQueue`) then AdvanceClock. Construction commands therefore land on a defined tick boundary before the clock advances. Client presentation systems in Update observe the resulting output messages without depending on Update-scheduled mutation of authoritative state.
+
+A fixed timestep does not guarantee deterministic simulation. Floating-point behavior, unordered iteration, and random generation can still diverge. Command application order is now FIFO and fixed-tick, which removes one major source of non-determinism. Before relying on replay/lockstep, still add a seeded RNG, integer minor units for money, state hashes, and replay tests. First define repeatability on the same server build/platform; cross-platform determinism is a separate requirement.
 
 ## 8. Persistence plan
 
@@ -130,7 +143,7 @@ Future server owns session identity, lobby/join access, authoritative simulation
 
 - Unit tests: coordinates, bounds, validation, graph invariants, economy arithmetic.
 - Exhaustive deterministic property-style tests over every horizontal and vertical segment on a small grid, including reversed endpoints, stable edge identity, connectivity, and add/remove consistency.
-- Integration tests: command -> state change -> message.
+- Integration tests: command queue -> fixed-tick apply -> state change -> output message.
 - Fixed-clock/replay tests before making determinism claims.
 - Save schema/migration fixtures before changing persisted formats.
 - Multiplayer latency, packet-loss, reconnect, late-join, and soak tests.
