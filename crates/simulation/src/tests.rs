@@ -396,14 +396,15 @@ fn schedule_test_app(tick_hz: f64, frame_ms: u64) -> App {
         map_height_tiles: 12,
         ..AppConfig::default()
     });
-    app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
-        frame_ms,
-    )));
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO));
     app.init_resource::<PendingTestEnqueue>();
     app.init_resource::<OutputMessageCounts>();
     app.add_plugins((TimePlugin, SimulationPlugin));
     app.add_systems(Update, (enqueue_from_update, collect_output_messages));
     app.update();
+    app.world_mut().insert_resource(TimeUpdateStrategy::ManualDuration(
+        Duration::from_millis(frame_ms),
+    ));
     app
 }
 
@@ -465,8 +466,11 @@ fn command_survives_frames_without_fixed_tick() {
     assert_eq!(app.world().resource::<TimeResource>().tick, 0);
     app.world_mut().resource_mut::<PendingTestEnqueue>().0 =
         Some(road_cmd(TileCoord { x: 2, y: 2 }, TileCoord { x: 5, y: 2 }));
+
+    // Update enqueues after the fixed loop. The first four 20 ms frames
+    // remain below the 100 ms fixed interval.
     app.update();
-    for _ in 0..4 {
+    for _ in 0..3 {
         app.update();
         assert_eq!(app.world().resource::<TimeResource>().tick, 0);
         assert_eq!(app.world().resource::<CommandQueue>().len(), 1);
@@ -475,6 +479,16 @@ fn command_survives_frames_without_fixed_tick() {
     assert_eq!(
         app.world().resource::<CityBudget>().available_minor_units,
         DEFAULT_CITY_BUDGET_MINOR_UNITS
+    );
+
+    // The next eligible fixed tick drains the command exactly once.
+    app.update();
+    assert_eq!(app.world().resource::<TimeResource>().tick, 1);
+    assert!(app.world().resource::<CommandQueue>().is_empty());
+    assert_eq!(app.world().resource::<RoadGraph>().node_count(), 4);
+    assert_eq!(
+        app.world().resource::<CityBudget>().available_minor_units,
+        DEFAULT_CITY_BUDGET_MINOR_UNITS - 4 * ROAD_COST_PER_TILE_MINOR_UNITS
     );
 }
 
@@ -640,27 +654,122 @@ fn bevy_app_invalid_tick_rate_freezes_game_time_at_default_fixed_clock() {
 }
 
 #[test]
+fn segment_position_traversal_is_inclusive_and_order_independent() {
+    let mut horizontal = Vec::new();
+    for_each_segment_position(
+        TileCoord { x: 4, y: 3 },
+        TileCoord { x: 1, y: 3 },
+        |position| horizontal.push(position),
+    );
+    assert_eq!(
+        horizontal,
+        [
+            TileCoord { x: 1, y: 3 },
+            TileCoord { x: 2, y: 3 },
+            TileCoord { x: 3, y: 3 },
+            TileCoord { x: 4, y: 3 },
+        ]
+    );
+
+    let mut vertical = Vec::new();
+    for_each_segment_position(
+        TileCoord { x: 2, y: 5 },
+        TileCoord { x: 2, y: 2 },
+        |position| vertical.push(position),
+    );
+    assert_eq!(
+        vertical,
+        [
+            TileCoord { x: 2, y: 2 },
+            TileCoord { x: 2, y: 3 },
+            TileCoord { x: 2, y: 4 },
+            TileCoord { x: 2, y: 5 },
+        ]
+    );
+
+    let mut diagonal = Vec::new();
+    for_each_segment_position(
+        TileCoord { x: 1, y: 1 },
+        TileCoord { x: 2, y: 2 },
+        |position| diagonal.push(position),
+    );
+    assert!(diagonal.is_empty());
+}
+
+#[test]
 fn queue_capacity_is_preserved_across_drains() {
     let mut app = schedule_test_app(10.0, 100);
-    for i in 0..8u32 {
-        app.world_mut()
-            .resource_mut::<CommandQueue>()
-            .enqueue_road_segment(RoadSegmentRequested {
-                start: TileCoord { x: i, y: 0 },
-                end: TileCoord { x: i, y: 0 },
+    {
+        let mut queue = app.world_mut().resource_mut::<CommandQueue>();
+        for y in 0_i32..8 {
+            queue.enqueue_road_segment(RoadSegmentRequested {
+                start: TileCoord { x: 0, y },
+                end: TileCoord { x: 1, y },
                 road_type: RoadType::Local,
             });
+        }
     }
-    let len_before = app.world().resource::<CommandQueue>().len();
-    assert_eq!(len_before, 8);
+
+    let capacity_before = app
+        .world()
+        .resource::<CommandQueue>()
+        .pending
+        .capacity();
+    assert_eq!(app.world().resource::<CommandQueue>().len(), 8);
+    assert!(capacity_before >= 8);
+
     app.update();
-    assert!(app.world().resource::<CommandQueue>().is_empty());
+    {
+        let queue = app.world().resource::<CommandQueue>();
+        assert!(queue.is_empty());
+        assert_eq!(queue.pending.capacity(), capacity_before);
+    }
+    assert_eq!(app.world().resource::<RoadGraph>().node_count(), 16);
+    assert_eq!(app.world().resource::<RoadGraph>().edge_count(), 8);
+    assert_eq!(
+        app.world().resource::<CityBudget>().available_minor_units,
+        DEFAULT_CITY_BUDGET_MINOR_UNITS - 16 * ROAD_COST_PER_TILE_MINOR_UNITS
+    );
+    assert_eq!(
+        app.world().resource::<OutputMessageCounts>().build_outcome,
+        8
+    );
+    assert_eq!(
+        app.world().resource::<OutputMessageCounts>().tile_changed,
+        16
+    );
+    assert_eq!(
+        app.world().resource::<OutputMessageCounts>().road_graph_changed,
+        16
+    );
+
     app.world_mut()
         .resource_mut::<CommandQueue>()
         .enqueue_road_segment(RoadSegmentRequested {
-            start: TileCoord { x: 0, y: 5 },
-            end: TileCoord { x: 2, y: 5 },
+            start: TileCoord { x: 3, y: 10 },
+            end: TileCoord { x: 4, y: 10 },
             road_type: RoadType::Local,
         });
-    assert_eq!(app.world().resource::<CommandQueue>().len(), 1);
+    {
+        let queue = app.world().resource::<CommandQueue>();
+        assert_eq!(queue.len(), 1);
+        assert_eq!(queue.pending.capacity(), capacity_before);
+    }
+
+    app.update();
+    {
+        let queue = app.world().resource::<CommandQueue>();
+        assert!(queue.is_empty());
+        assert_eq!(queue.pending.capacity(), capacity_before);
+    }
+    assert_eq!(app.world().resource::<RoadGraph>().node_count(), 18);
+    assert_eq!(app.world().resource::<RoadGraph>().edge_count(), 9);
+    assert_eq!(
+        app.world().resource::<CityBudget>().available_minor_units,
+        DEFAULT_CITY_BUDGET_MINOR_UNITS - 18 * ROAD_COST_PER_TILE_MINOR_UNITS
+    );
+    assert_eq!(
+        app.world().resource::<OutputMessageCounts>().build_outcome,
+        9
+    );
 }

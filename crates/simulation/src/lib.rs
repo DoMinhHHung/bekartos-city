@@ -250,9 +250,9 @@ fn apply_one_road_segment(
             for change in tile_changes {
                 changes.write(change);
             }
-            for position in segment_positions(request.start, request.end) {
+            for_each_segment_position(request.start, request.end, |position| {
                 graph_changes.write(RoadGraphChanged { position });
-            }
+            });
             outcomes.write(BuildOutcome {
                 action,
                 status: BuildOutcomeStatus::Accepted { cost_minor_units },
@@ -284,9 +284,9 @@ fn apply_one_road_removal(
             for change in tile_changes {
                 changes.write(change);
             }
-            for position in segment_positions(request.start, request.end) {
+            for_each_segment_position(request.start, request.end, |position| {
                 graph_changes.write(RoadGraphChanged { position });
-            }
+            });
             outcomes.write(BuildOutcome {
                 action,
                 status: BuildOutcomeStatus::Accepted {
@@ -452,17 +452,19 @@ pub fn apply_build_request(
     }
 }
 
-fn segment_positions(start: TileCoord, end: TileCoord) -> Vec<TileCoord> {
+fn for_each_segment_position(
+    start: TileCoord,
+    end: TileCoord,
+    mut visit: impl FnMut(TileCoord),
+) {
     if start.x == end.x {
-        (start.y.min(end.y)..=start.y.max(end.y))
-            .map(|y| TileCoord { x: start.x, y })
-            .collect()
+        for y in start.y.min(end.y)..=start.y.max(end.y) {
+            visit(TileCoord { x: start.x, y });
+        }
     } else if start.y == end.y {
-        (start.x.min(end.x)..=start.x.max(end.x))
-            .map(|x| TileCoord { x, y: start.y })
-            .collect()
-    } else {
-        Vec::new()
+        for x in start.x.min(end.x)..=start.x.max(end.x) {
+            visit(TileCoord { x, y: start.y });
+        }
     }
 }
 
