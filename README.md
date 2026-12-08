@@ -25,7 +25,7 @@ Implemented:
 - Green/red tile placement previews for zoning and clear tools.
 - Exhaustive deterministic graph property tests covering axis-aligned segments, direction-independent edge IDs, connectivity, segment removal, and isolated-node pruning.
 - GitHub Actions checks for formatting, Clippy, locked Windows/macOS/Linux compilation, declared-MSRV compilation, workspace tests, locked WebAssembly compilation, and dependency auditing against Cargo.lock.
-- Pinned GitHub Actions dependencies, scheduled dependency auditing, and Dependabot configuration.
+- Pinned GitHub Actions dependencies, Dependabot configuration, and a weekly audit schedule (which becomes active when the workflow is present on the default branch).
 - Architecture, product-scope, contribution, roadmap, security, repository-setup, and architecture decision documents.
 
 Not implemented yet:

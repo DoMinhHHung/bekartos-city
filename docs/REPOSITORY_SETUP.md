@@ -8,8 +8,10 @@ Last reviewed: 2026-12-08
 
 - Default branch: main.
 - Active setup branch: feat/init-repo.
+- GitHub reports main and feat/init-repo as unprotected (protected=false) as of 2026-12-08; apply the branch rules in section 1 manually.
 - Cargo.lock is tracked.
 - GitHub Actions CI runs on pushes, pull requests, merge-queue checks, manual dispatch, and a weekly schedule.
+- Weekly scheduled runs execute only from the default branch; they begin after this workflow is present on main.
 - CI grants only contents: read.
 - Third-party Actions are pinned to full commit SHAs.
 - Dependabot checks Cargo dependencies and GitHub Actions weekly.
