@@ -195,10 +195,8 @@ impl MapResource {
             return None;
         }
 
-        let x = (position.x as f32 + 0.5 - self.width_tiles as f32 * 0.5)
-            * self.tile_size_meters;
-        let y = (position.y as f32 + 0.5 - self.height_tiles as f32 * 0.5)
-            * self.tile_size_meters;
+        let x = (position.x as f32 + 0.5 - self.width_tiles as f32 * 0.5) * self.tile_size_meters;
+        let y = (position.y as f32 + 0.5 - self.height_tiles as f32 * 0.5) * self.tile_size_meters;
 
         Some(Vec2::new(x, y))
     }
@@ -455,7 +453,7 @@ mod tests {
         let config = AppConfig {
             map_width_tiles: 32,
             map_height_tiles: 24,
-            ..default()
+            ..AppConfig::default()
         };
         let first = MapResource::from_config(&config);
         let second = MapResource::from_config(&config);
@@ -469,7 +467,7 @@ mod tests {
         let config = AppConfig {
             map_width_tiles: 32,
             map_height_tiles: 24,
-            ..default()
+            ..AppConfig::default()
         };
         let first = MapResource::from_config(&config);
         let second = MapResource::from_config(&AppConfig {

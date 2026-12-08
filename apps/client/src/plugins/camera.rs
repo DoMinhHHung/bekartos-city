@@ -83,7 +83,7 @@ fn move_camera(
         }
     }
 
-    clamp_camera_to_map(&mut transform, &projection, window, &map);
+    clamp_camera_to_map(&mut transform, &projection, *window, &map);
 }
 
 fn clamp_camera_to_map(

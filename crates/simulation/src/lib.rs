@@ -5,8 +5,7 @@ use bevy_ecs::{
 };
 use bevy_time::{Fixed, Time};
 use game_shared::{
-    AppConfig, BuildKind, BuildRequested, MapResource, TileChanged, TileCoord, TileData,
-    TimeResource,
+    AppConfig, BuildKind, BuildRequested, MapResource, TileChanged, TimeResource,
 };
 
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -103,7 +102,7 @@ fn advance_simulation_time(mut game_time: ResMut<TimeResource>, config: Res<AppC
 #[cfg(test)]
 mod tests {
     use super::*;
-    use game_shared::ZoneKind;
+    use game_shared::{TileCoord, ZoneKind};
 
     #[test]
     fn accepted_build_request_changes_tile_and_returns_change_record() {
@@ -162,28 +161,32 @@ mod tests {
         let config = AppConfig {
             map_width_tiles: 8,
             map_height_tiles: 8,
-            ..default()
+            ..AppConfig::default()
         };
         let mut map = MapResource::from_config(&config);
         let position = TileCoord { x: 3, y: 4 };
         let elevation = map.get(position).expect("tile exists").elevation_meters;
 
-        assert!(apply_build_request(
-            &mut map,
-            BuildRequested {
-                position,
-                kind: BuildKind::Zone(ZoneKind::Residential),
-            }
-        )
-        .is_some());
-        assert!(apply_build_request(
-            &mut map,
-            BuildRequested {
-                position,
-                kind: BuildKind::Clear,
-            }
-        )
-        .is_some());
+        assert!(
+            apply_build_request(
+                &mut map,
+                BuildRequested {
+                    position,
+                    kind: BuildKind::Zone(ZoneKind::Residential),
+                }
+            )
+            .is_some()
+        );
+        assert!(
+            apply_build_request(
+                &mut map,
+                BuildRequested {
+                    position,
+                    kind: BuildKind::Clear,
+                }
+            )
+            .is_some()
+        );
         assert_eq!(
             map.get(position).map(|tile| tile.elevation_meters),
             Some(elevation)
