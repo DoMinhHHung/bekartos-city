@@ -87,8 +87,12 @@ jobs:
           sudo apt-get install --yes pkg-config libudev-dev libxkbcommon-dev libwayland-dev libx11-dev
       - name: Cache Cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Verify MSRV toolchain is active
+        run: |
+          rustc +1.97.1 --version
+          cargo +1.97.1 --version
       - name: Check declared MSRV
-        run: cargo check --locked --workspace --all-targets --all-features
+        run: cargo +1.97.1 check --locked --workspace --all-targets --all-features
 
   test:
     name: Workspace tests
