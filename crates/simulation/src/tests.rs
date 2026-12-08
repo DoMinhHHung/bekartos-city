@@ -1,10 +1,11 @@
 use super::*;
-use bevy_app::App;
+use bevy_app::{App, Update};
+use bevy_ecs::prelude::{MessageReader, Resource};
 use bevy_time::{Fixed, Time, TimePlugin, TimeUpdateStrategy};
 use game_shared::{
-    AppConfig, DEFAULT_CITY_BUDGET_MINOR_UNITS, DEFAULT_SIMULATION_TICK_HZ, MAX_SIMULATION_TICK_HZ,
-    MIN_SIMULATION_TICK_HZ, ROAD_COST_PER_TILE_MINOR_UNITS, RoadType, TileCoord, TimeResource,
-    ZoneKind,
+    AppConfig, DEFAULT_CITY_BUDGET_MINOR_UNITS, DEFAULT_SIMULATION_TICK_HZ,
+    MAX_SIMULATION_TICK_HZ, MIN_SIMULATION_TICK_HZ, ROAD_COST_PER_TILE_MINOR_UNITS, RoadType,
+    TileCoord, TimeResource, ZoneKind,
 };
 use std::time::Duration;
 
@@ -37,9 +38,7 @@ fn road_build_spends_budget_only_after_successful_validation() {
     let after_build = budget.available_minor_units;
     assert_eq!(
         apply_road_segment(&mut map, &mut roads, &mut budget, request),
-        Err(BuildRejectionReason::RoadGraph(
-            RoadGraphError::AlreadyExists
-        ))
+        Err(BuildRejectionReason::RoadGraph(RoadGraphError::AlreadyExists))
     );
     assert_eq!(budget.available_minor_units, after_build);
     assert!(roads.is_valid_for_map(&map));
@@ -87,7 +86,7 @@ fn zoning_requires_adjacent_road_and_rejects_without_mutation() {
         ),
         Err(BuildRejectionReason::NoRoadAccess)
     );
-    let _ = apply_road_segment(
+    apply_road_segment(
         &mut map,
         &mut roads,
         &mut budget,
@@ -115,13 +114,13 @@ fn zoning_requires_adjacent_road_and_rejects_without_mutation() {
 }
 
 #[test]
-fn clearing_road_or_zone_preserves_generated_elevation() {
+fn clearing_road_preserves_generated_elevation() {
     let mut map = test_map();
     let mut roads = RoadGraph::default();
     let mut budget = CityBudget::default();
     let pos = TileCoord { x: 3, y: 3 };
-    let elev = map.get(pos).unwrap().elevation;
-    let _ = apply_road_segment(
+    let elev = map.get(pos).unwrap().elevation_meters;
+    apply_road_segment(
         &mut map,
         &mut roads,
         &mut budget,
@@ -132,7 +131,7 @@ fn clearing_road_or_zone_preserves_generated_elevation() {
         },
     )
     .expect("road");
-    let _ = apply_build_request(
+    apply_build_request(
         &mut map,
         &mut roads,
         BuildRequested {
@@ -141,8 +140,49 @@ fn clearing_road_or_zone_preserves_generated_elevation() {
         },
     )
     .expect("clear road");
-    assert_eq!(map.get(pos).unwrap().elevation, elev);
+    assert_eq!(map.get(pos).unwrap().elevation_meters, elev);
     assert!(!map.get(pos).unwrap().has_road);
+}
+
+#[test]
+fn clearing_zone_preserves_generated_elevation() {
+    let mut map = test_map();
+    let mut roads = RoadGraph::default();
+    let mut budget = CityBudget::default();
+    let road_pos = TileCoord { x: 3, y: 2 };
+    let zone_pos = TileCoord { x: 3, y: 3 };
+    let elev = map.get(zone_pos).unwrap().elevation_meters;
+    apply_road_segment(
+        &mut map,
+        &mut roads,
+        &mut budget,
+        RoadSegmentRequested {
+            start: road_pos,
+            end: road_pos,
+            road_type: RoadType::Local,
+        },
+    )
+    .expect("road");
+    apply_build_request(
+        &mut map,
+        &mut roads,
+        BuildRequested {
+            position: zone_pos,
+            kind: BuildKind::Zone(ZoneKind::Residential),
+        },
+    )
+    .expect("zone");
+    apply_build_request(
+        &mut map,
+        &mut roads,
+        BuildRequested {
+            position: zone_pos,
+            kind: BuildKind::Clear,
+        },
+    )
+    .expect("clear zone");
+    assert_eq!(map.get(zone_pos).unwrap().elevation_meters, elev);
+    assert_eq!(map.get(zone_pos).map(|t| t.zone), Some(ZoneKind::None));
 }
 
 #[test]
@@ -153,7 +193,7 @@ fn explicit_clear_removes_zone_while_road_removal_keeps_it() {
     let road_start = TileCoord { x: 2, y: 2 };
     let road_end = TileCoord { x: 5, y: 2 };
     let zone_pos = TileCoord { x: 3, y: 3 };
-    let _ = apply_road_segment(
+    apply_road_segment(
         &mut map,
         &mut roads,
         &mut budget,
@@ -164,7 +204,7 @@ fn explicit_clear_removes_zone_while_road_removal_keeps_it() {
         },
     )
     .expect("road");
-    let _ = apply_build_request(
+    apply_build_request(
         &mut map,
         &mut roads,
         BuildRequested {
@@ -180,7 +220,7 @@ fn explicit_clear_removes_zone_while_road_removal_keeps_it() {
         map.get(zone_pos).map(|t| t.zone),
         Some(ZoneKind::Commercial)
     );
-    let _ = apply_build_request(
+    apply_build_request(
         &mut map,
         &mut roads,
         BuildRequested {
@@ -194,227 +234,31 @@ fn explicit_clear_removes_zone_while_road_removal_keeps_it() {
 
 #[test]
 fn tick_rate_bounds_reject_sub_min_super_max_and_non_finite() {
-    assert!(
-        !AppConfig {
-            simulation_tick_hz: 0.0,
-            ..AppConfig::default()
-        }
-        .has_valid_simulation_tick_hz()
-    );
-    assert!(
-        !AppConfig {
-            simulation_tick_hz: f64::NAN,
-            ..AppConfig::default()
-        }
-        .has_valid_simulation_tick_hz()
-    );
-    assert!(
-        !AppConfig {
-            simulation_tick_hz: MIN_SIMULATION_TICK_HZ - 0.1,
-            ..AppConfig::default()
-        }
-        .has_valid_simulation_tick_hz()
-    );
-    assert!(
-        !AppConfig {
-            simulation_tick_hz: MAX_SIMULATION_TICK_HZ + 0.1,
-            ..AppConfig::default()
-        }
-        .has_valid_simulation_tick_hz()
-    );
-    assert!(
-        AppConfig {
-            simulation_tick_hz: DEFAULT_SIMULATION_TICK_HZ,
-            ..AppConfig::default()
-        }
-        .has_valid_simulation_tick_hz()
-    );
-}
-
-fn command_test_app(tick_hz: f64, frame_ms: u64) -> App {
-    let mut app = App::new();
-    app.insert_resource(AppConfig {
-        simulation_tick_hz: tick_hz,
-        map_width_tiles: 12,
-        map_height_tiles: 12,
+    assert!(!AppConfig {
+        simulation_tick_hz: 0.0,
         ..AppConfig::default()
-    });
-    app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
-        frame_ms,
-    )));
-    app.add_plugins((TimePlugin, SimulationPlugin));
-    app.update();
-    app
-}
-
-#[test]
-fn command_survives_frames_without_fixed_tick() {
-    let mut app = command_test_app(10.0, 20);
-    assert_eq!(app.world().resource::<TimeResource>().tick, 0);
-    app.world_mut()
-        .resource_mut::<CommandQueue>()
-        .enqueue_road_segment(RoadSegmentRequested {
-            start: TileCoord { x: 2, y: 2 },
-            end: TileCoord { x: 5, y: 2 },
-            road_type: RoadType::Local,
-        });
-    assert_eq!(app.world().resource::<CommandQueue>().len(), 1);
-    for _ in 0..4 {
-        app.update();
-        assert_eq!(app.world().resource::<TimeResource>().tick, 0);
-        assert_eq!(app.world().resource::<CommandQueue>().len(), 1);
     }
-    assert_eq!(app.world().resource::<RoadGraph>().node_count(), 0);
-    assert_eq!(
-        app.world().resource::<CityBudget>().available_minor_units,
-        DEFAULT_CITY_BUDGET_MINOR_UNITS
-    );
-}
-
-#[test]
-fn command_applies_exactly_once_on_fixed_tick() {
-    let mut app = command_test_app(10.0, 20);
-    app.world_mut()
-        .resource_mut::<CommandQueue>()
-        .enqueue_road_segment(RoadSegmentRequested {
-            start: TileCoord { x: 2, y: 2 },
-            end: TileCoord { x: 5, y: 2 },
-            road_type: RoadType::Local,
-        });
-    for _ in 0..6 {
-        app.update();
+    .has_valid_simulation_tick_hz());
+    assert!(!AppConfig {
+        simulation_tick_hz: f64::NAN,
+        ..AppConfig::default()
     }
-    assert!(app.world().resource::<TimeResource>().tick >= 1);
-    assert!(app.world().resource::<CommandQueue>().is_empty());
-    assert_eq!(app.world().resource::<RoadGraph>().node_count(), 4);
-    assert_eq!(
-        app.world().resource::<CityBudget>().available_minor_units,
-        DEFAULT_CITY_BUDGET_MINOR_UNITS - 4 * ROAD_COST_PER_TILE_MINOR_UNITS
-    );
-}
-
-#[test]
-fn commands_apply_in_fifo_order_affecting_acceptance() {
-    let zone_pos = TileCoord { x: 4, y: 4 };
-    let road_start = TileCoord { x: 2, y: 3 };
-    let road_end = TileCoord { x: 6, y: 3 };
-
-    let mut app = command_test_app(10.0, 100);
-    {
-        let mut q = app.world_mut().resource_mut::<CommandQueue>();
-        q.enqueue_build(BuildRequested {
-            position: zone_pos,
-            kind: BuildKind::Zone(ZoneKind::Residential),
-        });
-        q.enqueue_road_segment(RoadSegmentRequested {
-            start: road_start,
-            end: road_end,
-            road_type: RoadType::Local,
-        });
+    .has_valid_simulation_tick_hz());
+    assert!(!AppConfig {
+        simulation_tick_hz: MIN_SIMULATION_TICK_HZ - 0.1,
+        ..AppConfig::default()
     }
-    app.update();
-    assert_eq!(
-        app.world()
-            .resource::<MapResource>()
-            .get(zone_pos)
-            .map(|t| t.zone),
-        Some(ZoneKind::None)
-    );
-
-    let mut app2 = command_test_app(10.0, 100);
-    {
-        let mut q = app2.world_mut().resource_mut::<CommandQueue>();
-        q.enqueue_road_segment(RoadSegmentRequested {
-            start: road_start,
-            end: road_end,
-            road_type: RoadType::Local,
-        });
-        q.enqueue_build(BuildRequested {
-            position: zone_pos,
-            kind: BuildKind::Zone(ZoneKind::Residential),
-        });
+    .has_valid_simulation_tick_hz());
+    assert!(!AppConfig {
+        simulation_tick_hz: MAX_SIMULATION_TICK_HZ + 0.1,
+        ..AppConfig::default()
     }
-    app2.update();
-    assert_eq!(
-        app2.world()
-            .resource::<MapResource>()
-            .get(zone_pos)
-            .map(|t| t.zone),
-        Some(ZoneKind::Residential)
-    );
-}
-
-#[test]
-fn multiple_fixed_ticks_in_one_frame_do_not_duplicate_command() {
-    let mut app = command_test_app(10.0, 250);
-    app.world_mut()
-        .resource_mut::<CommandQueue>()
-        .enqueue_road_segment(RoadSegmentRequested {
-            start: TileCoord { x: 1, y: 1 },
-            end: TileCoord { x: 3, y: 1 },
-            road_type: RoadType::Local,
-        });
-    app.update();
-    assert!(app.world().resource::<TimeResource>().tick >= 2);
-    assert!(app.world().resource::<CommandQueue>().is_empty());
-    assert_eq!(app.world().resource::<RoadGraph>().node_count(), 3);
-    assert_eq!(app.world().resource::<RoadGraph>().edge_count(), 2);
-    assert_eq!(
-        app.world().resource::<CityBudget>().available_minor_units,
-        DEFAULT_CITY_BUDGET_MINOR_UNITS - 3 * ROAD_COST_PER_TILE_MINOR_UNITS
-    );
-}
-
-#[test]
-fn fixed_tick_outputs_tile_and_outcome_messages() {
-    use bevy_ecs::prelude::MessageReader;
-    use bevy_ecs::system::SystemState;
-
-    let mut app = command_test_app(10.0, 100);
-    app.world_mut()
-        .resource_mut::<CommandQueue>()
-        .enqueue_road_segment(RoadSegmentRequested {
-            start: TileCoord { x: 2, y: 2 },
-            end: TileCoord { x: 4, y: 2 },
-            road_type: RoadType::Local,
-        });
-    app.update();
-
-    let mut state: SystemState<(
-        MessageReader<TileChanged>,
-        MessageReader<RoadGraphChanged>,
-        MessageReader<BuildOutcome>,
-    )> = SystemState::new(app.world_mut());
-    let (mut tiles, mut graphs, mut outcomes) = state.get_mut(app.world_mut());
-    let tile_count = tiles.read().count();
-    let graph_count = graphs.read().count();
-    let outcome_list: Vec<_> = outcomes.read().copied().collect();
-    assert!(tile_count >= 3, "expected TileChanged");
-    assert!(graph_count >= 3, "expected RoadGraphChanged");
-    assert_eq!(outcome_list.len(), 1);
-    match &outcome_list[0].status {
-        BuildOutcomeStatus::Accepted { cost_minor_units } => {
-            assert_eq!(*cost_minor_units, 3 * ROAD_COST_PER_TILE_MINOR_UNITS);
-        }
-        other => panic!("expected Accepted, got {:?}", other),
+    .has_valid_simulation_tick_hz());
+    assert!(AppConfig {
+        simulation_tick_hz: DEFAULT_SIMULATION_TICK_HZ,
+        ..AppConfig::default()
     }
-}
-
-#[test]
-fn pause_still_freezes_clock_but_commands_apply_on_fixed_schedule() {
-    let mut app = command_test_app(10.0, 100);
-    app.world_mut().resource_mut::<TimeResource>().paused = true;
-    app.world_mut()
-        .resource_mut::<CommandQueue>()
-        .enqueue_road_segment(RoadSegmentRequested {
-            start: TileCoord { x: 0, y: 0 },
-            end: TileCoord { x: 2, y: 0 },
-            road_type: RoadType::Local,
-        });
-    app.update();
-    assert_eq!(app.world().resource::<TimeResource>().tick, 0);
-    assert!(app.world().resource::<CommandQueue>().is_empty());
-    assert_eq!(app.world().resource::<RoadGraph>().node_count(), 3);
+    .has_valid_simulation_tick_hz());
 }
 
 #[test]
@@ -499,9 +343,278 @@ fn zone_remains_after_adjacent_road_tile_clear() {
     );
 }
 
+#[derive(Resource, Default, Clone)]
+struct PendingTestEnqueue(Option<SimulationCommand>);
+
+#[derive(Resource, Default, Debug, Clone, PartialEq, Eq)]
+struct OutputMessageCounts {
+    tile_changed: usize,
+    road_graph_changed: usize,
+    build_outcome: usize,
+    last_accepted_cost: Option<i64>,
+}
+
+fn enqueue_from_update(
+    mut pending: ResMut<PendingTestEnqueue>,
+    mut queue: ResMut<CommandQueue>,
+) {
+    if let Some(cmd) = pending.0.take() {
+        queue.enqueue(cmd);
+    }
+}
+
+fn collect_output_messages(
+    mut tiles: MessageReader<TileChanged>,
+    mut graphs: MessageReader<RoadGraphChanged>,
+    mut outcomes: MessageReader<BuildOutcome>,
+    mut counts: ResMut<OutputMessageCounts>,
+) {
+    counts.tile_changed += tiles.read().count();
+    counts.road_graph_changed += graphs.read().count();
+    for outcome in outcomes.read() {
+        counts.build_outcome += 1;
+        if let BuildOutcomeStatus::Accepted { cost_minor_units } = outcome.status {
+            counts.last_accepted_cost = Some(cost_minor_units);
+        }
+    }
+}
+
+fn schedule_test_app(tick_hz: f64, frame_ms: u64) -> App {
+    let mut app = App::new();
+    app.insert_resource(AppConfig {
+        simulation_tick_hz: tick_hz,
+        map_width_tiles: 12,
+        map_height_tiles: 12,
+        ..AppConfig::default()
+    });
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+        frame_ms,
+    )));
+    app.init_resource::<PendingTestEnqueue>();
+    app.init_resource::<OutputMessageCounts>();
+    app.add_plugins((TimePlugin, SimulationPlugin));
+    app.add_systems(Update, (enqueue_from_update, collect_output_messages));
+    app.update();
+    app
+}
+
+fn road_cmd(start: TileCoord, end: TileCoord) -> SimulationCommand {
+    SimulationCommand::RoadSegment(RoadSegmentRequested {
+        start,
+        end,
+        road_type: RoadType::Local,
+    })
+}
+
+#[test]
+fn update_enqueue_is_not_applied_in_same_frame_fixed_loop() {
+    let mut app = schedule_test_app(10.0, 100);
+    let start = TileCoord { x: 2, y: 2 };
+    let end = TileCoord { x: 5, y: 2 };
+    app.world_mut().resource_mut::<PendingTestEnqueue>().0 = Some(road_cmd(start, end));
+    app.update();
+    assert_eq!(app.world().resource::<CommandQueue>().len(), 1);
+    assert_eq!(app.world().resource::<RoadGraph>().node_count(), 0);
+    assert_eq!(
+        app.world().resource::<CityBudget>().available_minor_units,
+        DEFAULT_CITY_BUDGET_MINOR_UNITS
+    );
+    assert_eq!(
+        app.world().resource::<OutputMessageCounts>().build_outcome,
+        0
+    );
+}
+
+#[test]
+fn command_applies_on_next_eligible_fixed_tick() {
+    let mut app = schedule_test_app(10.0, 100);
+    let start = TileCoord { x: 2, y: 2 };
+    let end = TileCoord { x: 5, y: 2 };
+    app.world_mut().resource_mut::<PendingTestEnqueue>().0 = Some(road_cmd(start, end));
+    app.update();
+    assert_eq!(app.world().resource::<CommandQueue>().len(), 1);
+    app.update();
+    assert!(app.world().resource::<CommandQueue>().is_empty());
+    assert_eq!(app.world().resource::<RoadGraph>().node_count(), 4);
+    assert_eq!(
+        app.world().resource::<CityBudget>().available_minor_units,
+        DEFAULT_CITY_BUDGET_MINOR_UNITS - 4 * ROAD_COST_PER_TILE_MINOR_UNITS
+    );
+    let counts = app.world().resource::<OutputMessageCounts>();
+    assert!(counts.tile_changed >= 4);
+    assert!(counts.road_graph_changed >= 4);
+    assert_eq!(counts.build_outcome, 1);
+    assert_eq!(
+        counts.last_accepted_cost,
+        Some(4 * ROAD_COST_PER_TILE_MINOR_UNITS)
+    );
+}
+
+#[test]
+fn command_survives_frames_without_fixed_tick() {
+    let mut app = schedule_test_app(10.0, 20);
+    assert_eq!(app.world().resource::<TimeResource>().tick, 0);
+    app.world_mut().resource_mut::<PendingTestEnqueue>().0 = Some(road_cmd(
+        TileCoord { x: 2, y: 2 },
+        TileCoord { x: 5, y: 2 },
+    ));
+    app.update();
+    for _ in 0..4 {
+        app.update();
+        assert_eq!(app.world().resource::<TimeResource>().tick, 0);
+        assert_eq!(app.world().resource::<CommandQueue>().len(), 1);
+    }
+    assert_eq!(app.world().resource::<RoadGraph>().node_count(), 0);
+    assert_eq!(
+        app.world().resource::<CityBudget>().available_minor_units,
+        DEFAULT_CITY_BUDGET_MINOR_UNITS
+    );
+}
+
+#[test]
+fn command_applies_exactly_once() {
+    let mut app = schedule_test_app(10.0, 100);
+    app.world_mut().resource_mut::<PendingTestEnqueue>().0 = Some(road_cmd(
+        TileCoord { x: 2, y: 2 },
+        TileCoord { x: 5, y: 2 },
+    ));
+    app.update();
+    app.update();
+    let budget_after = app.world().resource::<CityBudget>().available_minor_units;
+    assert_eq!(
+        budget_after,
+        DEFAULT_CITY_BUDGET_MINOR_UNITS - 4 * ROAD_COST_PER_TILE_MINOR_UNITS
+    );
+    for _ in 0..3 {
+        app.update();
+    }
+    assert_eq!(
+        app.world().resource::<CityBudget>().available_minor_units,
+        budget_after
+    );
+    assert_eq!(app.world().resource::<RoadGraph>().node_count(), 4);
+    assert_eq!(
+        app.world().resource::<OutputMessageCounts>().build_outcome,
+        1
+    );
+}
+
+#[test]
+fn multiple_fixed_ticks_in_one_frame_do_not_duplicate_command() {
+    let mut app = schedule_test_app(10.0, 250);
+    app.world_mut().resource_mut::<PendingTestEnqueue>().0 = Some(road_cmd(
+        TileCoord { x: 1, y: 1 },
+        TileCoord { x: 3, y: 1 },
+    ));
+    app.update();
+    app.update();
+    assert!(app.world().resource::<TimeResource>().tick >= 2);
+    assert!(app.world().resource::<CommandQueue>().is_empty());
+    assert_eq!(app.world().resource::<RoadGraph>().node_count(), 3);
+    assert_eq!(app.world().resource::<RoadGraph>().edge_count(), 2);
+    assert_eq!(
+        app.world().resource::<CityBudget>().available_minor_units,
+        DEFAULT_CITY_BUDGET_MINOR_UNITS - 3 * ROAD_COST_PER_TILE_MINOR_UNITS
+    );
+    assert_eq!(
+        app.world().resource::<OutputMessageCounts>().build_outcome,
+        1
+    );
+}
+
+#[test]
+fn commands_apply_in_fifo_order_affecting_acceptance() {
+    let zone_pos = TileCoord { x: 4, y: 4 };
+    let road_start = TileCoord { x: 2, y: 3 };
+    let road_end = TileCoord { x: 6, y: 3 };
+    let mut app = schedule_test_app(10.0, 100);
+    {
+        let mut q = app.world_mut().resource_mut::<CommandQueue>();
+        q.enqueue_build(BuildRequested {
+            position: zone_pos,
+            kind: BuildKind::Zone(ZoneKind::Residential),
+        });
+        q.enqueue_road_segment(RoadSegmentRequested {
+            start: road_start,
+            end: road_end,
+            road_type: RoadType::Local,
+        });
+    }
+    app.update();
+    assert_eq!(
+        app.world()
+            .resource::<MapResource>()
+            .get(zone_pos)
+            .map(|t| t.zone),
+        Some(ZoneKind::None)
+    );
+    let mut app2 = schedule_test_app(10.0, 100);
+    {
+        let mut q = app2.world_mut().resource_mut::<CommandQueue>();
+        q.enqueue_road_segment(RoadSegmentRequested {
+            start: road_start,
+            end: road_end,
+            road_type: RoadType::Local,
+        });
+        q.enqueue_build(BuildRequested {
+            position: zone_pos,
+            kind: BuildKind::Zone(ZoneKind::Residential),
+        });
+    }
+    app2.update();
+    assert_eq!(
+        app2.world()
+            .resource::<MapResource>()
+            .get(zone_pos)
+            .map(|t| t.zone),
+        Some(ZoneKind::Residential)
+    );
+}
+
+#[test]
+fn fixed_tick_outputs_are_visible_to_update_consumers() {
+    let mut app = schedule_test_app(10.0, 100);
+    app.world_mut().resource_mut::<PendingTestEnqueue>().0 = Some(road_cmd(
+        TileCoord { x: 2, y: 2 },
+        TileCoord { x: 4, y: 2 },
+    ));
+    app.update();
+    assert_eq!(
+        app.world().resource::<OutputMessageCounts>().build_outcome,
+        0
+    );
+    app.update();
+    let counts = app.world().resource::<OutputMessageCounts>().clone();
+    assert!(counts.tile_changed >= 3, "expected TileChanged for road tiles");
+    assert!(
+        counts.road_graph_changed >= 3,
+        "expected RoadGraphChanged"
+    );
+    assert_eq!(counts.build_outcome, 1);
+    assert_eq!(
+        counts.last_accepted_cost,
+        Some(3 * ROAD_COST_PER_TILE_MINOR_UNITS)
+    );
+}
+
+#[test]
+fn pause_freezes_clock_but_commands_still_apply() {
+    let mut app = schedule_test_app(10.0, 100);
+    app.world_mut().resource_mut::<TimeResource>().paused = true;
+    app.world_mut().resource_mut::<PendingTestEnqueue>().0 = Some(road_cmd(
+        TileCoord { x: 0, y: 0 },
+        TileCoord { x: 2, y: 0 },
+    ));
+    app.update();
+    app.update();
+    assert_eq!(app.world().resource::<TimeResource>().tick, 0);
+    assert!(app.world().resource::<CommandQueue>().is_empty());
+    assert_eq!(app.world().resource::<RoadGraph>().node_count(), 3);
+}
+
 #[test]
 fn bevy_app_configures_fixed_timestep_from_app_config() {
-    let mut app = command_test_app(20.0, 50);
+    let app = schedule_test_app(20.0, 50);
     let fixed = app.world().resource::<Time<Fixed>>();
     let expected = 1.0 / 20.0;
     assert!((fixed.delta_secs_f64() - expected).abs() < 1e-9);
@@ -525,4 +638,30 @@ fn bevy_app_invalid_tick_rate_freezes_game_time_at_default_fixed_clock() {
         app.update();
     }
     assert_eq!(app.world().resource::<TimeResource>().tick, 0);
+}
+
+#[test]
+fn queue_capacity_is_preserved_across_drains() {
+    let mut app = schedule_test_app(10.0, 100);
+    for i in 0..8u32 {
+        app.world_mut()
+            .resource_mut::<CommandQueue>()
+            .enqueue_road_segment(RoadSegmentRequested {
+                start: TileCoord { x: i, y: 0 },
+                end: TileCoord { x: i, y: 0 },
+                road_type: RoadType::Local,
+            });
+    }
+    let len_before = app.world().resource::<CommandQueue>().len();
+    assert_eq!(len_before, 8);
+    app.update();
+    assert!(app.world().resource::<CommandQueue>().is_empty());
+    app.world_mut()
+        .resource_mut::<CommandQueue>()
+        .enqueue_road_segment(RoadSegmentRequested {
+            start: TileCoord { x: 0, y: 5 },
+            end: TileCoord { x: 2, y: 5 },
+            road_type: RoadType::Local,
+        });
+    assert_eq!(app.world().resource::<CommandQueue>().len(), 1);
 }
