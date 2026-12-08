@@ -35,6 +35,7 @@ impl Plugin for SimulationPlugin {
             .add_message::<RoadGraphChanged>()
             .add_message::<BuildOutcome>()
             .add_message::<TileChanged>()
+            // Placeholder; configure_fixed_timestep overwrites this from AppConfig at Startup.
             .insert_resource(Time::<Fixed>::from_hz(
                 AppConfig::default().simulation_tick_hz,
             ))
@@ -42,7 +43,10 @@ impl Plugin for SimulationPlugin {
             .configure_sets(Update, SimulationSet::ApplyCommands)
             .add_systems(
                 Startup,
-                initialize_map.in_set(SimulationStartupSet::InitializeWorld),
+                (
+                    configure_fixed_timestep,
+                    initialize_map.in_set(SimulationStartupSet::InitializeWorld),
+                ),
             )
             .add_systems(
                 Update,
@@ -56,6 +60,15 @@ impl Plugin for SimulationPlugin {
             )
             .add_systems(FixedUpdate, advance_simulation_time);
     }
+}
+
+/// Applies the configured simulation tick rate to Bevy's fixed clock.
+///
+/// Uses [`AppConfig::effective_simulation_tick_hz`] so invalid rates never reach
+/// the scheduler. Runs at Startup so a custom `AppConfig` inserted before the
+/// plugin still controls the fixed timestep.
+fn configure_fixed_timestep(mut fixed: ResMut<Time<Fixed>>, config: Res<AppConfig>) {
+    *fixed = Time::<Fixed>::from_hz(config.effective_simulation_tick_hz());
 }
 
 fn initialize_map(mut map: ResMut<MapResource>, config: Res<AppConfig>) {
@@ -313,7 +326,9 @@ fn segment_positions(start: TileCoord, end: TileCoord) -> Vec<TileCoord> {
 }
 
 fn advance_simulation_time(mut game_time: ResMut<TimeResource>, config: Res<AppConfig>) {
-    if game_time.paused || config.simulation_tick_hz <= 0.0 {
+    // Invalid rates do not advance game time; the fixed clock still runs at the
+    // substituted effective rate for schedule cadence only.
+    if game_time.paused || !config.has_valid_simulation_tick_hz() {
         return;
     }
     game_time.tick = game_time.tick.saturating_add(1);
@@ -325,8 +340,8 @@ fn advance_simulation_time(mut game_time: ResMut<TimeResource>, config: Res<AppC
 mod tests {
     use super::*;
     use game_shared::{
-        AppConfig, DEFAULT_CITY_BUDGET_MINOR_UNITS, ROAD_COST_PER_TILE_MINOR_UNITS, RoadType,
-        TileCoord, ZoneKind,
+        AppConfig, DEFAULT_CITY_BUDGET_MINOR_UNITS, DEFAULT_SIMULATION_TICK_HZ,
+        ROAD_COST_PER_TILE_MINOR_UNITS, RoadType, TileCoord, TimeResource, ZoneKind,
     };
 
     fn test_map() -> MapResource {
@@ -487,6 +502,175 @@ mod tests {
         assert_eq!(
             map.get(road_position).map(|tile| tile.elevation_meters),
             Some(elevation)
+        );
+        assert!(roads.is_valid_for_map(&map));
+    }
+
+    #[test]
+    fn effective_simulation_tick_hz_rejects_invalid_rates() {
+        let valid = AppConfig {
+            simulation_tick_hz: 20.0,
+            ..AppConfig::default()
+        };
+        assert!(valid.has_valid_simulation_tick_hz());
+        assert_eq!(valid.effective_simulation_tick_hz(), 20.0);
+
+        for invalid in [0.0, -1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let config = AppConfig {
+                simulation_tick_hz: invalid,
+                ..AppConfig::default()
+            };
+            assert!(!config.has_valid_simulation_tick_hz());
+            assert_eq!(
+                config.effective_simulation_tick_hz(),
+                DEFAULT_SIMULATION_TICK_HZ
+            );
+        }
+    }
+
+    fn advance_once(game_time: &mut TimeResource, config: &AppConfig) {
+        if game_time.paused || !config.has_valid_simulation_tick_hz() {
+            return;
+        }
+        game_time.tick = game_time.tick.saturating_add(1);
+        game_time.game_seconds +=
+            (1.0 / config.simulation_tick_hz) * f64::from(game_time.speed_multiplier);
+    }
+
+    #[test]
+    fn non_default_tick_rate_advances_game_seconds_accordingly() {
+        let mut game_time = TimeResource::default();
+        let config = AppConfig {
+            simulation_tick_hz: 5.0,
+            ..AppConfig::default()
+        };
+
+        advance_once(&mut game_time, &config);
+        assert_eq!(game_time.tick, 1);
+        assert!((game_time.game_seconds - 0.2).abs() < 1e-12);
+
+        advance_once(&mut game_time, &config);
+        assert_eq!(game_time.tick, 2);
+        assert!((game_time.game_seconds - 0.4).abs() < 1e-12);
+    }
+
+    #[test]
+    fn invalid_tick_rate_does_not_advance_game_time() {
+        let mut game_time = TimeResource::default();
+        for invalid in [0.0, -5.0, f64::NAN, f64::INFINITY] {
+            let config = AppConfig {
+                simulation_tick_hz: invalid,
+                ..AppConfig::default()
+            };
+            advance_once(&mut game_time, &config);
+            assert_eq!(game_time.tick, 0);
+            assert_eq!(game_time.game_seconds, 0.0);
+        }
+    }
+
+    #[test]
+    fn zone_remains_after_adjacent_road_segment_removal() {
+        let mut map = test_map();
+        let mut roads = RoadGraph::default();
+        let mut budget = CityBudget::default();
+        let road_start = TileCoord { x: 2, y: 3 };
+        let road_end = TileCoord { x: 6, y: 3 };
+        let zone_position = TileCoord { x: 4, y: 4 };
+
+        apply_road_segment(
+            &mut map,
+            &mut roads,
+            &mut budget,
+            RoadSegmentRequested {
+                start: road_start,
+                end: road_end,
+                road_type: RoadType::Local,
+            },
+        )
+        .expect("road should build");
+
+        apply_build_request(
+            &mut map,
+            &mut roads,
+            BuildRequested {
+                position: zone_position,
+                kind: BuildKind::Zone(ZoneKind::Residential),
+            },
+        )
+        .expect("zone should place with frontage");
+
+        assert!(roads.has_road_frontage(zone_position));
+        assert_eq!(
+            map.get(zone_position).map(|t| t.zone),
+            Some(ZoneKind::Residential)
+        );
+
+        let changes = roads
+            .remove_segment(&mut map, road_start, road_end)
+            .expect("segment removal should succeed");
+        assert!(!changes.is_empty());
+        assert!(!roads.has_road_frontage(zone_position));
+        // Player-placed zones are preserved; lost frontage leaves them unserved.
+        assert_eq!(
+            map.get(zone_position).map(|t| t.zone),
+            Some(ZoneKind::Residential)
+        );
+        assert!(roads.is_valid_for_map(&map));
+    }
+
+    #[test]
+    fn zone_remains_after_adjacent_road_tile_clear() {
+        let mut map = test_map();
+        let mut roads = RoadGraph::default();
+        let mut budget = CityBudget::default();
+        let road_start = TileCoord { x: 2, y: 3 };
+        let road_end = TileCoord { x: 6, y: 3 };
+        let zone_position = TileCoord { x: 4, y: 4 };
+        // Tile that provides frontage to the zone (directly south of zone).
+        let frontage_tile = TileCoord { x: 4, y: 3 };
+
+        apply_road_segment(
+            &mut map,
+            &mut roads,
+            &mut budget,
+            RoadSegmentRequested {
+                start: road_start,
+                end: road_end,
+                road_type: RoadType::Local,
+            },
+        )
+        .expect("road should build");
+
+        apply_build_request(
+            &mut map,
+            &mut roads,
+            BuildRequested {
+                position: zone_position,
+                kind: BuildKind::Zone(ZoneKind::Commercial),
+            },
+        )
+        .expect("zone should place with frontage");
+
+        assert!(roads.has_road_frontage(zone_position));
+
+        let changes = apply_build_request(
+            &mut map,
+            &mut roads,
+            BuildRequested {
+                position: frontage_tile,
+                kind: BuildKind::Clear,
+            },
+        )
+        .expect("frontage road tile should clear");
+        assert!(
+            changes
+                .iter()
+                .any(|c| c.position == frontage_tile && !c.after.has_road)
+        );
+        assert!(!roads.has_road_frontage(zone_position));
+        assert_eq!(
+            map.get(zone_position).map(|t| t.zone),
+            Some(ZoneKind::Commercial)
         );
         assert!(roads.is_valid_for_map(&map));
     }
