@@ -4,9 +4,7 @@ use bevy_ecs::{
     schedule::IntoScheduleConfigs,
 };
 use bevy_time::{Fixed, Time};
-use game_shared::{
-    AppConfig, BuildKind, BuildRequested, MapResource, TileChanged, TimeResource,
-};
+use game_shared::{AppConfig, BuildKind, BuildRequested, MapResource, TileChanged, TimeResource};
 
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SimulationSet {
