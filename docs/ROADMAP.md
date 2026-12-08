@@ -64,7 +64,7 @@ Acceptance: graph connectivity and invariants hold; repeated commands do not dup
 
 ## Phase 4 — Simulation tick, growth, and demand (L)
 
-- [ ] Formalize ordered simulation system sets and tick input ordering.
+- [x] Formalize ordered simulation system sets and tick input ordering.
 - [ ] Add stable lot/building/household/workplace IDs.
 - [ ] Add building capacity, occupancy, construction progress, residents, and jobs.
 - [ ] Add aggregate R/C/I demand and growth rules.
