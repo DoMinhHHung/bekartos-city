@@ -6,6 +6,7 @@
 2. Check existing issues and pull requests before creating overlapping work.
 3. Keep changes within one small vertical slice.
 4. Do not introduce new runtime dependencies without explaining why they are required.
+5. Use the Rust version pinned in rust-toolchain.toml for normal development.
 
 ## Branch naming
 
@@ -16,7 +17,7 @@ Use a short type prefix and descriptive suffix:
 - chore/<maintenance>
 - test/<test-scope>
 
-The initial repository foundation is prepared on feat/init-repo.
+The initial repository foundation is prepared on feat/init-repo. Pushes to branches and pull requests are checked by GitHub Actions.
 
 ## Dependency and architecture rules
 
@@ -27,23 +28,40 @@ The initial repository foundation is prepared on feat/init-repo.
 - Do not duplicate gameplay formulas in client and server.
 - Pin framework versions and commit Cargo.lock for application builds.
 - Avoid adding platform-specific code to shared or simulation crates.
+- Do not add a new dependency solely to avoid a small, clear standard-library implementation.
 
 ## Rust quality checks
 
-Run before opening a pull request:
+Run before opening a pull request. The commands below match the checks used in CI:
 
+    cargo metadata --locked --format-version 1 --no-deps
     cargo fmt --all -- --check
-    cargo check --workspace --all-targets
-    cargo test --workspace
-    cargo clippy --workspace --all-targets -- -D warnings
-    cargo audit
+    cargo check --locked --workspace --all-targets --all-features
+    cargo test --locked --workspace --all-targets --all-features
+    cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+    cargo build --locked -p bekartos-client --target wasm32-unknown-unknown --release
+    cargo audit --file Cargo.lock
 
-For WebAssembly-sensitive changes:
+Install the WASM target before the WebAssembly build:
 
     rustup target add wasm32-unknown-unknown
-    cargo build -p bekartos-client --target wasm32-unknown-unknown --release
+
+The repository declares Rust 1.97.1 as its MSRV. Verify compatibility when changing dependency versions:
+
+    cargo +1.97.1 check --locked --workspace --all-targets --all-features
+
+The CI workflow installs cargo-audit 0.23.0 with --locked. To reproduce that check locally:
+
+    cargo install cargo-audit --version 0.23.0 --locked
 
 If a check is not applicable or cannot run locally, state why in the pull request and rely on the matching CI job.
+
+## Dependency updates
+
+- Update Cargo.toml intentionally; do not hand-edit Cargo.lock.
+- Run cargo update only when an update is intended, then inspect the full Cargo.lock diff.
+- Run the complete quality checks and dependency audit after changing dependencies.
+- Keep exact framework pins unless an ADR records the reason to change them.
 
 ## Tests
 
@@ -73,4 +91,4 @@ Update the architecture and roadmap when a dependency boundary or player-facing 
 
 ## Content and licensing
 
-Do not commit third-party models, textures, fonts, sounds, maps, or code without recording provenance and license compatibility. The repository license is not selected yet; keep contributions original or separately cleared until it is.
+Do not commit third-party models, textures, fonts, sounds, maps, or code without recording provenance and license compatibility. The repository has no selected project license or LICENSE file yet; keep contributions original or separately cleared until the owner chooses and adds a license.

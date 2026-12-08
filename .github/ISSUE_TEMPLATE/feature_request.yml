@@ -1,0 +1,36 @@
+name: Feature request
+description: Propose a player-facing or technical improvement.
+title: "[Feature]: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Check docs/PRODUCT_SCOPE.md and docs/ROADMAP.md before proposing a feature.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem to solve
+      description: What player or developer problem does this address?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: Describe the expected behavior without prescribing unnecessary implementation details.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: List observable conditions that would make the feature complete.
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope and trade-offs
+      description: Include performance, platform, multiplayer, save-format, and asset implications where relevant.
+    validations:
+      required: false

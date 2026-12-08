@@ -24,8 +24,9 @@ Implemented:
 - Desktop drag road placement with a green/red validity preview based on graph rules and available funds; touch placement uses two taps to define a road segment.
 - Green/red tile placement previews for zoning and clear tools.
 - Exhaustive deterministic graph property tests covering axis-aligned segments, direction-independent edge IDs, connectivity, segment removal, and isolated-node pruning.
-- GitHub Actions checks for formatting, Clippy, locked Windows/macOS/Linux compilation, locked workspace tests, locked WebAssembly compilation, and dependency auditing against Cargo.lock.
-- Architecture, product-scope, contribution, roadmap, and architecture decision records.
+- GitHub Actions checks for formatting, Clippy, locked Windows/macOS/Linux compilation, declared-MSRV compilation, workspace tests, locked WebAssembly compilation, and dependency auditing against Cargo.lock.
+- Pinned GitHub Actions dependencies, scheduled dependency auditing, and Dependabot configuration.
+- Architecture, product-scope, contribution, roadmap, security, repository-setup, and architecture decision documents.
 
 Not implemented yet:
 - Versioned external map loading, visible-chunk culling/streaming, mesh profiling, slope visualization, and pinch zoom.
@@ -50,6 +51,7 @@ The server executable is currently a headless bootstrap that initializes the sam
       CONTRIBUTING.md
       PRODUCT_SCOPE.md
       ROADMAP.md
+      REPOSITORY_SETUP.md
       decisions/
 
 Dependency direction:
@@ -62,12 +64,24 @@ The shared and simulation crates must not depend on rendering or windowing code.
 
 ## Requirements
 
-- Rust 1.100.1 toolchain (Bevy 0.20.1 minimum version is 1.97.1).
+- Rust 1.100.1 toolchain for normal development and CI, pinned in rust-toolchain.toml.
+- The workspace declares Rust 1.97.1 as its minimum supported Rust version (MSRV); CI checks this version separately.
 - Cargo and rustup.
 - A desktop graphics environment and the native dependencies required by Bevy/winit.
 - For WebAssembly builds: the wasm32-unknown-unknown target.
 
-Install the target:
+The repository toolchain file selects Rust automatically when entering the checkout. On Linux, install the native build dependencies used by CI:
+
+    sudo apt-get update
+    sudo apt-get install --yes pkg-config libudev-dev libxkbcommon-dev libwayland-dev libx11-dev
+
+On macOS, install the Xcode command-line tools:
+
+    xcode-select --install
+
+On Windows, install Visual Studio 2022 Build Tools with the Desktop development with C++ workload and a Windows SDK. Use the MSVC Rust target.
+
+Install the WebAssembly target when needed:
 
     rustup target add wasm32-unknown-unknown
 
@@ -101,14 +115,24 @@ The command initializes the headless simulation plugin, reports the sample map d
 
 ## Build and test
 
+    cargo metadata --locked --format-version 1 --no-deps
     cargo fmt --all -- --check
-    cargo check --locked --workspace --all-targets
-    cargo test --locked --workspace
-    cargo clippy --locked --workspace --all-targets -- -D warnings
+    cargo check --locked --workspace --all-targets --all-features
+    cargo test --locked --workspace --all-targets --all-features
+    cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
     cargo build --locked -p bekartos-client --target wasm32-unknown-unknown --release
-    cargo audit
 
-Cargo.lock is committed and is the dependency-resolution source for CI and reproducible workspace builds. Do not regenerate it implicitly in CI. Update it intentionally when dependency manifests or pinned package versions change.
+Install the exact audit tool version used by CI, then audit the tracked lockfile:
+
+    cargo install cargo-audit --version 0.23.0 --locked
+    cargo audit --file Cargo.lock
+
+To verify the declared MSRV independently from the normal pinned toolchain:
+
+    rustup toolchain install 1.97.1 --profile minimal
+    cargo +1.97.1 check --locked --workspace --all-targets --all-features
+
+Cargo.lock is committed and is the dependency-resolution source for CI and reproducible workspace builds. Do not regenerate it implicitly in CI. Update it intentionally when dependency manifests or pinned package versions change, then inspect the lockfile diff and run the complete checks.
 
 ## Project decisions and roadmap
 
@@ -117,10 +141,11 @@ Read these documents before starting a feature:
 - docs/ARCHITECTURE.md — crate boundaries, ECS conventions, simulation authority, and data flow.
 - docs/ROADMAP.md — phase-by-phase checklist and acceptance criteria.
 - docs/CONTRIBUTING.md — branch, test, and pull-request workflow.
+- docs/REPOSITORY_SETUP.md — GitHub repository security and branch protection checklist.
 - docs/decisions/ — accepted and provisional architecture decision records.
 
 The simulation core is designed to be reusable by both the embedded single-player host and a future authoritative multiplayer server. Do not duplicate gameplay rules in the client.
 
 ## License
 
-The repository license has not yet been selected. Do not add third-party assets or content until its licensing requirements are agreed.
+The repository license has not yet been selected and no LICENSE file is present. Until the owner chooses and adds a license, do not assume this repository grants permission to reuse or redistribute its code. Do not add third-party assets or content until their provenance and license compatibility are recorded.
