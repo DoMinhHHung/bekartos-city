@@ -128,7 +128,10 @@ fn clearing_road_preserves_generated_elevation() {
         &mut budget,
         RoadSegmentRequested {
             start: pos,
-            end: pos,
+            end: TileCoord {
+                x: pos.x + 1,
+                y: pos.y,
+            },
             road_type: RoadType::Local,
         },
     )
@@ -160,7 +163,10 @@ fn clearing_zone_preserves_generated_elevation() {
         &mut budget,
         RoadSegmentRequested {
             start: road_pos,
-            end: road_pos,
+            end: TileCoord {
+                x: road_pos.x + 1,
+                y: road_pos.y,
+            },
             road_type: RoadType::Local,
         },
     )
@@ -630,8 +636,7 @@ fn pause_freezes_clock_but_commands_still_apply() {
 fn bevy_app_configures_fixed_timestep_from_app_config() {
     let app = schedule_test_app(20.0, 50);
     let fixed = app.world().resource::<Time<Fixed>>();
-    let expected = 1.0 / 20.0;
-    assert!((fixed.delta_secs_f64() - expected).abs() < 1e-9);
+    assert_eq!(fixed.timestep(), Duration::from_millis(50));
 }
 
 #[test]
