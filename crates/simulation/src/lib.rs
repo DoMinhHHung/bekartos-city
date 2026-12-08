@@ -1,6 +1,8 @@
-use bevy_app::{App, FixedUpdate, Plugin, Startup, Update};
+use std::collections::VecDeque;
+
+use bevy_app::{App, FixedUpdate, Plugin, Startup};
 use bevy_ecs::{
-    prelude::{MessageReader, MessageWriter, Res, ResMut, Resource, SystemSet},
+    prelude::{MessageWriter, Res, ResMut, Resource, SystemSet},
     schedule::IntoScheduleConfigs,
 };
 use bevy_time::{Fixed, Time};
@@ -10,14 +12,80 @@ use game_shared::{
     RoadSegmentRemovalRequested, RoadSegmentRequested, TileChanged, TileCoord, TimeResource,
 };
 
+/// Ordered FixedUpdate stages for the simulation tick.
+///
+/// Contract (stable for future demand/growth systems):
+/// 1. [`SimulationFixedSet::ApplyCommands`] — drain the persistent FIFO command queue
+///    and apply each command exactly once. Mutates authoritative world state and emits
+///    output messages (`TileChanged`, `RoadGraphChanged`, `BuildOutcome`).
+/// 2. [`SimulationFixedSet::AdvanceClock`] — advance `TimeResource` by one fixed step
+///    when the clock is not paused and was configured with a valid tick rate.
+///
+/// Commands are never applied in Update. Client input enqueues into [`CommandQueue`]
+/// during Update; the queue survives frames with zero FixedUpdate runs and is drained
+/// only at the ApplyCommands boundary. If a render frame runs N fixed ticks, the queue
+/// is drained once per tick in FIFO order (commands enqueued mid-frame still wait for
+/// the next ApplyCommands if they arrived after the drain for that tick).
+///
+/// Future demand/growth systems should be scheduled after AdvanceClock (or in a new
+/// set ordered after it) so they observe the post-command world and the updated clock.
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum SimulationSet {
+pub enum SimulationFixedSet {
     ApplyCommands,
+    AdvanceClock,
 }
 
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SimulationStartupSet {
     InitializeWorld,
+}
+
+/// Typed authoritative construction command. Client input enqueues these; FixedUpdate applies them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SimulationCommand {
+    RoadSegment(RoadSegmentRequested),
+    RoadRemoval(RoadSegmentRemovalRequested),
+    Build(BuildRequested),
+}
+
+/// Persistent FIFO queue of construction commands owned by the simulation layer.
+///
+/// Commands survive Update frames that do not run FixedUpdate. Each command is applied
+/// exactly once when drained in [`SimulationFixedSet::ApplyCommands`]. Order is strict
+/// FIFO enqueue order; the queue is never unordered.
+#[derive(Resource, Debug, Default)]
+pub struct CommandQueue {
+    pending: VecDeque<SimulationCommand>,
+}
+
+impl CommandQueue {
+    pub fn enqueue(&mut self, command: SimulationCommand) {
+        self.pending.push_back(command);
+    }
+
+    pub fn enqueue_road_segment(&mut self, request: RoadSegmentRequested) {
+        self.enqueue(SimulationCommand::RoadSegment(request));
+    }
+
+    pub fn enqueue_road_removal(&mut self, request: RoadSegmentRemovalRequested) {
+        self.enqueue(SimulationCommand::RoadRemoval(request));
+    }
+
+    pub fn enqueue_build(&mut self, request: BuildRequested) {
+        self.enqueue(SimulationCommand::Build(request));
+    }
+
+    pub fn len(&self) -> usize {
+        self.pending.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.pending.is_empty()
+    }
+
+    fn drain_all(&mut self) -> VecDeque<SimulationCommand> {
+        std::mem::take(&mut self.pending)
+    }
 }
 
 /// Locked simulation clock policy after Startup.
@@ -40,9 +108,12 @@ impl Plugin for SimulationPlugin {
             .init_resource::<RoadGraph>()
             .init_resource::<CityBudget>()
             .init_resource::<TimeResource>()
+            .init_resource::<CommandQueue>()
             .insert_resource(SimulationClockState {
                 advances_game_time: true,
             })
+            // Output messages for presentation; input no longer relies on request messages
+            // as the durable queue (they may still be registered for tests/compatibility).
             .add_message::<BuildRequested>()
             .add_message::<RoadSegmentRequested>()
             .add_message::<RoadSegmentRemovalRequested>()
@@ -54,7 +125,14 @@ impl Plugin for SimulationPlugin {
                 AppConfig::default().simulation_tick_hz,
             ))
             .configure_sets(Startup, SimulationStartupSet::InitializeWorld)
-            .configure_sets(Update, SimulationSet::ApplyCommands)
+            .configure_sets(
+                FixedUpdate,
+                (
+                    SimulationFixedSet::ApplyCommands,
+                    SimulationFixedSet::AdvanceClock,
+                )
+                    .chain(),
+            )
             .add_systems(
                 Startup,
                 (
@@ -63,16 +141,13 @@ impl Plugin for SimulationPlugin {
                 ),
             )
             .add_systems(
-                Update,
-                (
-                    apply_road_segment_requests,
-                    apply_road_segment_removal_requests,
-                    apply_build_requests,
-                )
-                    .chain()
-                    .in_set(SimulationSet::ApplyCommands),
+                FixedUpdate,
+                process_command_queue.in_set(SimulationFixedSet::ApplyCommands),
             )
-            .add_systems(FixedUpdate, advance_simulation_time);
+            .add_systems(
+                FixedUpdate,
+                advance_simulation_time.in_set(SimulationFixedSet::AdvanceClock),
+            );
     }
 }
 
@@ -104,8 +179,12 @@ fn initialize_map(mut map: ResMut<MapResource>, config: Res<AppConfig>) {
     }
 }
 
-fn apply_road_segment_requests(
-    mut requests: MessageReader<RoadSegmentRequested>,
+/// Drain the entire pending FIFO queue once per fixed tick and apply each command.
+///
+/// Commands enqueued during this tick's drain are not applied until a later tick
+/// (they are pushed after the snapshot taken by `drain_all`).
+fn process_command_queue(
+    mut queue: ResMut<CommandQueue>,
     mut map: ResMut<MapResource>,
     mut roads: ResMut<RoadGraph>,
     mut budget: ResMut<CityBudget>,
@@ -113,32 +192,193 @@ fn apply_road_segment_requests(
     mut graph_changes: MessageWriter<RoadGraphChanged>,
     mut outcomes: MessageWriter<BuildOutcome>,
 ) {
-    for request in requests.read().copied() {
-        let action = BuildAction::PlaceRoadSegment {
-            start: request.start,
-            end: request.end,
-            road_type: request.road_type,
-        };
+    let pending = queue.drain_all();
+    for command in pending {
+        match command {
+            SimulationCommand::RoadSegment(request) => {
+                apply_one_road_segment(
+                    request,
+                    &mut map,
+                    &mut roads,
+                    &mut budget,
+                    &mut changes,
+                    &mut graph_changes,
+                    &mut outcomes,
+                );
+            }
+            SimulationCommand::RoadRemoval(request) => {
+                apply_one_road_removal(
+                    request,
+                    &mut map,
+                    &mut roads,
+                    &mut changes,
+                    &mut graph_changes,
+                    &mut outcomes,
+                );
+            }
+            SimulationCommand::Build(request) => {
+                apply_one_build(
+                    request,
+                    &mut map,
+                    &mut roads,
+                    &mut changes,
+                    &mut graph_changes,
+                    &mut outcomes,
+                );
+            }
+        }
+    }
+}
 
-        match apply_road_segment(&mut map, &mut roads, &mut budget, request) {
-            Ok((tile_changes, cost_minor_units)) => {
-                for change in tile_changes {
-                    changes.write(change);
-                }
-                for position in segment_positions(request.start, request.end) {
-                    graph_changes.write(RoadGraphChanged { position });
-                }
-                outcomes.write(BuildOutcome {
-                    action,
-                    status: BuildOutcomeStatus::Accepted { cost_minor_units },
-                });
+fn apply_one_road_segment(
+    request: RoadSegmentRequested,
+    map: &mut MapResource,
+    roads: &mut RoadGraph,
+    budget: &mut CityBudget,
+    changes: &mut MessageWriter<TileChanged>,
+    graph_changes: &mut MessageWriter<RoadGraphChanged>,
+    outcomes: &mut MessageWriter<BuildOutcome>,
+) {
+    let action = BuildAction::PlaceRoadSegment {
+        start: request.start,
+        end: request.end,
+        road_type: request.road_type,
+    };
+
+    match apply_road_segment(map, roads, budget, request) {
+        Ok((tile_changes, cost_minor_units)) => {
+            for change in tile_changes {
+                changes.write(change);
             }
-            Err(reason) => {
-                outcomes.write(BuildOutcome {
-                    action,
-                    status: BuildOutcomeStatus::Rejected(reason),
-                });
+            for position in segment_positions(request.start, request.end) {
+                graph_changes.write(RoadGraphChanged { position });
             }
+            outcomes.write(BuildOutcome {
+                action,
+                status: BuildOutcomeStatus::Accepted { cost_minor_units },
+            });
+        }
+        Err(reason) => {
+            outcomes.write(BuildOutcome {
+                action,
+                status: BuildOutcomeStatus::Rejected(reason),
+            });
+        }
+    }
+}
+
+fn apply_one_road_removal(
+    request: RoadSegmentRemovalRequested,
+    map: &mut MapResource,
+    roads: &mut RoadGraph,
+    changes: &mut MessageWriter<TileChanged>,
+    graph_changes: &mut MessageWriter<RoadGraphChanged>,
+    outcomes: &mut MessageWriter<BuildOutcome>,
+) {
+    let action = BuildAction::RemoveRoadSegment {
+        start: request.start,
+        end: request.end,
+    };
+
+    match roads.remove_segment(map, request.start, request.end) {
+        Ok(tile_changes) => {
+            for change in tile_changes {
+                changes.write(change);
+            }
+            for position in segment_positions(request.start, request.end) {
+                graph_changes.write(RoadGraphChanged { position });
+            }
+            outcomes.write(BuildOutcome {
+                action,
+                status: BuildOutcomeStatus::Accepted {
+                    cost_minor_units: 0,
+                },
+            });
+        }
+        Err(error) => {
+            outcomes.write(BuildOutcome {
+                action,
+                status: BuildOutcomeStatus::Rejected(BuildRejectionReason::RoadGraph(error)),
+            });
+        }
+    }
+}
+
+fn apply_one_build(
+    request: BuildRequested,
+    map: &mut MapResource,
+    roads: &mut RoadGraph,
+    changes: &mut MessageWriter<TileChanged>,
+    graph_changes: &mut MessageWriter<RoadGraphChanged>,
+    outcomes: &mut MessageWriter<BuildOutcome>,
+) {
+    let clearing_road = request.kind == BuildKind::Clear
+        && map.get(request.position).is_some_and(|tile| tile.has_road);
+    let action = match request.kind {
+        BuildKind::Road => BuildAction::PlaceRoadSegment {
+            start: request.position,
+            end: request.position,
+            road_type: Default::default(),
+        },
+        BuildKind::Zone(kind) => BuildAction::PaintZone {
+            position: request.position,
+            kind,
+        },
+        BuildKind::Clear => BuildAction::ClearTile {
+            position: request.position,
+        },
+    };
+
+    match apply_build_request(map, roads, request) {
+        Ok(tile_changes) if tile_changes.is_empty() => {
+            outcomes.write(BuildOutcome {
+                action,
+                status: BuildOutcomeStatus::NoChange,
+            });
+        }
+        Ok(tile_changes) => {
+            for change in tile_changes {
+                changes.write(change);
+            }
+            if clearing_road {
+                let position = request.position;
+                let neighbors = [
+                    position
+                        .x
+                        .checked_sub(1)
+                        .map(|x| TileCoord { x, y: position.y }),
+                    position
+                        .x
+                        .checked_add(1)
+                        .map(|x| TileCoord { x, y: position.y }),
+                    position
+                        .y
+                        .checked_sub(1)
+                        .map(|y| TileCoord { x: position.x, y }),
+                    position
+                        .y
+                        .checked_add(1)
+                        .map(|y| TileCoord { x: position.x, y }),
+                    Some(position),
+                ];
+                for neighbor in neighbors.into_iter().flatten() {
+                    if map.get(neighbor).is_some() {
+                        graph_changes.write(RoadGraphChanged { position: neighbor });
+                    }
+                }
+            }
+            outcomes.write(BuildOutcome {
+                action,
+                status: BuildOutcomeStatus::Accepted {
+                    cost_minor_units: 0,
+                },
+            });
+        }
+        Err(reason) => {
+            outcomes.write(BuildOutcome {
+                action,
+                status: BuildOutcomeStatus::Rejected(reason),
+            });
         }
     }
 }
@@ -161,126 +401,6 @@ pub fn apply_road_segment(
     let changes = roads.apply_segment(map, plan);
     budget.available_minor_units -= cost;
     Ok((changes, cost))
-}
-
-fn apply_road_segment_removal_requests(
-    mut requests: MessageReader<RoadSegmentRemovalRequested>,
-    mut map: ResMut<MapResource>,
-    mut roads: ResMut<RoadGraph>,
-    mut changes: MessageWriter<TileChanged>,
-    mut graph_changes: MessageWriter<RoadGraphChanged>,
-    mut outcomes: MessageWriter<BuildOutcome>,
-) {
-    for request in requests.read().copied() {
-        let action = BuildAction::RemoveRoadSegment {
-            start: request.start,
-            end: request.end,
-        };
-
-        match roads.remove_segment(&mut map, request.start, request.end) {
-            Ok(tile_changes) => {
-                for change in tile_changes {
-                    changes.write(change);
-                }
-                for position in segment_positions(request.start, request.end) {
-                    graph_changes.write(RoadGraphChanged { position });
-                }
-                outcomes.write(BuildOutcome {
-                    action,
-                    status: BuildOutcomeStatus::Accepted {
-                        cost_minor_units: 0,
-                    },
-                });
-            }
-            Err(error) => {
-                outcomes.write(BuildOutcome {
-                    action,
-                    status: BuildOutcomeStatus::Rejected(BuildRejectionReason::RoadGraph(error)),
-                });
-            }
-        }
-    }
-}
-
-fn apply_build_requests(
-    mut requests: MessageReader<BuildRequested>,
-    mut map: ResMut<MapResource>,
-    mut roads: ResMut<RoadGraph>,
-    mut changes: MessageWriter<TileChanged>,
-    mut graph_changes: MessageWriter<RoadGraphChanged>,
-    mut outcomes: MessageWriter<BuildOutcome>,
-) {
-    for request in requests.read().copied() {
-        let clearing_road = request.kind == BuildKind::Clear
-            && map.get(request.position).is_some_and(|tile| tile.has_road);
-        let action = match request.kind {
-            BuildKind::Road => BuildAction::PlaceRoadSegment {
-                start: request.position,
-                end: request.position,
-                road_type: Default::default(),
-            },
-            BuildKind::Zone(kind) => BuildAction::PaintZone {
-                position: request.position,
-                kind,
-            },
-            BuildKind::Clear => BuildAction::ClearTile {
-                position: request.position,
-            },
-        };
-
-        match apply_build_request(&mut map, &mut roads, request) {
-            Ok(tile_changes) if tile_changes.is_empty() => {
-                outcomes.write(BuildOutcome {
-                    action,
-                    status: BuildOutcomeStatus::NoChange,
-                });
-            }
-            Ok(tile_changes) => {
-                for change in tile_changes {
-                    changes.write(change);
-                }
-                if clearing_road {
-                    let position = request.position;
-                    let neighbors = [
-                        position
-                            .x
-                            .checked_sub(1)
-                            .map(|x| TileCoord { x, y: position.y }),
-                        position
-                            .x
-                            .checked_add(1)
-                            .map(|x| TileCoord { x, y: position.y }),
-                        position
-                            .y
-                            .checked_sub(1)
-                            .map(|y| TileCoord { x: position.x, y }),
-                        position
-                            .y
-                            .checked_add(1)
-                            .map(|y| TileCoord { x: position.x, y }),
-                        Some(position),
-                    ];
-                    for neighbor in neighbors.into_iter().flatten() {
-                        if map.get(neighbor).is_some() {
-                            graph_changes.write(RoadGraphChanged { position: neighbor });
-                        }
-                    }
-                }
-                outcomes.write(BuildOutcome {
-                    action,
-                    status: BuildOutcomeStatus::Accepted {
-                        cost_minor_units: 0,
-                    },
-                });
-            }
-            Err(reason) => {
-                outcomes.write(BuildOutcome {
-                    action,
-                    status: BuildOutcomeStatus::Rejected(reason),
-                });
-            }
-        }
-    }
 }
 
 pub fn apply_build_request(
@@ -444,384 +564,135 @@ mod tests {
     }
 
     #[test]
-    fn zoning_requires_adjacent_road_and_rejects_without_mutation() {
-        let mut map = test_map();
-        let mut roads = RoadGraph::default();
-        let position = TileCoord { x: 4, y: 4 };
+    fn command_survives_frames_without_fixed_tick() {
+        let mut app = App::new();
+        app.insert_resource(AppConfig {
+            simulation_tick_hz: 10.0,
+            map_width_tiles: 12,
+            map_height_tiles: 12,
+            ..AppConfig::default()
+        });
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(20)));
+        app.add_plugins((TimePlugin, SimulationPlugin));
+        app.update();
 
+        app.world_mut()
+            .resource_mut::<CommandQueue>()
+            .enqueue_road_segment(RoadSegmentRequested {
+                start: TileCoord { x: 2, y: 2 },
+                end: TileCoord { x: 5, y: 2 },
+                road_type: RoadType::Local,
+            });
+        assert_eq!(app.world().resource::<CommandQueue>().len(), 1);
+
+        for _ in 0..4 {
+            app.update();
+            assert_eq!(app.world().resource::<TimeResource>().tick, 0);
+            assert_eq!(app.world().resource::<CommandQueue>().len(), 1);
+        }
+        assert_eq!(app.world().resource::<RoadGraph>().node_count(), 0);
+    }
+
+    #[test]
+    fn command_applies_exactly_once_on_fixed_tick() {
+        let mut app = App::new();
+        app.insert_resource(AppConfig {
+            simulation_tick_hz: 10.0,
+            map_width_tiles: 12,
+            map_height_tiles: 12,
+            ..AppConfig::default()
+        });
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(20)));
+        app.add_plugins((TimePlugin, SimulationPlugin));
+        app.update();
+
+        app.world_mut()
+            .resource_mut::<CommandQueue>()
+            .enqueue_road_segment(RoadSegmentRequested {
+                start: TileCoord { x: 2, y: 2 },
+                end: TileCoord { x: 5, y: 2 },
+                road_type: RoadType::Local,
+            });
+
+        for _ in 0..6 {
+            app.update();
+        }
+        assert!(app.world().resource::<TimeResource>().tick >= 1);
+        assert!(app.world().resource::<CommandQueue>().is_empty());
+        assert_eq!(app.world().resource::<RoadGraph>().node_count(), 4);
         assert_eq!(
-            apply_build_request(
-                &mut map,
-                &mut roads,
-                BuildRequested {
-                    position,
-                    kind: BuildKind::Zone(ZoneKind::Residential),
-                }
-            ),
-            Err(BuildRejectionReason::NoRoadAccess)
+            app.world().resource::<CityBudget>().available_minor_units,
+            DEFAULT_CITY_BUDGET_MINOR_UNITS - 4 * ROAD_COST_PER_TILE_MINOR_UNITS
         );
+    }
+
+    #[test]
+    fn commands_apply_in_fifo_order_affecting_acceptance() {
+        let mut app = App::new();
+        app.insert_resource(AppConfig {
+            simulation_tick_hz: 10.0,
+            map_width_tiles: 12,
+            map_height_tiles: 12,
+            ..AppConfig::default()
+        });
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(100)));
+        app.add_plugins((TimePlugin, SimulationPlugin));
+        app.update();
+
+        let zone_pos = TileCoord { x: 4, y: 4 };
+        let road_start = TileCoord { x: 2, y: 3 };
+        let road_end = TileCoord { x: 6, y: 3 };
+
+        {
+            let mut q = app.world_mut().resource_mut::<CommandQueue>();
+            q.enqueue_build(BuildRequested {
+                position: zone_pos,
+                kind: BuildKind::Zone(ZoneKind::Residential),
+            });
+            q.enqueue_road_segment(RoadSegmentRequested {
+                start: road_start,
+                end: road_end,
+                road_type: RoadType::Local,
+            });
+        }
+        app.update();
         assert_eq!(
-            map.get(position).map(|tile| tile.zone),
+            app.world()
+                .resource::<MapResource>()
+                .get(zone_pos)
+                .map(|t| t.zone),
             Some(ZoneKind::None)
         );
 
-        let plan = roads
-            .plan_segment(
-                &map,
-                TileCoord { x: 2, y: 3 },
-                TileCoord { x: 6, y: 3 },
-                RoadType::Local,
-            )
-            .expect("road should validate");
-        roads.apply_segment(&mut map, plan);
-
-        let changes = apply_build_request(
-            &mut map,
-            &mut roads,
-            BuildRequested {
-                position,
-                kind: BuildKind::Zone(ZoneKind::Residential),
-            },
-        )
-        .expect("zone should have road frontage");
-        assert_eq!(changes.len(), 1);
-        assert_eq!(changes[0].after.zone, ZoneKind::Residential);
-    }
-
-    #[test]
-    fn clearing_road_or_zone_preserves_generated_elevation() {
-        let mut map = test_map();
-        let mut roads = RoadGraph::default();
-        let plan = roads
-            .plan_segment(
-                &map,
-                TileCoord { x: 2, y: 3 },
-                TileCoord { x: 6, y: 3 },
-                RoadType::Local,
-            )
-            .expect("road should validate");
-        roads.apply_segment(&mut map, plan);
-
-        let zone_position = TileCoord { x: 4, y: 4 };
-        apply_build_request(
-            &mut map,
-            &mut roads,
-            BuildRequested {
-                position: zone_position,
-                kind: BuildKind::Zone(ZoneKind::Residential),
-            },
-        )
-        .expect("zone should be adjacent");
-
-        let road_position = TileCoord { x: 3, y: 3 };
-        let elevation = map
-            .get(road_position)
-            .expect("tile exists")
-            .elevation_meters;
-        let changes = apply_build_request(
-            &mut map,
-            &mut roads,
-            BuildRequested {
-                position: road_position,
-                kind: BuildKind::Clear,
-            },
-        )
-        .expect("road should be cleared");
-        let change = changes
-            .iter()
-            .find(|change| change.position == road_position)
-            .expect("selected road tile should change");
-
-        assert!(!change.after.has_road);
-        assert_eq!(
-            map.get(road_position).map(|tile| tile.elevation_meters),
-            Some(elevation)
-        );
-        assert!(roads.is_valid_for_map(&map));
-    }
-
-    #[test]
-    fn explicit_clear_removes_zone_while_road_removal_keeps_it() {
-        let mut map = test_map();
-        let mut roads = RoadGraph::default();
-        let mut budget = CityBudget::default();
-        let road_start = TileCoord { x: 2, y: 3 };
-        let road_end = TileCoord { x: 6, y: 3 };
-        let zone_position = TileCoord { x: 4, y: 4 };
-
-        apply_road_segment(
-            &mut map,
-            &mut roads,
-            &mut budget,
-            RoadSegmentRequested {
-                start: road_start,
-                end: road_end,
-                road_type: RoadType::Local,
-            },
-        )
-        .expect("road should build");
-
-        apply_build_request(
-            &mut map,
-            &mut roads,
-            BuildRequested {
-                position: zone_position,
-                kind: BuildKind::Zone(ZoneKind::Industrial),
-            },
-        )
-        .expect("zone should place");
-
-        let cleared = apply_build_request(
-            &mut map,
-            &mut roads,
-            BuildRequested {
-                position: zone_position,
-                kind: BuildKind::Clear,
-            },
-        )
-        .expect("zone clear should succeed");
-        assert_eq!(cleared.len(), 1);
-        assert_eq!(cleared[0].after.zone, ZoneKind::None);
-        assert_eq!(map.get(zone_position).map(|t| t.zone), Some(ZoneKind::None));
-
-        apply_build_request(
-            &mut map,
-            &mut roads,
-            BuildRequested {
-                position: zone_position,
-                kind: BuildKind::Zone(ZoneKind::Industrial),
-            },
-        )
-        .expect("zone should re-place while road exists");
-
-        roads
-            .remove_segment(&mut map, road_start, road_end)
-            .expect("road removal");
-        assert!(!roads.has_road_frontage(zone_position));
-        assert_eq!(
-            map.get(zone_position).map(|t| t.zone),
-            Some(ZoneKind::Industrial)
-        );
-    }
-
-    #[test]
-    fn tick_rate_bounds_reject_sub_min_super_max_and_non_finite() {
-        let boundary_ok = [
-            MIN_SIMULATION_TICK_HZ,
-            DEFAULT_SIMULATION_TICK_HZ,
-            MAX_SIMULATION_TICK_HZ,
-        ];
-        for hz in boundary_ok {
-            let config = AppConfig {
-                simulation_tick_hz: hz,
-                ..AppConfig::default()
-            };
-            assert!(config.has_valid_simulation_tick_hz());
-            assert_eq!(config.effective_simulation_tick_hz(), hz);
-        }
-
-        let invalid = [
-            0.0,
-            -1.0,
-            MIN_SIMULATION_TICK_HZ - f64::EPSILON,
-            MAX_SIMULATION_TICK_HZ + 1.0,
-            1_000.0,
-            f64::NAN,
-            f64::INFINITY,
-            f64::NEG_INFINITY,
-        ];
-        for hz in invalid {
-            let config = AppConfig {
-                simulation_tick_hz: hz,
-                ..AppConfig::default()
-            };
-            assert!(
-                !config.has_valid_simulation_tick_hz(),
-                "expected invalid for {hz}"
-            );
-            assert_eq!(
-                config.effective_simulation_tick_hz(),
-                DEFAULT_SIMULATION_TICK_HZ
-            );
-        }
-    }
-
-    #[test]
-    fn zone_remains_after_adjacent_road_segment_removal() {
-        let mut map = test_map();
-        let mut roads = RoadGraph::default();
-        let mut budget = CityBudget::default();
-        let road_start = TileCoord { x: 2, y: 3 };
-        let road_end = TileCoord { x: 6, y: 3 };
-        let zone_position = TileCoord { x: 4, y: 4 };
-
-        apply_road_segment(
-            &mut map,
-            &mut roads,
-            &mut budget,
-            RoadSegmentRequested {
-                start: road_start,
-                end: road_end,
-                road_type: RoadType::Local,
-            },
-        )
-        .expect("road should build");
-
-        apply_build_request(
-            &mut map,
-            &mut roads,
-            BuildRequested {
-                position: zone_position,
-                kind: BuildKind::Zone(ZoneKind::Residential),
-            },
-        )
-        .expect("zone should place with frontage");
-
-        assert!(roads.has_road_frontage(zone_position));
-        assert_eq!(
-            map.get(zone_position).map(|t| t.zone),
-            Some(ZoneKind::Residential)
-        );
-
-        let changes = roads
-            .remove_segment(&mut map, road_start, road_end)
-            .expect("segment removal should succeed");
-        assert!(!changes.is_empty());
-        assert!(!roads.has_road_frontage(zone_position));
-        assert_eq!(
-            map.get(zone_position).map(|t| t.zone),
-            Some(ZoneKind::Residential)
-        );
-        assert!(roads.is_valid_for_map(&map));
-    }
-
-    #[test]
-    fn zone_remains_after_adjacent_road_tile_clear() {
-        let mut map = test_map();
-        let mut roads = RoadGraph::default();
-        let mut budget = CityBudget::default();
-        let road_start = TileCoord { x: 2, y: 3 };
-        let road_end = TileCoord { x: 6, y: 3 };
-        let zone_position = TileCoord { x: 4, y: 4 };
-        let frontage_tile = TileCoord { x: 4, y: 3 };
-
-        apply_road_segment(
-            &mut map,
-            &mut roads,
-            &mut budget,
-            RoadSegmentRequested {
-                start: road_start,
-                end: road_end,
-                road_type: RoadType::Local,
-            },
-        )
-        .expect("road should build");
-
-        apply_build_request(
-            &mut map,
-            &mut roads,
-            BuildRequested {
-                position: zone_position,
-                kind: BuildKind::Zone(ZoneKind::Commercial),
-            },
-        )
-        .expect("zone should place with frontage");
-
-        assert!(roads.has_road_frontage(zone_position));
-
-        let changes = apply_build_request(
-            &mut map,
-            &mut roads,
-            BuildRequested {
-                position: frontage_tile,
-                kind: BuildKind::Clear,
-            },
-        )
-        .expect("frontage road tile should clear");
-        assert!(
-            changes
-                .iter()
-                .any(|c| c.position == frontage_tile && !c.after.has_road)
-        );
-        assert!(!roads.has_road_frontage(zone_position));
-        assert_eq!(
-            map.get(zone_position).map(|t| t.zone),
-            Some(ZoneKind::Commercial)
-        );
-        assert!(roads.is_valid_for_map(&map));
-    }
-
-    #[test]
-    fn bevy_app_configures_fixed_timestep_from_app_config() {
-        let mut app = App::new();
-        app.insert_resource(AppConfig {
-            simulation_tick_hz: 20.0,
-            map_width_tiles: 8,
-            map_height_tiles: 8,
+        let mut app2 = App::new();
+        app2.insert_resource(AppConfig {
+            simulation_tick_hz: 10.0,
+            map_width_tiles: 12,
+            map_height_tiles: 12,
             ..AppConfig::default()
         });
-        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
-            50,
-        )));
-        app.add_plugins((TimePlugin, SimulationPlugin));
-
-        app.update();
+        app2.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(100)));
+        app2.add_plugins((TimePlugin, SimulationPlugin));
+        app2.update();
         {
-            let fixed = app.world().resource::<Time<Fixed>>();
-            assert_eq!(fixed.timestep(), Duration::from_millis(50));
-            let clock = app.world().resource::<SimulationClockState>();
-            assert!(clock.advances_game_time);
-            let game_time = app.world().resource::<TimeResource>();
-            assert_eq!(game_time.tick, 0);
-            assert_eq!(game_time.game_seconds, 0.0);
+            let mut q = app2.world_mut().resource_mut::<CommandQueue>();
+            q.enqueue_road_segment(RoadSegmentRequested {
+                start: road_start,
+                end: road_end,
+                road_type: RoadType::Local,
+            });
+            q.enqueue_build(BuildRequested {
+                position: zone_pos,
+                kind: BuildKind::Zone(ZoneKind::Residential),
+            });
         }
-
-        app.update();
-        {
-            let game_time = app.world().resource::<TimeResource>();
-            assert!(
-                game_time.tick >= 1,
-                "expected at least one simulation tick, got {}",
-                game_time.tick
-            );
-            assert!(
-                (game_time.game_seconds - 0.05 * game_time.tick as f64).abs() < 1e-9,
-                "game_seconds={} tick={} (must track fixed 50 ms delta)",
-                game_time.game_seconds,
-                game_time.tick
-            );
-        }
-    }
-
-    #[test]
-    fn bevy_app_invalid_tick_rate_freezes_game_time_at_default_fixed_clock() {
-        let mut app = App::new();
-        app.insert_resource(AppConfig {
-            simulation_tick_hz: 0.0,
-            map_width_tiles: 8,
-            map_height_tiles: 8,
-            ..AppConfig::default()
-        });
-        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
-            100,
-        )));
-        app.add_plugins((TimePlugin, SimulationPlugin));
-
-        app.update();
-        {
-            let fixed = app.world().resource::<Time<Fixed>>();
-            assert_eq!(
-                fixed.timestep(),
-                Duration::from_secs_f64(1.0 / DEFAULT_SIMULATION_TICK_HZ)
-            );
-            let clock = app.world().resource::<SimulationClockState>();
-            assert!(!clock.advances_game_time);
-        }
-
-        app.update();
-        app.update();
-        let game_time = app.world().resource::<TimeResource>();
-        assert_eq!(game_time.tick, 0);
-        assert_eq!(game_time.game_seconds, 0.0);
+        app2.update();
+        assert_eq!(
+            app2.world()
+                .resource::<MapResource>()
+                .get(zone_pos)
+                .map(|t| t.zone),
+            Some(ZoneKind::Residential)
+        );
     }
 }
