@@ -2,9 +2,9 @@ use super::*;
 use bevy_app::App;
 use bevy_time::{Fixed, Time, TimePlugin, TimeUpdateStrategy};
 use game_shared::{
-    AppConfig, DEFAULT_CITY_BUDGET_MINOR_UNITS, DEFAULT_SIMULATION_TICK_HZ,
-    MAX_SIMULATION_TICK_HZ, MIN_SIMULATION_TICK_HZ, ROAD_COST_PER_TILE_MINOR_UNITS, RoadType,
-    TileCoord, TimeResource, ZoneKind,
+    AppConfig, DEFAULT_CITY_BUDGET_MINOR_UNITS, DEFAULT_SIMULATION_TICK_HZ, MAX_SIMULATION_TICK_HZ,
+    MIN_SIMULATION_TICK_HZ, ROAD_COST_PER_TILE_MINOR_UNITS, RoadType, TileCoord, TimeResource,
+    ZoneKind,
 };
 use std::time::Duration;
 
@@ -37,7 +37,9 @@ fn road_build_spends_budget_only_after_successful_validation() {
     let after_build = budget.available_minor_units;
     assert_eq!(
         apply_road_segment(&mut map, &mut roads, &mut budget, request),
-        Err(BuildRejectionReason::RoadGraph(RoadGraphError::AlreadyExists))
+        Err(BuildRejectionReason::RoadGraph(
+            RoadGraphError::AlreadyExists
+        ))
     );
     assert_eq!(budget.available_minor_units, after_build);
     assert!(roads.is_valid_for_map(&map));
@@ -106,7 +108,10 @@ fn zoning_requires_adjacent_road_and_rejects_without_mutation() {
     )
     .expect("zone with frontage");
     assert_eq!(changes.len(), 1);
-    assert_eq!(map.get(zone_pos).map(|t| t.zone), Some(ZoneKind::Residential));
+    assert_eq!(
+        map.get(zone_pos).map(|t| t.zone),
+        Some(ZoneKind::Residential)
+    );
 }
 
 #[test]
@@ -171,7 +176,10 @@ fn explicit_clear_removes_zone_while_road_removal_keeps_it() {
     roads
         .remove_segment(&mut map, road_start, road_end)
         .expect("remove road");
-    assert_eq!(map.get(zone_pos).map(|t| t.zone), Some(ZoneKind::Commercial));
+    assert_eq!(
+        map.get(zone_pos).map(|t| t.zone),
+        Some(ZoneKind::Commercial)
+    );
     let _ = apply_build_request(
         &mut map,
         &mut roads,
@@ -186,31 +194,41 @@ fn explicit_clear_removes_zone_while_road_removal_keeps_it() {
 
 #[test]
 fn tick_rate_bounds_reject_sub_min_super_max_and_non_finite() {
-    assert!(!AppConfig {
-        simulation_tick_hz: 0.0,
-        ..AppConfig::default()
-    }
-    .has_valid_simulation_tick_hz());
-    assert!(!AppConfig {
-        simulation_tick_hz: f64::NAN,
-        ..AppConfig::default()
-    }
-    .has_valid_simulation_tick_hz());
-    assert!(!AppConfig {
-        simulation_tick_hz: MIN_SIMULATION_TICK_HZ - 0.1,
-        ..AppConfig::default()
-    }
-    .has_valid_simulation_tick_hz());
-    assert!(!AppConfig {
-        simulation_tick_hz: MAX_SIMULATION_TICK_HZ + 0.1,
-        ..AppConfig::default()
-    }
-    .has_valid_simulation_tick_hz());
-    assert!(AppConfig {
-        simulation_tick_hz: DEFAULT_SIMULATION_TICK_HZ,
-        ..AppConfig::default()
-    }
-    .has_valid_simulation_tick_hz());
+    assert!(
+        !AppConfig {
+            simulation_tick_hz: 0.0,
+            ..AppConfig::default()
+        }
+        .has_valid_simulation_tick_hz()
+    );
+    assert!(
+        !AppConfig {
+            simulation_tick_hz: f64::NAN,
+            ..AppConfig::default()
+        }
+        .has_valid_simulation_tick_hz()
+    );
+    assert!(
+        !AppConfig {
+            simulation_tick_hz: MIN_SIMULATION_TICK_HZ - 0.1,
+            ..AppConfig::default()
+        }
+        .has_valid_simulation_tick_hz()
+    );
+    assert!(
+        !AppConfig {
+            simulation_tick_hz: MAX_SIMULATION_TICK_HZ + 0.1,
+            ..AppConfig::default()
+        }
+        .has_valid_simulation_tick_hz()
+    );
+    assert!(
+        AppConfig {
+            simulation_tick_hz: DEFAULT_SIMULATION_TICK_HZ,
+            ..AppConfig::default()
+        }
+        .has_valid_simulation_tick_hz()
+    );
 }
 
 fn command_test_app(tick_hz: f64, frame_ms: u64) -> App {
@@ -430,7 +448,10 @@ fn zone_remains_after_adjacent_road_segment_removal() {
     roads
         .remove_segment(&mut map, road_start, road_end)
         .expect("remove");
-    assert_eq!(map.get(zone_pos).map(|t| t.zone), Some(ZoneKind::Residential));
+    assert_eq!(
+        map.get(zone_pos).map(|t| t.zone),
+        Some(ZoneKind::Residential)
+    );
     assert!(!roads.has_road_frontage(zone_pos));
 }
 
@@ -472,7 +493,10 @@ fn zone_remains_after_adjacent_road_tile_clear() {
         },
     )
     .expect("clear frontage");
-    assert_eq!(map.get(zone_pos).map(|t| t.zone), Some(ZoneKind::Industrial));
+    assert_eq!(
+        map.get(zone_pos).map(|t| t.zone),
+        Some(ZoneKind::Industrial)
+    );
 }
 
 #[test]
@@ -492,7 +516,9 @@ fn bevy_app_invalid_tick_rate_freezes_game_time_at_default_fixed_clock() {
         map_height_tiles: 12,
         ..AppConfig::default()
     });
-    app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(200)));
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+        200,
+    )));
     app.add_plugins((TimePlugin, SimulationPlugin));
     app.update();
     for _ in 0..3 {

@@ -180,18 +180,33 @@ fn process_command_queue(
         match command {
             SimulationCommand::RoadSegment(request) => {
                 apply_one_road_segment(
-                    request, &mut map, &mut roads, &mut budget, &mut changes, &mut graph_changes,
+                    request,
+                    &mut map,
+                    &mut roads,
+                    &mut budget,
+                    &mut changes,
+                    &mut graph_changes,
                     &mut outcomes,
                 );
             }
             SimulationCommand::RoadRemoval(request) => {
                 apply_one_road_removal(
-                    request, &mut map, &mut roads, &mut changes, &mut graph_changes, &mut outcomes,
+                    request,
+                    &mut map,
+                    &mut roads,
+                    &mut changes,
+                    &mut graph_changes,
+                    &mut outcomes,
                 );
             }
             SimulationCommand::Build(request) => {
                 apply_one_build(
-                    request, &mut map, &mut roads, &mut changes, &mut graph_changes, &mut outcomes,
+                    request,
+                    &mut map,
+                    &mut roads,
+                    &mut changes,
+                    &mut graph_changes,
+                    &mut outcomes,
                 );
             }
         }
@@ -256,7 +271,9 @@ fn apply_one_road_removal(
             }
             outcomes.write(BuildOutcome {
                 action,
-                status: BuildOutcomeStatus::Accepted { cost_minor_units: 0 },
+                status: BuildOutcomeStatus::Accepted {
+                    cost_minor_units: 0,
+                },
             });
         }
         Err(error) => {
@@ -307,10 +324,22 @@ fn apply_one_build(
             if clearing_road {
                 let position = request.position;
                 let neighbors = [
-                    position.x.checked_sub(1).map(|x| TileCoord { x, y: position.y }),
-                    position.x.checked_add(1).map(|x| TileCoord { x, y: position.y }),
-                    position.y.checked_sub(1).map(|y| TileCoord { x: position.x, y }),
-                    position.y.checked_add(1).map(|y| TileCoord { x: position.x, y }),
+                    position
+                        .x
+                        .checked_sub(1)
+                        .map(|x| TileCoord { x, y: position.y }),
+                    position
+                        .x
+                        .checked_add(1)
+                        .map(|x| TileCoord { x, y: position.y }),
+                    position
+                        .y
+                        .checked_sub(1)
+                        .map(|y| TileCoord { x: position.x, y }),
+                    position
+                        .y
+                        .checked_add(1)
+                        .map(|y| TileCoord { x: position.x, y }),
                     Some(position),
                 ];
                 for neighbor in neighbors.into_iter().flatten() {
@@ -321,7 +350,9 @@ fn apply_one_build(
             }
             outcomes.write(BuildOutcome {
                 action,
-                status: BuildOutcomeStatus::Accepted { cost_minor_units: 0 },
+                status: BuildOutcomeStatus::Accepted {
+                    cost_minor_units: 0,
+                },
             });
         }
         Err(reason) => {
