@@ -38,7 +38,9 @@ impl Default for AppConfig {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 pub struct TileCoord {
     pub x: i32,
     pub y: i32,
@@ -402,7 +404,10 @@ mod tests {
 
         for y in 0..map.height_tiles {
             for x in 0..map.width_tiles {
-                let position = TileCoord { x: x as i32, y: y as i32 };
+                let position = TileCoord {
+                    x: x as i32,
+                    y: y as i32,
+                };
                 let center = map.tile_center(position).expect("tile should be in bounds");
                 assert_eq!(map.world_to_tile(center), Some(position));
             }
@@ -420,7 +425,9 @@ mod tests {
             let (minimum, maximum) = map.chunk_bounds(chunk).expect("chunk should be in bounds");
             for y in minimum.y..maximum.y {
                 for x in minimum.x..maximum.x {
-                    let index = map.index_of(TileCoord { x, y }).expect("chunk tile should be in map bounds");
+                    let index = map
+                        .index_of(TileCoord { x, y })
+                        .expect("chunk tile should be in map bounds");
                     visits[index] = visits[index].saturating_add(1);
                     assert_eq!(map.chunk_of(TileCoord { x, y }), Some(chunk));
                 }
@@ -434,7 +441,10 @@ mod tests {
     fn chunk_lookup_rejects_invalid_tiles_and_chunks() {
         let map = MapResource::new(32, 32, 16.0);
         assert_eq!(map.chunk_of(TileCoord { x: -1, y: 0 }), None);
-        assert_eq!(map.chunk_of(TileCoord { x: 16, y: 31 }), Some(ChunkCoord { x: 1, y: 1 }));
+        assert_eq!(
+            map.chunk_of(TileCoord { x: 16, y: 31 }),
+            Some(ChunkCoord { x: 1, y: 1 })
+        );
         assert_eq!(map.chunk_bounds(ChunkCoord { x: -1, y: 0 }), None);
         assert_eq!(map.chunk_bounds(ChunkCoord { x: 2, y: 0 }), None);
     }

@@ -164,7 +164,8 @@ fn send_touch_build_requests(
     }
 
     for touch in touches.iter_just_pressed() {
-        let Some(position) = screen_to_tile(camera, camera_transform, touch.position(), &map) else {
+        let Some(position) = screen_to_tile(camera, camera_transform, touch.position(), &map)
+        else {
             continue;
         };
 
@@ -215,7 +216,8 @@ fn update_road_preview(
         *visibility = Visibility::Hidden;
         return;
     };
-    let (Some(start_center), Some(end_center)) = (map.tile_center(start), map.tile_center(end)) else {
+    let (Some(start_center), Some(end_center)) = (map.tile_center(start), map.tile_center(end))
+    else {
         *visibility = Visibility::Hidden;
         return;
     };

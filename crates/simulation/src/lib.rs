@@ -6,8 +6,8 @@ use bevy_ecs::{
 use bevy_time::{Fixed, Time};
 use game_shared::{
     AppConfig, BuildAction, BuildKind, BuildOutcome, BuildOutcomeStatus, BuildRejectionReason,
-    BuildRequested, CityBudget, MapResource, RoadGraph, RoadGraphError, RoadSegmentRemovalRequested,
-    RoadSegmentRequested, TileChanged, TimeResource,
+    BuildRequested, CityBudget, MapResource, RoadGraph, RoadGraphError,
+    RoadSegmentRemovalRequested, RoadSegmentRequested, TileChanged, TimeResource,
 };
 
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -34,7 +34,9 @@ impl Plugin for SimulationPlugin {
             .add_message::<RoadSegmentRemovalRequested>()
             .add_message::<BuildOutcome>()
             .add_message::<TileChanged>()
-            .insert_resource(Time::<Fixed>::from_hz(AppConfig::default().simulation_tick_hz))
+            .insert_resource(Time::<Fixed>::from_hz(
+                AppConfig::default().simulation_tick_hz,
+            ))
             .configure_sets(Startup, SimulationStartupSet::InitializeWorld)
             .configure_sets(Update, SimulationSet::ApplyCommands)
             .add_systems(
@@ -136,7 +138,9 @@ fn apply_road_segment_removal_requests(
                 }
                 outcomes.write(BuildOutcome {
                     action,
-                    status: BuildOutcomeStatus::Accepted { cost_minor_units: 0 },
+                    status: BuildOutcomeStatus::Accepted {
+                        cost_minor_units: 0,
+                    },
                 });
             }
             Err(error) => {
@@ -177,7 +181,9 @@ fn apply_build_requests(
                 changes.write(change);
                 outcomes.write(BuildOutcome {
                     action,
-                    status: BuildOutcomeStatus::Accepted { cost_minor_units: 0 },
+                    status: BuildOutcomeStatus::Accepted {
+                        cost_minor_units: 0,
+                    },
                 });
             }
             Ok(None) => {
@@ -265,8 +271,8 @@ fn advance_simulation_time(mut game_time: ResMut<TimeResource>, config: Res<AppC
 mod tests {
     use super::*;
     use game_shared::{
-        AppConfig, RoadType, TileCoord, ZoneKind, DEFAULT_CITY_BUDGET_MINOR_UNITS,
-        ROAD_COST_PER_TILE_MINOR_UNITS,
+        AppConfig, DEFAULT_CITY_BUDGET_MINOR_UNITS, ROAD_COST_PER_TILE_MINOR_UNITS, RoadType,
+        TileCoord, ZoneKind,
     };
 
     fn test_map() -> MapResource {
@@ -288,9 +294,8 @@ mod tests {
             road_type: RoadType::Local,
         };
 
-        let (changes, cost) =
-            apply_road_segment(&mut map, &mut roads, &mut budget, request)
-                .expect("valid road should build");
+        let (changes, cost) = apply_road_segment(&mut map, &mut roads, &mut budget, request)
+            .expect("valid road should build");
         assert_eq!(changes.len(), 4);
         assert_eq!(cost, 4 * ROAD_COST_PER_TILE_MINOR_UNITS);
         assert_eq!(
@@ -301,7 +306,9 @@ mod tests {
         let after_build = budget.available_minor_units;
         assert_eq!(
             apply_road_segment(&mut map, &mut roads, &mut budget, request),
-            Err(BuildRejectionReason::RoadGraph(RoadGraphError::AlreadyExists))
+            Err(BuildRejectionReason::RoadGraph(
+                RoadGraphError::AlreadyExists
+            ))
         );
         assert_eq!(budget.available_minor_units, after_build);
         assert!(roads.is_valid_for_map(&map));
@@ -311,7 +318,9 @@ mod tests {
     fn insufficient_budget_does_not_mutate_graph_or_map() {
         let mut map = test_map();
         let mut roads = RoadGraph::default();
-        let mut budget = CityBudget { available_minor_units: 1 };
+        let mut budget = CityBudget {
+            available_minor_units: 1,
+        };
         let before = map.tiles.clone();
 
         let result = apply_road_segment(
@@ -348,7 +357,10 @@ mod tests {
             ),
             Err(BuildRejectionReason::NoRoadAccess)
         );
-        assert_eq!(map.get(position).map(|tile| tile.zone), Some(ZoneKind::None));
+        assert_eq!(
+            map.get(position).map(|tile| tile.zone),
+            Some(ZoneKind::None)
+        );
 
         let plan = roads
             .plan_segment(
@@ -399,7 +411,10 @@ mod tests {
         .expect("zone should be adjacent");
 
         let road_position = TileCoord { x: 3, y: 3 };
-        let elevation = map.get(road_position).expect("tile exists").elevation_meters;
+        let elevation = map
+            .get(road_position)
+            .expect("tile exists")
+            .elevation_meters;
         let change = apply_build_request(
             &mut map,
             &mut roads,

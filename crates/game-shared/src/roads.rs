@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use bevy_ecs::prelude::Resource;
+use bevy_ecs::prelude::{Message, Resource};
 use serde::{Deserialize, Serialize};
 
 use crate::{MapResource, TileChanged, TileCoord, ZoneKind};
@@ -8,7 +8,9 @@ use crate::{MapResource, TileChanged, TileCoord, ZoneKind};
 pub const ROAD_COST_PER_TILE_MINOR_UNITS: i64 = 15_000;
 pub const DEFAULT_CITY_BUDGET_MINOR_UNITS: i64 = 5_000_000;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 pub struct RoadNodeId(pub TileCoord);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -20,9 +22,15 @@ pub struct RoadEdgeId {
 impl RoadEdgeId {
     pub fn new(first: RoadNodeId, second: RoadNodeId) -> Self {
         if first <= second {
-            Self { start: first, end: second }
+            Self {
+                start: first,
+                end: second,
+            }
         } else {
-            Self { start: second, end: first }
+            Self {
+                start: second,
+                end: first,
+            }
         }
     }
 }
@@ -122,13 +130,28 @@ impl RoadGraph {
 
     pub fn has_road_frontage(&self, position: TileCoord) -> bool {
         let neighbors = [
-            position.x.checked_sub(1).map(|x| TileCoord { x, y: position.y }),
-            position.x.checked_add(1).map(|x| TileCoord { x, y: position.y }),
-            position.y.checked_sub(1).map(|y| TileCoord { x: position.x, y }),
-            position.y.checked_add(1).map(|y| TileCoord { x: position.x, y }),
+            position
+                .x
+                .checked_sub(1)
+                .map(|x| TileCoord { x, y: position.y }),
+            position
+                .x
+                .checked_add(1)
+                .map(|x| TileCoord { x, y: position.y }),
+            position
+                .y
+                .checked_sub(1)
+                .map(|y| TileCoord { x: position.x, y }),
+            position
+                .y
+                .checked_add(1)
+                .map(|y| TileCoord { x: position.x, y }),
         ];
 
-        neighbors.into_iter().flatten().any(|neighbor| self.has_road_tile(neighbor))
+        neighbors
+            .into_iter()
+            .flatten()
+            .any(|neighbor| self.has_road_tile(neighbor))
     }
 
     pub fn plan_segment(
@@ -366,8 +389,7 @@ impl RoadGraph {
             }
 
             if node.connected_edges.iter().any(|edge_id| {
-                !self.edges.contains_key(edge_id)
-                    || (edge_id.start != *id && edge_id.end != *id)
+                !self.edges.contains_key(edge_id) || (edge_id.start != *id && edge_id.end != *id)
             }) {
                 return false;
             }
@@ -378,8 +400,14 @@ impl RoadGraph {
                 || !self.nodes.contains_key(&edge_id.start)
                 || !self.nodes.contains_key(&edge_id.end)
                 || !is_adjacent(edge_id.start.0, edge_id.end.0)
-                || !self.nodes.get(&edge_id.start).is_some_and(|node| node.connected_edges.contains(edge_id))
-                || !self.nodes.get(&edge_id.end).is_some_and(|node| node.connected_edges.contains(edge_id))
+                || !self
+                    .nodes
+                    .get(&edge_id.start)
+                    .is_some_and(|node| node.connected_edges.contains(edge_id))
+                || !self
+                    .nodes
+                    .get(&edge_id.end)
+                    .is_some_and(|node| node.connected_edges.contains(edge_id))
             {
                 return false;
             }
@@ -547,14 +575,16 @@ mod tests {
         assert_eq!(graph.edge_count(), 5);
         assert!(graph.is_valid_for_map(&map));
         assert_eq!(
-            graph.node(RoadNodeId(TileCoord { x: 4, y: 5 })).map(RoadNode::degree),
+            graph
+                .node(RoadNodeId(TileCoord { x: 4, y: 5 }))
+                .map(RoadNode::degree),
             Some(2)
         );
     }
 
     #[test]
     fn invalid_segments_are_rejected_without_mutating_graph_or_map() {
-        let mut map = test_map();
+        let map = test_map();
         let graph = RoadGraph::default();
         let before = map.tiles.clone();
 
@@ -608,7 +638,9 @@ mod tests {
         assert_eq!(graph.node_count(), 17);
         assert_eq!(graph.edge_count(), 16);
         assert_eq!(
-            graph.node(RoadNodeId(TileCoord { x: 5, y: 5 })).map(RoadNode::degree),
+            graph
+                .node(RoadNodeId(TileCoord { x: 5, y: 5 }))
+                .map(RoadNode::degree),
             Some(4)
         );
         assert_eq!(graph.connected_component_count(), 1);
@@ -682,7 +714,10 @@ mod tests {
             graph.node(RoadNodeId(TileCoord { x: 5, y: 5 })).map(RoadNode::degree),
             Some(2)
         );
-        assert!(map.get(TileCoord { x: 5, y: 5 }).is_some_and(|tile| tile.has_road));
+        assert!(
+            map.get(TileCoord { x: 5, y: 5 })
+                .is_some_and(|tile| tile.has_road)
+        );
         assert!(graph.is_valid_for_map(&map));
     }
 
@@ -702,8 +737,9 @@ mod tests {
 
         assert!(graph.has_road_frontage(TileCoord { x: 3, y: 3 }));
         assert!(!graph.has_road_frontage(TileCoord { x: 8, y: 8 }));
-        map.get_mut(TileCoord { x: 3, y: 3 }).expect("tile exists").zone =
-            ZoneKind::Residential;
+        map.get_mut(TileCoord { x: 3, y: 3 })
+            .expect("tile exists")
+            .zone = ZoneKind::Residential;
 
         assert_eq!(
             graph.plan_segment(
