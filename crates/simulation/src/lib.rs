@@ -1,5 +1,8 @@
 use bevy_app::{App, FixedUpdate, Plugin, Startup, Update};
-use bevy_ecs::{prelude::{MessageReader, MessageWriter, Res, ResMut, SystemSet}, schedule::IntoScheduleConfigs};
+use bevy_ecs::{
+    prelude::{MessageReader, MessageWriter, Res, ResMut, SystemSet},
+    schedule::IntoScheduleConfigs,
+};
 use bevy_time::{Fixed, Time};
 use game_shared::{
     AppConfig, BuildKind, BuildRequested, MapResource, TileChanged, TileData, TimeResource,
