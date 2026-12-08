@@ -19,14 +19,17 @@ Implemented:
 - Stable road node IDs based on tile coordinates and stable edge IDs based on canonical endpoint pairs.
 - Straight, grid-aligned road placement/removal, automatic intersection merging, duplicate/overlap validation, and road-graph consistency tests.
 - A small city construction budget with integer minor units and structured build outcomes.
-- R/C/I zoning that requires a cardinally adjacent road tile.
-- Desktop drag road placement with an axis-aligned preview; touch placement uses two taps to define a road segment.
+- R/C/I zoning that requires a cardinally adjacent road tile, with transparent per-zone overlays.
+- Road surface and center-marking overlays for straight segments and intersections.
+- Desktop drag road placement with a green/red validity preview based on graph rules and available funds; touch placement uses two taps to define a road segment.
+- Green/red tile placement previews for zoning and clear tools.
+- Exhaustive deterministic graph property tests covering axis-aligned segments, direction-independent edge IDs, connectivity, segment removal, and isolated-node pruning.
 - GitHub Actions checks for formatting, Clippy, locked Windows/macOS/Linux compilation, locked workspace tests, locked WebAssembly compilation, and dependency auditing against Cargo.lock.
 - Architecture, product-scope, contribution, roadmap, and architecture decision records.
 
 Not implemented yet:
 - Versioned external map loading, visible-chunk culling/streaming, mesh profiling, slope visualization, and pinch zoom.
-- Curved roads, lane geometry, road upgrades, advanced intersections, and invalid-placement UI feedback.
+- Curved roads, lane geometry, road upgrades, advanced intersection geometry, detailed rejection-reason UI, and complex road editing tools.
 - Developable lots, building growth, full economy, public services, or traffic simulation.
 - Save/load and save migrations.
 - Network transport, lobby/session management, replication, authentication, or online multiplayer.
@@ -86,7 +89,7 @@ Controls:
 
 Roads are centerline graph paths over the tile grid. Segment endpoints must share the same row or column. Intersections merge when paths share a tile. Each new road tile costs 150.00 currency units; the initial prototype budget is 50,000.00. Currency is stored as integer minor units. These balance values are provisional and will be tuned during the economy phase.
 
-Zoning requires an adjacent road tile (four-way/cardinal adjacency). A zone cannot occupy a road tile. Build commands return structured accepted/rejected outcomes; a future UI will display these results. Road removal removes the selected segment and preserves a shared intersection when other edges still use it.
+Zoning requires an adjacent road tile (four-way/cardinal adjacency). A zone cannot occupy a road tile. R/C/I overlays use distinct translucent tints. Hover previews show green for a valid placement and red when road alignment, road access, tile occupancy, or available funds would reject the command. Build commands return structured accepted/rejected outcomes; a future UI will display detailed rejection reasons. Road removal removes the selected segment and preserves a shared intersection when other edges still use it.
 
 The default world is 64 x 64 tiles, with a 16 x 16 tile chunk grid. Terrain elevations are generated from AppConfig.world_seed and AppConfig.terrain_amplitude_meters. The visual prototype still creates one sprite per tile; chunk grouping limits dirty visual refreshes but does not yet cull off-screen chunks.
 

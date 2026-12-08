@@ -41,7 +41,7 @@ Start replication with a full snapshot on join and versioned deltas afterward. P
 
 ## 3. ECS conventions
 
-Bevy 0.20 provides buffered Messages for pull-based system communication. BuildRequested, RoadSegmentRequested, RoadSegmentRemovalRequested, BuildOutcome, and TileChanged derive Message and are registered with add_message. Use observer Events for reactive observer patterns; do not use legacy EventReader for buffered messages.
+Bevy 0.20 provides buffered Messages for pull-based system communication. BuildRequested, RoadSegmentRequested, RoadSegmentRemovalRequested, RoadGraphChanged, BuildOutcome, and TileChanged derive Message and are registered with add_message. Use observer Events for reactive observer patterns; do not use legacy EventReader for buffered messages.
 
 ### Shared domain components
 
@@ -70,14 +70,15 @@ Simulation owns mutation of MapResource, RoadGraph, CityBudget, and TimeResource
       -> RoadSegmentRequested
       -> SimulationPlugin validates geometry, map bounds, zone occupancy, road type, and budget
       -> RoadGraph + MapResource mutation
-      -> TileChanged + BuildOutcome
-      -> MapPlugin refreshes affected chunks
+      -> TileChanged + RoadGraphChanged + BuildOutcome
+      -> MapPlugin refreshes affected terrain, road surfaces/markings, and intersections
 
     Zone / clear click
       -> BuildRequested
       -> SimulationPlugin validates road frontage and tile state
       -> MapResource / RoadGraph mutation
-      -> TileChanged + BuildOutcome
+      -> TileChanged + RoadGraphChanged (when a road is cleared) + BuildOutcome
+      -> MapPlugin updates zone and road overlays
 
 Build messages express intent, not accepted state. BuildOutcome reports accepted cost, a structured rejection, or a no-op. TileChanged is emitted only after a successful state transition. A future network adapter will carry the same command DTO to the server; a network client must not mutate authoritative resources directly.
 
@@ -95,7 +96,9 @@ The initial 64 x 64 map therefore contains 4 x 4 chunks. Chunk grouping is used 
 
 Road nodes occupy tile centers and have IDs derived directly from TileCoord. Road edges join orthogonally adjacent nodes and use a canonical ordered endpoint pair as their stable ID. A straight segment expands to an inclusive sequence of tile nodes and one edge between each adjacent pair. Segment endpoints must share the same row or column. Crossing paths reuse the shared node, which merges intersections without duplicate edges.
 
-RoadGraph plans a complete segment before mutation. Out-of-bounds, zero-length, diagonal, zone-overlap, road-type-conflict, and duplicate requests are rejected. The simulation checks available funds before applying the plan, so rejected commands do not mutate graph, tile data, or balance. Removing a segment deletes only its edges and prunes nodes that no longer have a connection; a crossing road retains the shared intersection. Removing one road tile removes that node and its incident edges.
+RoadGraph plans a complete segment before mutation. Out-of-bounds, zero-length, diagonal, zone-overlap, road-type-conflict, and duplicate requests are rejected. The simulation checks available funds before applying the plan, so rejected commands do not mutate graph, tile data, or balance. Removing a segment deletes only its edges and prunes nodes that no longer have a connection; a crossing road retains the shared intersection. Removing one road tile removes that node and its incident edges, then also prunes adjacent nodes that become isolated. The graph invariant rejects zero-degree nodes and verifies reciprocal edge references and matching road types.
+
+The client renders road surfaces and center markings from the graph, so intersections are shown from their horizontal/vertical connections rather than inferred from a boolean tile flag. RoadGraphChanged marks topology changes separately from TileChanged, allowing the map renderer to refresh road visuals even when a tile remains a road tile but its intersection shape changes. R/C/I zones use translucent overlays. The input layer previews road segments and zoning/clear tiles; valid previews are green and invalid previews are red. These are placement hints; authoritative validation and BuildOutcome remain in SimulationPlugin.
 
 Zones may be placed only on non-road tiles with a road node in one of the four cardinally adjacent tiles. Diagonal adjacency does not count. The first construction budget is intentionally small and provisional; money is represented as integer minor units rather than floating point.
 
@@ -126,6 +129,7 @@ Future server owns session identity, lobby/join access, authoritative simulation
 ## 11. Testing and platform gates
 
 - Unit tests: coordinates, bounds, validation, graph invariants, economy arithmetic.
+- Exhaustive deterministic property-style tests over every horizontal and vertical segment on a small grid, including reversed endpoints, stable edge identity, connectivity, and add/remove consistency.
 - Integration tests: command -> state change -> message.
 - Fixed-clock/replay tests before making determinism claims.
 - Save schema/migration fixtures before changing persisted formats.

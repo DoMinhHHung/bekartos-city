@@ -4,7 +4,7 @@ Date: 2026-12-08
 
 Effort: XS = hours; S = 1-2 focused days; M = 3-5 days; L = 1-2 focused weeks for one experienced contributor. Estimates exclude major art/UX work and are planning ranges, not commitments.
 
-Status: [x] foundation scaffolded; [x] seeded world-data slice; [x] first road-graph/zoning core; [ ] remaining work in progress.
+Status: [x] foundation scaffolded; [x] seeded world-data slice; [x] road-graph/zoning prototype complete; [ ] later simulation and city systems in progress.
 
 ## Baseline / Phase 0 — Repository audit and decisions (S)
 
@@ -55,7 +55,8 @@ Acceptance: coordinate round-trips; invalid coordinates are rejected; chunk boun
 - [x] Reject duplicate, invalid, overlapping, conflicting-type, and out-of-bounds segments atomically.
 - [x] Add construction costs and structured accepted/rejected/no-op outcomes.
 - [x] Add R/C/I zones with cardinal road-frontage checks.
-- [ ] Add polished road/zoning/invalid-placement overlays and graph property tests.
+- [x] Add road surface/center-marking and R/C/I zoning overlays with valid/invalid placement previews.
+- [x] Add exhaustive deterministic graph property tests across horizontal and vertical grid segments, edge direction, apply/remove invariants, and isolated-node pruning.
 
 Deliverable: connected basic roads and valid zoned tiles. The graph uses tile-center nodes and orthogonal edges; curved geometry and developable lots remain out of scope.
 
