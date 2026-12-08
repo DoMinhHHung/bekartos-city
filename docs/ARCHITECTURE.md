@@ -1,7 +1,7 @@
 # Bekartos-City Architecture
 
-Date: 2026-12-07  
-Status: Foundation architecture. Transport, save format, and determinism guarantees remain provisional until their technical spikes are complete.
+Date: 2026-12-08  
+Status: Foundation architecture with the first world-data slice. Transport, save format, and determinism guarantees remain provisional until their technical spikes are complete.
 
 ## 1. Goals and boundaries
 
@@ -9,7 +9,7 @@ Gameplay rules must not depend on rendering, input devices, transport, or save-f
 
 | Package | Owns | Must not own |
 |---|---|---|
-| game-shared | Domain types, integer coordinates, shared ECS components, command/change message contracts | Rendering, sockets, persistence implementation |
+| game-shared | Domain types, integer coordinates, chunk coordinates, seeded terrain data, shared ECS components, command/change message contracts | Rendering, sockets, persistence implementation |
 | simulation | World state transitions, validation, fixed-step simulation systems | Renderer, UI, camera, client input |
 | client | Bevy app, presentation, UI, camera, desktop/touch input mapping | Authoritative multiplayer world mutation |
 | server | Future process lifecycle, sessions, command ingress, authority, persistence, replication | Rendering and client input |
@@ -55,17 +55,17 @@ The client-only TileVisual marker is presentation data. Never persist it or trea
 
 ### Resources
 
-- AppConfig: default map dimensions, tile size, simulation tick frequency.
-- MapResource: canonical grid data in the prototype.
+- AppConfig: configurable map dimensions, tile size, chunk size, world seed, terrain amplitude, and simulation tick frequency.
+- MapResource: canonical tile data plus the coordinate/chunk conversion rules and generated elevation.
 - TimeResource: simulation tick, game time, pause state, speed multiplier.
 
 Simulation owns mutation of MapResource and TimeResource. Client input sends commands; server will own the authoritative instance in multiplayer.
 
 ### Plugins and systems
 
-- SimulationPlugin: registers resources/messages, initializes map data, applies build commands, advances fixed-step time.
-- MapPlugin: creates tile visuals and refreshes changed tiles.
-- CameraPlugin: creates and controls the orthographic camera.
+- SimulationPlugin: registers resources/messages, initializes seeded world data, applies build commands, advances fixed-step time.
+- MapPlugin: creates tile visuals grouped by chunk and refreshes every tile visual in a dirty chunk.
+- CameraPlugin: creates and controls the orthographic camera, including keyboard pan, middle-mouse drag, pointer-anchored wheel zoom, and map bounds.
 - InputPlugin: converts keyboard, mouse, and touch input to BuildRequested.
 
 Keep plugin registration in the app entry point. Group related systems into explicit sets and keep domain transitions inside simulation.
@@ -77,15 +77,19 @@ Keep plugin registration in the app entry point. Group related systems into expl
       -> BuildRequested
       -> SimulationPlugin validates and mutates MapResource
       -> TileChanged
-      -> MapPlugin refreshes tile presentation
+      -> MapPlugin refreshes the affected chunk presentation
 
 BuildRequested is intent, not accepted state. TileChanged is emitted only after a successful state transition. A future network adapter will carry the same command DTO to the server; a network client must not mutate authoritative MapResource directly.
 
-## 5. World and coordinates
+## 5. World, tile, and chunk coordinates
 
-The prototype map is 64 x 64 tiles at 16 world metres per tile (1,024 m x 1,024 m). Coordinates are integers and origin-relative; rendering positions are derived from tile centres.
+TileCoord is a zero-based integer coordinate. Valid positions satisfy 0 <= x < width_tiles and 0 <= y < height_tiles. The world origin is at the map center; tile centers are derived from the integer coordinate and tile size. world_to_tile uses floor-based, half-open tile bounds, so a point on the positive outer map edge is outside the map.
 
-64 x 64 means tiles, not chunks, and is not a performance or final city-size promise. A future spike may group tiles into 16 x 16 chunks, track dirty chunks, and render visible chunks only. Adopt that model only after profiling. Keep world coordinates independent from chunk coordinates.
+ChunkCoord is also zero-based. The default chunk edge is 16 tiles. A tile belongs to the chunk obtained by integer division of its non-negative tile coordinate by chunk_size_tiles. chunk_bounds returns a minimum-inclusive, maximum-exclusive rectangle. Edge chunks are clipped to map dimensions, so every valid tile belongs to exactly one chunk even when the map dimensions are not multiples of 16.
+
+AppConfig is the configuration seam for width, height, tile pitch, chunk edge, world seed, and terrain amplitude. MapResource::from_config creates the canonical tile grid and generates elevation with deterministic seeded value noise. The generator has no external RNG dependency and produces identical tile data for the same config and seed in the same implementation. This is not a cross-platform floating-point determinism guarantee.
+
+The initial 64 x 64 map therefore contains 4 x 4 chunks. Chunk grouping is used for presentation invalidation: changing a tile refreshes the visuals in its containing chunk. The client still creates one sprite per tile; off-screen chunk culling/streaming is not implemented yet. Elevation currently affects base terrain coloring; slope shading remains future work.
 
 ## 6. Simulation time and determinism
 
@@ -120,10 +124,10 @@ Future server owns session identity, lobby/join access, authoritative simulation
 
 Desktop uses native Bevy/winit backends. The current feature set omits Bevy multi_threaded to make a single-thread WASM build easier to evaluate; this may reduce desktop parallelism and must be profiled. WASM CI proves compilation only, not browser hosting, WebGL runtime, iOS Safari, Android compatibility, memory use, touch UX, or smartphone FPS.
 
-For mobile web, keep input actions device-independent, avoid assumptions about browser threads/shared-memory atomics, validate WebGL2 and assets, and test browser storage, page lifecycle, memory pressure, and touch gestures on real devices.
+For mobile web, keep input actions device-independent, avoid assumptions about browser threads/shared-memory atomics, validate WebGL2 and assets, and test browser storage, page lifecycle, memory pressure, and touch gestures on real devices. Touch pan/pinch is not yet implemented in the desktop camera controller.
 
 ## 11. Security and observability
 
 Treat all client commands as untrusted. Validate coordinates, payload sizes, command rates, permissions, ownership, and funds at the authority boundary. Version network messages before deserialization into domain state. Keep server secrets/dependencies out of WASM.
 
-Use structured tracing for session lifecycle, command accept/reject, tick duration, state version, and save failures. Do not log secrets or tokens.
+Use structured tracing for session lifecycle, command accept/reject, tick duration, state version, and save failures.

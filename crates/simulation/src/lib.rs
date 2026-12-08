@@ -5,7 +5,8 @@ use bevy_ecs::{
 };
 use bevy_time::{Fixed, Time};
 use game_shared::{
-    AppConfig, BuildKind, BuildRequested, MapResource, TileChanged, TileData, TimeResource,
+    AppConfig, BuildKind, BuildRequested, MapResource, TileChanged, TileCoord, TileData,
+    TimeResource,
 };
 
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -46,11 +47,7 @@ impl Plugin for SimulationPlugin {
 
 fn initialize_map(mut map: ResMut<MapResource>, config: Res<AppConfig>) {
     if map.tiles.is_empty() {
-        *map = MapResource::new(
-            config.map_width_tiles,
-            config.map_height_tiles,
-            config.tile_size_meters,
-        );
+        *map = MapResource::from_config(&config);
     }
 }
 
@@ -74,7 +71,10 @@ pub fn apply_build_request(map: &mut MapResource, request: BuildRequested) -> Op
     match request.kind {
         BuildKind::Road => after.has_road = true,
         BuildKind::Zone(kind) => after.zone = kind,
-        BuildKind::Clear => after = TileData::default(),
+        BuildKind::Clear => {
+            after.zone = Default::default();
+            after.has_road = false;
+        }
     }
 
     if before == after {
@@ -107,7 +107,7 @@ mod tests {
 
     #[test]
     fn accepted_build_request_changes_tile_and_returns_change_record() {
-        let position = game_shared::TileCoord { x: 3, y: 2 };
+        let position = TileCoord { x: 3, y: 2 };
         let mut map = MapResource::new(8, 8, 16.0);
 
         let change = apply_build_request(
@@ -135,7 +135,7 @@ mod tests {
         let change = apply_build_request(
             &mut map,
             BuildRequested {
-                position: game_shared::TileCoord { x: 9, y: 0 },
+                position: TileCoord { x: 9, y: 0 },
                 kind: BuildKind::Road,
             },
         );
@@ -146,7 +146,7 @@ mod tests {
 
     #[test]
     fn repeated_identical_request_is_a_no_op() {
-        let position = game_shared::TileCoord { x: 1, y: 1 };
+        let position = TileCoord { x: 1, y: 1 };
         let mut map = MapResource::new(4, 4, 16.0);
         let request = BuildRequested {
             position,
@@ -155,5 +155,38 @@ mod tests {
 
         assert!(apply_build_request(&mut map, request).is_some());
         assert!(apply_build_request(&mut map, request).is_none());
+    }
+
+    #[test]
+    fn clearing_a_tile_preserves_generated_elevation() {
+        let config = AppConfig {
+            map_width_tiles: 8,
+            map_height_tiles: 8,
+            ..default()
+        };
+        let mut map = MapResource::from_config(&config);
+        let position = TileCoord { x: 3, y: 4 };
+        let elevation = map.get(position).expect("tile exists").elevation_meters;
+
+        assert!(apply_build_request(
+            &mut map,
+            BuildRequested {
+                position,
+                kind: BuildKind::Zone(ZoneKind::Residential),
+            }
+        )
+        .is_some());
+        assert!(apply_build_request(
+            &mut map,
+            BuildRequested {
+                position,
+                kind: BuildKind::Clear,
+            }
+        )
+        .is_some());
+        assert_eq!(
+            map.get(position).map(|tile| tile.elevation_meters),
+            Some(elevation)
+        );
     }
 }
