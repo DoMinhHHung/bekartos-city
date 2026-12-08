@@ -711,7 +711,9 @@ mod tests {
         assert_eq!(graph.node_count(), 9);
         assert_eq!(graph.edge_count(), 8);
         assert_eq!(
-            graph.node(RoadNodeId(TileCoord { x: 5, y: 5 })).map(RoadNode::degree),
+            graph
+                .node(RoadNodeId(TileCoord { x: 5, y: 5 }))
+                .map(RoadNode::degree),
             Some(2)
         );
         assert!(
