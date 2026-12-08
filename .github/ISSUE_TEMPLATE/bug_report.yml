@@ -1,0 +1,59 @@
+name: Bug report
+description: Report a reproducible defect in Bekartos-City.
+title: "[Bug]: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Search existing issues first. Do not include secrets, personal data, or private vulnerability details.
+  - type: input
+    id: commit
+    attributes:
+      label: Commit or version
+      description: Include the commit SHA or release identifier.
+      placeholder: e.g. db23f963
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - Windows
+        - macOS
+        - Linux
+        - Browser / WebAssembly
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Describe the observed behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: Give the smallest deterministic sequence possible.
+      placeholder: |
+        1. Start the client
+        2. Select a tool
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs, screenshots, or recordings
+      description: Remove secrets and unrelated personal data before attaching files.
+    validations:
+      required: false

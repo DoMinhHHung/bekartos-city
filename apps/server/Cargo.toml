@@ -1,0 +1,14 @@
+[package]
+name = "bekartos-server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+bevy_app.workspace = true
+bevy_time.workspace = true
+game-shared.workspace = true
+simulation.workspace = true
+
+[lints]
+workspace = true
