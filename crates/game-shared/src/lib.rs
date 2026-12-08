@@ -38,6 +38,25 @@ impl Default for AppConfig {
     }
 }
 
+impl AppConfig {
+    /// Returns a finite positive tick rate suitable for the fixed simulation clock.
+    ///
+    /// Zero, negative, NaN, and infinite values are rejected and replaced with
+    /// [`DEFAULT_SIMULATION_TICK_HZ`] so the scheduler always receives a valid rate.
+    pub fn effective_simulation_tick_hz(&self) -> f64 {
+        if self.simulation_tick_hz.is_finite() && self.simulation_tick_hz > 0.0 {
+            self.simulation_tick_hz
+        } else {
+            DEFAULT_SIMULATION_TICK_HZ
+        }
+    }
+
+    /// Whether the configured tick rate is usable without substitution.
+    pub fn has_valid_simulation_tick_hz(&self) -> bool {
+        self.simulation_tick_hz.is_finite() && self.simulation_tick_hz > 0.0
+    }
+}
+
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
 )]
