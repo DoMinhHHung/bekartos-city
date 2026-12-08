@@ -3,9 +3,9 @@ use bevy_app::{App, Update};
 use bevy_ecs::prelude::{MessageReader, Resource};
 use bevy_time::{Fixed, Time, TimePlugin, TimeUpdateStrategy};
 use game_shared::{
-    AppConfig, DEFAULT_CITY_BUDGET_MINOR_UNITS, DEFAULT_SIMULATION_TICK_HZ,
-    MAX_SIMULATION_TICK_HZ, MIN_SIMULATION_TICK_HZ, ROAD_COST_PER_TILE_MINOR_UNITS, RoadType,
-    TileCoord, TimeResource, ZoneKind,
+    AppConfig, DEFAULT_CITY_BUDGET_MINOR_UNITS, DEFAULT_SIMULATION_TICK_HZ, MAX_SIMULATION_TICK_HZ,
+    MIN_SIMULATION_TICK_HZ, ROAD_COST_PER_TILE_MINOR_UNITS, RoadType, TileCoord, TimeResource,
+    ZoneKind,
 };
 use std::time::Duration;
 
@@ -38,7 +38,9 @@ fn road_build_spends_budget_only_after_successful_validation() {
     let after_build = budget.available_minor_units;
     assert_eq!(
         apply_road_segment(&mut map, &mut roads, &mut budget, request),
-        Err(BuildRejectionReason::RoadGraph(RoadGraphError::AlreadyExists))
+        Err(BuildRejectionReason::RoadGraph(
+            RoadGraphError::AlreadyExists
+        ))
     );
     assert_eq!(budget.available_minor_units, after_build);
     assert!(roads.is_valid_for_map(&map));
@@ -234,31 +236,41 @@ fn explicit_clear_removes_zone_while_road_removal_keeps_it() {
 
 #[test]
 fn tick_rate_bounds_reject_sub_min_super_max_and_non_finite() {
-    assert!(!AppConfig {
-        simulation_tick_hz: 0.0,
-        ..AppConfig::default()
-    }
-    .has_valid_simulation_tick_hz());
-    assert!(!AppConfig {
-        simulation_tick_hz: f64::NAN,
-        ..AppConfig::default()
-    }
-    .has_valid_simulation_tick_hz());
-    assert!(!AppConfig {
-        simulation_tick_hz: MIN_SIMULATION_TICK_HZ - 0.1,
-        ..AppConfig::default()
-    }
-    .has_valid_simulation_tick_hz());
-    assert!(!AppConfig {
-        simulation_tick_hz: MAX_SIMULATION_TICK_HZ + 0.1,
-        ..AppConfig::default()
-    }
-    .has_valid_simulation_tick_hz());
-    assert!(AppConfig {
-        simulation_tick_hz: DEFAULT_SIMULATION_TICK_HZ,
-        ..AppConfig::default()
-    }
-    .has_valid_simulation_tick_hz());
+    assert!(
+        !AppConfig {
+            simulation_tick_hz: 0.0,
+            ..AppConfig::default()
+        }
+        .has_valid_simulation_tick_hz()
+    );
+    assert!(
+        !AppConfig {
+            simulation_tick_hz: f64::NAN,
+            ..AppConfig::default()
+        }
+        .has_valid_simulation_tick_hz()
+    );
+    assert!(
+        !AppConfig {
+            simulation_tick_hz: MIN_SIMULATION_TICK_HZ - 0.1,
+            ..AppConfig::default()
+        }
+        .has_valid_simulation_tick_hz()
+    );
+    assert!(
+        !AppConfig {
+            simulation_tick_hz: MAX_SIMULATION_TICK_HZ + 0.1,
+            ..AppConfig::default()
+        }
+        .has_valid_simulation_tick_hz()
+    );
+    assert!(
+        AppConfig {
+            simulation_tick_hz: DEFAULT_SIMULATION_TICK_HZ,
+            ..AppConfig::default()
+        }
+        .has_valid_simulation_tick_hz()
+    );
 }
 
 #[test]
@@ -354,10 +366,7 @@ struct OutputMessageCounts {
     last_accepted_cost: Option<i64>,
 }
 
-fn enqueue_from_update(
-    mut pending: ResMut<PendingTestEnqueue>,
-    mut queue: ResMut<CommandQueue>,
-) {
+fn enqueue_from_update(mut pending: ResMut<PendingTestEnqueue>, mut queue: ResMut<CommandQueue>) {
     if let Some(cmd) = pending.0.take() {
         queue.enqueue(cmd);
     }
@@ -454,10 +463,8 @@ fn command_applies_on_next_eligible_fixed_tick() {
 fn command_survives_frames_without_fixed_tick() {
     let mut app = schedule_test_app(10.0, 20);
     assert_eq!(app.world().resource::<TimeResource>().tick, 0);
-    app.world_mut().resource_mut::<PendingTestEnqueue>().0 = Some(road_cmd(
-        TileCoord { x: 2, y: 2 },
-        TileCoord { x: 5, y: 2 },
-    ));
+    app.world_mut().resource_mut::<PendingTestEnqueue>().0 =
+        Some(road_cmd(TileCoord { x: 2, y: 2 }, TileCoord { x: 5, y: 2 }));
     app.update();
     for _ in 0..4 {
         app.update();
@@ -474,10 +481,8 @@ fn command_survives_frames_without_fixed_tick() {
 #[test]
 fn command_applies_exactly_once() {
     let mut app = schedule_test_app(10.0, 100);
-    app.world_mut().resource_mut::<PendingTestEnqueue>().0 = Some(road_cmd(
-        TileCoord { x: 2, y: 2 },
-        TileCoord { x: 5, y: 2 },
-    ));
+    app.world_mut().resource_mut::<PendingTestEnqueue>().0 =
+        Some(road_cmd(TileCoord { x: 2, y: 2 }, TileCoord { x: 5, y: 2 }));
     app.update();
     app.update();
     let budget_after = app.world().resource::<CityBudget>().available_minor_units;
@@ -502,10 +507,8 @@ fn command_applies_exactly_once() {
 #[test]
 fn multiple_fixed_ticks_in_one_frame_do_not_duplicate_command() {
     let mut app = schedule_test_app(10.0, 250);
-    app.world_mut().resource_mut::<PendingTestEnqueue>().0 = Some(road_cmd(
-        TileCoord { x: 1, y: 1 },
-        TileCoord { x: 3, y: 1 },
-    ));
+    app.world_mut().resource_mut::<PendingTestEnqueue>().0 =
+        Some(road_cmd(TileCoord { x: 1, y: 1 }, TileCoord { x: 3, y: 1 }));
     app.update();
     app.update();
     assert!(app.world().resource::<TimeResource>().tick >= 2);
@@ -574,10 +577,8 @@ fn commands_apply_in_fifo_order_affecting_acceptance() {
 #[test]
 fn fixed_tick_outputs_are_visible_to_update_consumers() {
     let mut app = schedule_test_app(10.0, 100);
-    app.world_mut().resource_mut::<PendingTestEnqueue>().0 = Some(road_cmd(
-        TileCoord { x: 2, y: 2 },
-        TileCoord { x: 4, y: 2 },
-    ));
+    app.world_mut().resource_mut::<PendingTestEnqueue>().0 =
+        Some(road_cmd(TileCoord { x: 2, y: 2 }, TileCoord { x: 4, y: 2 }));
     app.update();
     assert_eq!(
         app.world().resource::<OutputMessageCounts>().build_outcome,
@@ -585,11 +586,11 @@ fn fixed_tick_outputs_are_visible_to_update_consumers() {
     );
     app.update();
     let counts = app.world().resource::<OutputMessageCounts>().clone();
-    assert!(counts.tile_changed >= 3, "expected TileChanged for road tiles");
     assert!(
-        counts.road_graph_changed >= 3,
-        "expected RoadGraphChanged"
+        counts.tile_changed >= 3,
+        "expected TileChanged for road tiles"
     );
+    assert!(counts.road_graph_changed >= 3, "expected RoadGraphChanged");
     assert_eq!(counts.build_outcome, 1);
     assert_eq!(
         counts.last_accepted_cost,
@@ -601,10 +602,8 @@ fn fixed_tick_outputs_are_visible_to_update_consumers() {
 fn pause_freezes_clock_but_commands_still_apply() {
     let mut app = schedule_test_app(10.0, 100);
     app.world_mut().resource_mut::<TimeResource>().paused = true;
-    app.world_mut().resource_mut::<PendingTestEnqueue>().0 = Some(road_cmd(
-        TileCoord { x: 0, y: 0 },
-        TileCoord { x: 2, y: 0 },
-    ));
+    app.world_mut().resource_mut::<PendingTestEnqueue>().0 =
+        Some(road_cmd(TileCoord { x: 0, y: 0 }, TileCoord { x: 2, y: 0 }));
     app.update();
     app.update();
     assert_eq!(app.world().resource::<TimeResource>().tick, 0);
