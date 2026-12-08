@@ -6,9 +6,8 @@ use bevy_ecs::{
 use bevy_time::{Fixed, Time};
 use game_shared::{
     AppConfig, BuildAction, BuildKind, BuildOutcome, BuildOutcomeStatus, BuildRejectionReason,
-    BuildRequested, CityBudget, MapResource, RoadGraph, RoadGraphError,
-    RoadGraphChanged, RoadGraphError, RoadSegmentRemovalRequested, RoadSegmentRequested,
-    TileChanged, TileCoord, TimeResource,
+    BuildRequested, CityBudget, MapResource, RoadGraph, RoadGraphChanged, RoadGraphError,
+    RoadSegmentRemovalRequested, RoadSegmentRequested, TileChanged, TileCoord, TimeResource,
 };
 
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
