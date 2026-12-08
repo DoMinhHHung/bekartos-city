@@ -12,6 +12,12 @@ pub const DEFAULT_CHUNK_SIZE_TILES: u32 = 16;
 pub const DEFAULT_WORLD_SEED: u64 = 0xBEC_BA705;
 pub const DEFAULT_TERRAIN_AMPLITUDE_METERS: f32 = 8.0;
 pub const DEFAULT_SIMULATION_TICK_HZ: f64 = 10.0;
+/// Inclusive lower bound for a usable simulation tick rate (Hz).
+pub const MIN_SIMULATION_TICK_HZ: f64 = 1.0;
+/// Inclusive upper bound for a usable simulation tick rate (Hz).
+///
+/// Caps the fixed clock so Bevy never receives an unrepresentably small duration.
+pub const MAX_SIMULATION_TICK_HZ: f64 = 240.0;
 
 #[derive(Resource, Clone, Debug)]
 pub struct AppConfig {
@@ -39,21 +45,24 @@ impl Default for AppConfig {
 }
 
 impl AppConfig {
-    /// Returns a finite positive tick rate suitable for the fixed simulation clock.
+    /// Whether `simulation_tick_hz` is finite and within [`MIN_SIMULATION_TICK_HZ`]..=[`MAX_SIMULATION_TICK_HZ`].
+    pub fn has_valid_simulation_tick_hz(&self) -> bool {
+        let hz = self.simulation_tick_hz;
+        hz.is_finite() && (MIN_SIMULATION_TICK_HZ..=MAX_SIMULATION_TICK_HZ).contains(&hz)
+    }
+
+    /// Tick rate applied to Bevy's fixed clock.
     ///
-    /// Zero, negative, NaN, and infinite values are rejected and replaced with
-    /// [`DEFAULT_SIMULATION_TICK_HZ`] so the scheduler always receives a valid rate.
+    /// Invalid values (NaN, infinite, zero, negative, below 1 Hz, above 240 Hz) are
+    /// replaced with [`DEFAULT_SIMULATION_TICK_HZ`] so the scheduler always receives a
+    /// representable duration. Game-time advancement is gated separately and does not
+    /// run for invalid configurations.
     pub fn effective_simulation_tick_hz(&self) -> f64 {
-        if self.simulation_tick_hz.is_finite() && self.simulation_tick_hz > 0.0 {
+        if self.has_valid_simulation_tick_hz() {
             self.simulation_tick_hz
         } else {
             DEFAULT_SIMULATION_TICK_HZ
         }
-    }
-
-    /// Whether the configured tick rate is usable without substitution.
-    pub fn has_valid_simulation_tick_hz(&self) -> bool {
-        self.simulation_tick_hz.is_finite() && self.simulation_tick_hz > 0.0
     }
 }
 
