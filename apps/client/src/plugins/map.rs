@@ -70,10 +70,10 @@ fn sync_tile_visuals(
     }
 
     for (visual, mut sprite) in &mut visuals {
-        if changed_positions.contains(&visual.position) {
-            if let Some(tile) = map.get(visual.position) {
-                sprite.color = tile_color(*tile);
-            }
+        if changed_positions.contains(&visual.position)
+            && let Some(tile) = map.get(visual.position)
+        {
+            sprite.color = tile_color(*tile);
         }
     }
 }

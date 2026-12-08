@@ -16,7 +16,7 @@ fn spawn_camera(mut commands: Commands) {
 fn move_camera(
     input: Res<ButtonInput<KeyCode>>,
     time: Res<Time>,
-    mut camera: Single<(&mut Transform, &mut Projection), With<Camera2d>>,
+    camera: Single<(&mut Transform, &mut Projection), With<Camera2d>>,
 ) {
     let (mut transform, mut projection) = camera.into_inner();
     let mut direction = Vec2::ZERO;
