@@ -112,15 +112,12 @@ impl Plugin for SimulationPlugin {
             .insert_resource(SimulationClockState {
                 advances_game_time: true,
             })
-            // Output messages for presentation; input no longer relies on request messages
-            // as the durable queue (they may still be registered for tests/compatibility).
             .add_message::<BuildRequested>()
             .add_message::<RoadSegmentRequested>()
             .add_message::<RoadSegmentRemovalRequested>()
             .add_message::<RoadGraphChanged>()
             .add_message::<BuildOutcome>()
             .add_message::<TileChanged>()
-            // Placeholder; configure_fixed_timestep overwrites this from AppConfig at Startup.
             .insert_resource(Time::<Fixed>::from_hz(
                 AppConfig::default().simulation_tick_hz,
             ))
@@ -151,10 +148,6 @@ impl Plugin for SimulationPlugin {
     }
 }
 
-/// Applies `AppConfig.simulation_tick_hz` to Bevy's fixed clock exactly once at Startup.
-///
-/// The effective rate is locked into [`Time<Fixed>`] and [`SimulationClockState`].
-/// Later mutations of `AppConfig` are ignored for both schedule cadence and game time.
 fn configure_fixed_timestep(
     mut fixed: ResMut<Time<Fixed>>,
     mut clock: ResMut<SimulationClockState>,
@@ -163,7 +156,6 @@ fn configure_fixed_timestep(
     let valid = config.has_valid_simulation_tick_hz();
     let hz = config.effective_simulation_tick_hz();
     if !valid {
-        // One-shot warning at configuration time; never spam FixedUpdate.
         eprintln!(
             "warning: invalid AppConfig.simulation_tick_hz={}; using default {} Hz for the fixed clock and freezing game time",
             config.simulation_tick_hz, hz
@@ -179,10 +171,6 @@ fn initialize_map(mut map: ResMut<MapResource>, config: Res<AppConfig>) {
     }
 }
 
-/// Drain the entire pending FIFO queue once per fixed tick and apply each command.
-///
-/// Commands enqueued during this tick's drain are not applied until a later tick
-/// (they are pushed after the snapshot taken by `drain_all`).
 fn process_command_queue(
     mut queue: ResMut<CommandQueue>,
     mut map: ResMut<MapResource>,
@@ -350,7 +338,7 @@ fn apply_one_build(
                     position
                         .x
                         .checked_add(1)
-                        .map(|x| TileCoord { x, y: position.y }),
+                        .map(|x| TileCoord { x, y: position.x }),
                     position
                         .y
                         .checked_sub(1)
@@ -477,8 +465,6 @@ fn advance_simulation_time(
     fixed: Res<Time<Fixed>>,
     clock: Res<SimulationClockState>,
 ) {
-    // Invalid startup config freezes game time while the fixed schedule may still run
-    // at the fallback rate. Step length always comes from Time<Fixed>, not AppConfig.
     if game_time.paused || !clock.advances_game_time {
         return;
     }
@@ -487,212 +473,4 @@ fn advance_simulation_time(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use bevy_app::App;
-    use bevy_time::{TimePlugin, TimeUpdateStrategy};
-    use game_shared::{
-        AppConfig, DEFAULT_CITY_BUDGET_MINOR_UNITS, DEFAULT_SIMULATION_TICK_HZ,
-        MAX_SIMULATION_TICK_HZ, MIN_SIMULATION_TICK_HZ, ROAD_COST_PER_TILE_MINOR_UNITS, RoadType,
-        TileCoord, TimeResource, ZoneKind,
-    };
-    use std::time::Duration;
-
-    fn test_map() -> MapResource {
-        MapResource::from_config(&AppConfig {
-            map_width_tiles: 12,
-            map_height_tiles: 12,
-            ..AppConfig::default()
-        })
-    }
-
-    #[test]
-    fn road_build_spends_budget_only_after_successful_validation() {
-        let mut map = test_map();
-        let mut roads = RoadGraph::default();
-        let mut budget = CityBudget::default();
-        let request = RoadSegmentRequested {
-            start: TileCoord { x: 2, y: 2 },
-            end: TileCoord { x: 5, y: 2 },
-            road_type: RoadType::Local,
-        };
-
-        let (changes, cost) = apply_road_segment(&mut map, &mut roads, &mut budget, request)
-            .expect("valid road should build");
-        assert_eq!(changes.len(), 4);
-        assert_eq!(cost, 4 * ROAD_COST_PER_TILE_MINOR_UNITS);
-        assert_eq!(
-            budget.available_minor_units,
-            DEFAULT_CITY_BUDGET_MINOR_UNITS - cost
-        );
-
-        let after_build = budget.available_minor_units;
-        assert_eq!(
-            apply_road_segment(&mut map, &mut roads, &mut budget, request),
-            Err(BuildRejectionReason::RoadGraph(
-                RoadGraphError::AlreadyExists
-            ))
-        );
-        assert_eq!(budget.available_minor_units, after_build);
-        assert!(roads.is_valid_for_map(&map));
-    }
-
-    #[test]
-    fn insufficient_budget_does_not_mutate_graph_or_map() {
-        let mut map = test_map();
-        let mut roads = RoadGraph::default();
-        let mut budget = CityBudget {
-            available_minor_units: 1,
-        };
-        let before = map.tiles.clone();
-
-        let result = apply_road_segment(
-            &mut map,
-            &mut roads,
-            &mut budget,
-            RoadSegmentRequested {
-                start: TileCoord { x: 2, y: 3 },
-                end: TileCoord { x: 7, y: 3 },
-                road_type: RoadType::Local,
-            },
-        );
-        assert_eq!(result, Err(BuildRejectionReason::InsufficientFunds));
-        assert_eq!(map.tiles, before);
-        assert_eq!(roads.node_count(), 0);
-        assert_eq!(roads.edge_count(), 0);
-        assert_eq!(budget.available_minor_units, 1);
-    }
-
-    #[test]
-    fn command_survives_frames_without_fixed_tick() {
-        let mut app = App::new();
-        app.insert_resource(AppConfig {
-            simulation_tick_hz: 10.0,
-            map_width_tiles: 12,
-            map_height_tiles: 12,
-            ..AppConfig::default()
-        });
-        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(20)));
-        app.add_plugins((TimePlugin, SimulationPlugin));
-        app.update();
-
-        app.world_mut()
-            .resource_mut::<CommandQueue>()
-            .enqueue_road_segment(RoadSegmentRequested {
-                start: TileCoord { x: 2, y: 2 },
-                end: TileCoord { x: 5, y: 2 },
-                road_type: RoadType::Local,
-            });
-        assert_eq!(app.world().resource::<CommandQueue>().len(), 1);
-
-        for _ in 0..4 {
-            app.update();
-            assert_eq!(app.world().resource::<TimeResource>().tick, 0);
-            assert_eq!(app.world().resource::<CommandQueue>().len(), 1);
-        }
-        assert_eq!(app.world().resource::<RoadGraph>().node_count(), 0);
-    }
-
-    #[test]
-    fn command_applies_exactly_once_on_fixed_tick() {
-        let mut app = App::new();
-        app.insert_resource(AppConfig {
-            simulation_tick_hz: 10.0,
-            map_width_tiles: 12,
-            map_height_tiles: 12,
-            ..AppConfig::default()
-        });
-        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(20)));
-        app.add_plugins((TimePlugin, SimulationPlugin));
-        app.update();
-
-        app.world_mut()
-            .resource_mut::<CommandQueue>()
-            .enqueue_road_segment(RoadSegmentRequested {
-                start: TileCoord { x: 2, y: 2 },
-                end: TileCoord { x: 5, y: 2 },
-                road_type: RoadType::Local,
-            });
-
-        for _ in 0..6 {
-            app.update();
-        }
-        assert!(app.world().resource::<TimeResource>().tick >= 1);
-        assert!(app.world().resource::<CommandQueue>().is_empty());
-        assert_eq!(app.world().resource::<RoadGraph>().node_count(), 4);
-        assert_eq!(
-            app.world().resource::<CityBudget>().available_minor_units,
-            DEFAULT_CITY_BUDGET_MINOR_UNITS - 4 * ROAD_COST_PER_TILE_MINOR_UNITS
-        );
-    }
-
-    #[test]
-    fn commands_apply_in_fifo_order_affecting_acceptance() {
-        let mut app = App::new();
-        app.insert_resource(AppConfig {
-            simulation_tick_hz: 10.0,
-            map_width_tiles: 12,
-            map_height_tiles: 12,
-            ..AppConfig::default()
-        });
-        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(100)));
-        app.add_plugins((TimePlugin, SimulationPlugin));
-        app.update();
-
-        let zone_pos = TileCoord { x: 4, y: 4 };
-        let road_start = TileCoord { x: 2, y: 3 };
-        let road_end = TileCoord { x: 6, y: 3 };
-
-        {
-            let mut q = app.world_mut().resource_mut::<CommandQueue>();
-            q.enqueue_build(BuildRequested {
-                position: zone_pos,
-                kind: BuildKind::Zone(ZoneKind::Residential),
-            });
-            q.enqueue_road_segment(RoadSegmentRequested {
-                start: road_start,
-                end: road_end,
-                road_type: RoadType::Local,
-            });
-        }
-        app.update();
-        assert_eq!(
-            app.world()
-                .resource::<MapResource>()
-                .get(zone_pos)
-                .map(|t| t.zone),
-            Some(ZoneKind::None)
-        );
-
-        let mut app2 = App::new();
-        app2.insert_resource(AppConfig {
-            simulation_tick_hz: 10.0,
-            map_width_tiles: 12,
-            map_height_tiles: 12,
-            ..AppConfig::default()
-        });
-        app2.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(100)));
-        app2.add_plugins((TimePlugin, SimulationPlugin));
-        app2.update();
-        {
-            let mut q = app2.world_mut().resource_mut::<CommandQueue>();
-            q.enqueue_road_segment(RoadSegmentRequested {
-                start: road_start,
-                end: road_end,
-                road_type: RoadType::Local,
-            });
-            q.enqueue_build(BuildRequested {
-                position: zone_pos,
-                kind: BuildKind::Zone(ZoneKind::Residential),
-            });
-        }
-        app2.update();
-        assert_eq!(
-            app2.world()
-                .resource::<MapResource>()
-                .get(zone_pos)
-                .map(|t| t.zone),
-            Some(ZoneKind::Residential)
-        );
-    }
-}
+mod tests;
