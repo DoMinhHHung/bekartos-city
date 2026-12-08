@@ -582,10 +582,7 @@ mod tests {
         .expect("zone clear should succeed");
         assert_eq!(cleared.len(), 1);
         assert_eq!(cleared[0].after.zone, ZoneKind::None);
-        assert_eq!(
-            map.get(zone_position).map(|t| t.zone),
-            Some(ZoneKind::None)
-        );
+        assert_eq!(map.get(zone_position).map(|t| t.zone), Some(ZoneKind::None));
 
         apply_build_request(
             &mut map,
