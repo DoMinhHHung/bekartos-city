@@ -15,7 +15,8 @@ The prototype recorded roads as independent boolean flags on tiles. That cannot 
 - Store graph nodes and edges in BTreeMap/BTreeSet so simulation iteration is stable.
 - Build the whole plan and validate bounds, alignment, occupied zones, road type compatibility, duplicates, and available funds before mutation.
 - Merge intersections by reusing an existing node at a shared tile. Removing a segment deletes its edges and removes only nodes that become disconnected. Removing one road tile removes that node and its incident edges, then prunes neighboring nodes that become isolated.
-- Require a zone tile to have at least one orthogonally adjacent road node. Road and zone cannot occupy the same tile.
+- Require a zone tile to have at least one orthogonally adjacent road node at placement time. Road and zone cannot occupy the same tile.
+- When road frontage is later removed (segment removal or road-tile clear), player-placed zones remain on the map. They become unserved: placement validation still uses live frontage, but existing zones are not auto-cleared. Clearing a zone remains an explicit player action.
 - Use integer minor units for construction costs. The initial starting budget and local road price are placeholders for the later economy balancing pass.
 - Emit a structured BuildOutcome for accepted, rejected, and no-change commands. TileChanged is emitted only for committed state changes.
 
