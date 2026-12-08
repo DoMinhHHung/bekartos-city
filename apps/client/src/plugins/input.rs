@@ -1,4 +1,4 @@
-use bevy::{input::touch::Touches, prelude::*, window::PrimaryWindow};
+use bevy::{ecs::system::SystemParam, input::touch::Touches, prelude::*, window::PrimaryWindow};
 use game_shared::{
     BuildKind, BuildRequested, CityBudget, MapResource, RoadGraph, RoadSegmentRequested, RoadType,
     TileCoord, ZoneKind,
@@ -19,6 +19,13 @@ struct RoadDragStart(Option<TileCoord>);
 
 #[derive(Component)]
 struct RoadPreviewVisual;
+
+#[derive(SystemParam)]
+struct RoadPreviewResources<'w> {
+    map: Res<'w, MapResource>,
+    roads: Res<'w, RoadGraph>,
+    budget: Res<'w, CityBudget>,
+}
 
 #[derive(Component)]
 struct PlacementPreviewVisual;
@@ -211,9 +218,7 @@ fn update_road_preview(
     mouse_buttons: Res<ButtonInput<MouseButton>>,
     active_tool: Res<ActiveBuildTool>,
     drag_start: Res<RoadDragStart>,
-    map: Res<MapResource>,
-    roads: Res<RoadGraph>,
-    budget: Res<CityBudget>,
+    world: RoadPreviewResources<'_>,
     preview: Single<(&mut Transform, &mut Sprite, &mut Visibility), With<RoadPreviewVisual>>,
 ) {
     let (mut transform, mut sprite, mut visibility) = preview.into_inner();
@@ -230,12 +235,13 @@ fn update_road_preview(
     let (camera, camera_transform) = *camera;
     let Some(end) = window
         .cursor_position()
-        .and_then(|cursor| screen_to_tile(camera, camera_transform, cursor, &map))
+        .and_then(|cursor| screen_to_tile(camera, camera_transform, cursor, &world.map))
     else {
         *visibility = Visibility::Hidden;
         return;
     };
-    let (Some(start_center), Some(end_center)) = (map.tile_center(start), map.tile_center(end))
+    let (Some(start_center), Some(end_center)) =
+        (world.map.tile_center(start), world.map.tile_center(end))
     else {
         *visibility = Visibility::Hidden;
         return;
@@ -249,11 +255,15 @@ fn update_road_preview(
 
     let aligned = start.x == end.x || start.y == end.y;
     let valid = aligned
-        && roads
-            .plan_segment(&map, start, end, RoadType::Local)
-            .is_ok_and(|plan| plan.cost_minor_units() <= budget.available_minor_units);
-    let length = delta.length() + map.tile_size_meters * 0.5;
-    sprite.custom_size = Some(Vec2::new(length, (map.tile_size_meters * 0.35).max(2.0)));
+        && world
+            .roads
+            .plan_segment(&world.map, start, end, RoadType::Local)
+            .is_ok_and(|plan| plan.cost_minor_units() <= world.budget.available_minor_units);
+    let length = delta.length() + world.map.tile_size_meters * 0.5;
+    sprite.custom_size = Some(Vec2::new(
+        length,
+        (world.map.tile_size_meters * 0.35).max(2.0),
+    ));
     sprite.color = if valid {
         Color::srgba(0.18, 0.86, 0.38, 0.58)
     } else {

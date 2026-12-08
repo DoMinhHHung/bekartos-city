@@ -44,16 +44,13 @@ impl Plugin for MapPlugin {
         )
         .add_systems(
             Update,
-            sync_tile_visuals.after(simulation::SimulationSet::ApplyCommands),
+            (sync_tile_visuals, sync_road_visuals)
+                .after(simulation::SimulationSet::ApplyCommands),
         );
     }
 }
 
-fn spawn_map_visuals(
-    mut commands: Commands,
-    map: Res<MapResource>,
-    roads: Res<RoadGraph>,
-) {
+fn spawn_map_visuals(mut commands: Commands, map: Res<MapResource>, roads: Res<RoadGraph>) {
     let map_size = Vec2::new(
         map.width_tiles as f32 * map.tile_size_meters,
         map.height_tiles as f32 * map.tile_size_meters,
@@ -89,7 +86,13 @@ fn spawn_map_visuals(
                 ));
 
                 if tile.zone != ZoneKind::None {
-                    spawn_zone_overlay(&mut commands, position, center, map.tile_size_meters, tile.zone);
+                    spawn_zone_overlay(
+                        &mut commands,
+                        position,
+                        center,
+                        map.tile_size_meters,
+                        tile.zone,
+                    );
                 }
 
                 if let Some(style) = road_visual_style(&roads, position, map.tile_size_meters) {
@@ -103,20 +106,12 @@ fn spawn_map_visuals(
 fn sync_tile_visuals(
     mut commands: Commands,
     mut changes: MessageReader<TileChanged>,
-    mut road_changes: MessageReader<RoadGraphChanged>,
     map: Res<MapResource>,
-    roads: Res<RoadGraph>,
     mut tile_visuals: Query<(&TileVisual, &mut Sprite)>,
     mut zone_visuals: Query<(Entity, &ZoneOverlayVisual, &mut Sprite)>,
-    mut road_surfaces: Query<(Entity, &RoadSurfaceVisual, &mut Sprite)>,
-    mut road_markings: Query<(Entity, &RoadMarkingVisual, &mut Sprite)>,
 ) {
-    let mut changed_positions: HashSet<TileCoord> = changes
-        .read()
-        .map(|change| change.position)
-        .collect();
-    changed_positions.extend(road_changes.read().map(|change| change.position));
-
+    let changed_positions: HashSet<TileCoord> =
+        changes.read().map(|change| change.position).collect();
     if changed_positions.is_empty() {
         return;
     }
@@ -151,6 +146,43 @@ fn sync_tile_visuals(
         }
     }
 
+    for position in changed_positions {
+        if existing_zones.contains(&position) {
+            continue;
+        }
+
+        let Some(tile) = map.get(position) else {
+            continue;
+        };
+        if tile.zone == ZoneKind::None {
+            continue;
+        }
+        if let Some(center) = map.tile_center(position) {
+            spawn_zone_overlay(
+                &mut commands,
+                position,
+                center,
+                map.tile_size_meters,
+                tile.zone,
+            );
+        }
+    }
+}
+
+fn sync_road_visuals(
+    mut commands: Commands,
+    mut road_changes: MessageReader<RoadGraphChanged>,
+    map: Res<MapResource>,
+    roads: Res<RoadGraph>,
+    mut road_surfaces: Query<(Entity, &RoadSurfaceVisual, &mut Sprite)>,
+    mut road_markings: Query<(Entity, &RoadMarkingVisual, &mut Sprite)>,
+) {
+    let changed_positions: HashSet<TileCoord> =
+        road_changes.read().map(|change| change.position).collect();
+    if changed_positions.is_empty() {
+        return;
+    }
+
     let mut existing_roads = HashSet::new();
     for (entity, visual, mut sprite) in &mut road_surfaces {
         existing_roads.insert(visual.position);
@@ -180,38 +212,21 @@ fn sync_tile_visuals(
     }
 
     for position in changed_positions {
+        let Some(style) = road_visual_style(&roads, position, map.tile_size_meters) else {
+            continue;
+        };
         let Some(center) = map.tile_center(position) else {
             continue;
         };
-        let Some(tile) = map.get(position) else {
-            continue;
-        };
 
-        if tile.zone != ZoneKind::None && !existing_zones.contains(&position) {
-            spawn_zone_overlay(
-                &mut commands,
-                position,
-                center,
-                map.tile_size_meters,
-                tile.zone,
-            );
-        }
-
-        if !existing_roads.contains(&position)
-            && !existing_markings.contains(&position)
-            && let Some(style) = road_visual_style(&roads, position, map.tile_size_meters)
-        {
-            spawn_road_visuals(&mut commands, position, center, style);
-        } else if existing_roads.contains(&position)
-            && !existing_markings.contains(&position)
-            && let Some(style) = road_visual_style(&roads, position, map.tile_size_meters)
-        {
-            spawn_road_marking(&mut commands, position, center, style);
-        } else if !existing_roads.contains(&position)
-            && existing_markings.contains(&position)
-            && let Some(style) = road_visual_style(&roads, position, map.tile_size_meters)
-        {
-            spawn_road_surface(&mut commands, position, center, style);
+        match (
+            existing_roads.contains(&position),
+            existing_markings.contains(&position),
+        ) {
+            (false, false) => spawn_road_visuals(&mut commands, position, center, style),
+            (true, false) => spawn_road_marking(&mut commands, position, center, style),
+            (false, true) => spawn_road_surface(&mut commands, position, center, style),
+            (true, true) => {}
         }
     }
 }
