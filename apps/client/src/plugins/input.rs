@@ -36,10 +36,7 @@ impl Plugin for InputPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ActiveBuildTool>()
             .init_resource::<RoadDragStart>()
-            .add_systems(
-                Startup,
-                (spawn_road_preview, spawn_placement_preview),
-            )
+            .add_systems(Startup, (spawn_road_preview, spawn_placement_preview))
             .add_systems(
                 Update,
                 (
@@ -305,8 +302,8 @@ fn update_placement_preview(
 
     let (valid, valid_color) = match active_tool.0 {
         BuildKind::Zone(kind) => {
-            let valid = !tile.has_road
-                && (kind == ZoneKind::None || roads.has_road_frontage(position));
+            let valid =
+                !tile.has_road && (kind == ZoneKind::None || roads.has_road_frontage(position));
             let color = match kind {
                 ZoneKind::Residential => Color::srgba(0.18, 0.78, 0.34, 0.34),
                 ZoneKind::Commercial => Color::srgba(0.20, 0.48, 0.94, 0.34),

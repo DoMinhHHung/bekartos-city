@@ -44,8 +44,7 @@ impl Plugin for MapPlugin {
         )
         .add_systems(
             Update,
-            (sync_tile_visuals, sync_road_visuals)
-                .after(simulation::SimulationSet::ApplyCommands),
+            (sync_tile_visuals, sync_road_visuals).after(simulation::SimulationSet::ApplyCommands),
         );
     }
 }

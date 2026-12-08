@@ -449,12 +449,9 @@ impl RoadGraph {
                     .nodes
                     .get(&edge_id.start)
                     .is_some_and(|node| node.connected_edges.contains(edge_id))
-                || !self
-                    .nodes
-                    .get(&edge_id.end)
-                    .is_some_and(|node| {
-                        node.connected_edges.contains(edge_id) && node.road_type == edge.road_type
-                    })
+                || !self.nodes.get(&edge_id.end).is_some_and(|node| {
+                    node.connected_edges.contains(edge_id) && node.road_type == edge.road_type
+                })
                 || !self
                     .nodes
                     .get(&edge_id.start)
@@ -849,8 +846,16 @@ mod tests {
         assert_eq!(changes.len(), 2);
         assert_eq!(graph.node_count(), 0);
         assert_eq!(graph.edge_count(), 0);
-        assert!(!map.get(TileCoord { x: 4, y: 4 }).expect("tile exists").has_road);
-        assert!(!map.get(TileCoord { x: 5, y: 4 }).expect("tile exists").has_road);
+        assert!(
+            !map.get(TileCoord { x: 4, y: 4 })
+                .expect("tile exists")
+                .has_road
+        );
+        assert!(
+            !map.get(TileCoord { x: 5, y: 4 })
+                .expect("tile exists")
+                .has_road
+        );
         assert!(graph.is_valid_for_map(&map));
     }
 
@@ -876,8 +881,7 @@ mod tests {
 
         let expected_nodes = forward.tile_count();
         let expected_edges = forward.edge_count();
-        let expected_cost = i64::try_from(expected_nodes)
-            .expect("test segment length fits")
+        let expected_cost = i64::try_from(expected_nodes).expect("test segment length fits")
             * ROAD_COST_PER_TILE_MINOR_UNITS;
         assert_eq!(forward.cost_minor_units(), expected_cost);
 
@@ -956,5 +960,4 @@ mod tests {
             }
         }
     }
-
 }

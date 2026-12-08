@@ -7,8 +7,8 @@ use bevy_time::{Fixed, Time};
 use game_shared::{
     AppConfig, BuildAction, BuildKind, BuildOutcome, BuildOutcomeStatus, BuildRejectionReason,
     BuildRequested, CityBudget, MapResource, RoadGraph, RoadGraphError,
-    RoadGraphChanged, RoadSegmentRemovalRequested, RoadSegmentRequested, TileChanged,
-    TimeResource,
+    RoadGraphChanged, RoadGraphError, RoadSegmentRemovalRequested, RoadSegmentRequested,
+    TileChanged, TileCoord, TimeResource,
 };
 
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -203,10 +203,22 @@ fn apply_build_requests(
                 if clearing_road {
                     let position = request.position;
                     let neighbors = [
-                        position.x.checked_sub(1).map(|x| TileCoord { x, y: position.y }),
-                        position.x.checked_add(1).map(|x| TileCoord { x, y: position.y }),
-                        position.y.checked_sub(1).map(|y| TileCoord { x: position.x, y }),
-                        position.y.checked_add(1).map(|y| TileCoord { x: position.x, y }),
+                        position
+                            .x
+                            .checked_sub(1)
+                            .map(|x| TileCoord { x, y: position.y }),
+                        position
+                            .x
+                            .checked_add(1)
+                            .map(|x| TileCoord { x, y: position.y }),
+                        position
+                            .y
+                            .checked_sub(1)
+                            .map(|y| TileCoord { x: position.x, y }),
+                        position
+                            .y
+                            .checked_add(1)
+                            .map(|y| TileCoord { x: position.x, y }),
                         Some(position),
                     ];
                     for neighbor in neighbors.into_iter().flatten() {
@@ -286,7 +298,6 @@ pub fn apply_build_request(
         }
     }
 }
-
 
 fn segment_positions(start: TileCoord, end: TileCoord) -> Vec<TileCoord> {
     if start.x == end.x {
