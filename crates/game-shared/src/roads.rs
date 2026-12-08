@@ -316,15 +316,30 @@ impl RoadGraph {
         &mut self,
         map: &mut MapResource,
         position: TileCoord,
-    ) -> Result<TileChanged, RoadGraphError> {
+    ) -> Result<Vec<TileChanged>, RoadGraphError> {
         if map.get(position).is_none() {
             return Err(RoadGraphError::OutOfBounds);
         }
 
         let id = RoadNodeId(position);
-        let node = self.nodes.remove(&id).ok_or(RoadGraphError::NodeNotFound)?;
+        let node = self.nodes.get(&id).ok_or(RoadGraphError::NodeNotFound)?;
+        let incident_edges: Vec<_> = node.connected_edges.iter().copied().collect();
+        let mut affected_nodes = BTreeSet::new();
 
-        for edge_id in node.connected_edges {
+        for edge_id in &incident_edges {
+            let neighbor = if edge_id.start == id {
+                edge_id.end
+            } else {
+                edge_id.start
+            };
+            if map.get(neighbor.0).is_none() {
+                return Err(RoadGraphError::OutOfBounds);
+            }
+            affected_nodes.insert(neighbor);
+        }
+
+        self.nodes.remove(&id);
+        for edge_id in incident_edges {
             self.edges.remove(&edge_id);
             let neighbor = if edge_id.start == id {
                 edge_id.end
@@ -337,15 +352,40 @@ impl RoadGraph {
             }
         }
 
-        let tile = map.get_mut(position).ok_or(RoadGraphError::OutOfBounds)?;
-        let before = *tile;
-        tile.has_road = false;
+        let orphaned_nodes: Vec<_> = affected_nodes
+            .into_iter()
+            .filter(|node_id| {
+                self.nodes
+                    .get(node_id)
+                    .is_some_and(|node| node.connected_edges.is_empty())
+            })
+            .collect();
 
-        Ok(TileChanged {
-            position,
-            before,
-            after: *tile,
-        })
+        let mut removed_positions = Vec::with_capacity(orphaned_nodes.len() + 1);
+        removed_positions.push(position);
+        removed_positions.extend(orphaned_nodes.into_iter().map(|node_id| node_id.0));
+
+        let mut changes = Vec::with_capacity(removed_positions.len());
+        for removed_position in removed_positions {
+            if removed_position != position {
+                self.nodes.remove(&RoadNodeId(removed_position));
+            }
+
+            let tile = map
+                .get_mut(removed_position)
+                .ok_or(RoadGraphError::OutOfBounds)?;
+            let before = *tile;
+            if before.has_road {
+                tile.has_road = false;
+                changes.push(TileChanged {
+                    position: removed_position,
+                    before,
+                    after: *tile,
+                });
+            }
+        }
+
+        Ok(changes)
     }
 
     pub fn connected_component_count(&self) -> usize {
@@ -384,12 +424,17 @@ impl RoadGraph {
 
     pub fn is_valid_for_map(&self, map: &MapResource) -> bool {
         for (id, node) in &self.nodes {
-            if node.id != *id || !map.get(id.0).is_some_and(|tile| tile.has_road) {
+            if node.id != *id
+                || node.connected_edges.is_empty()
+                || !map.get(id.0).is_some_and(|tile| tile.has_road)
+            {
                 return false;
             }
 
             if node.connected_edges.iter().any(|edge_id| {
-                !self.edges.contains_key(edge_id) || (edge_id.start != *id && edge_id.end != *id)
+                !self.edges.get(edge_id).is_some_and(|edge| {
+                    (edge_id.start == *id || edge_id.end == *id) && edge.road_type == node.road_type
+                })
             }) {
                 return false;
             }
@@ -407,7 +452,13 @@ impl RoadGraph {
                 || !self
                     .nodes
                     .get(&edge_id.end)
-                    .is_some_and(|node| node.connected_edges.contains(edge_id))
+                    .is_some_and(|node| {
+                        node.connected_edges.contains(edge_id) && node.road_type == edge.road_type
+                    })
+                || !self
+                    .nodes
+                    .get(&edge_id.start)
+                    .is_some_and(|node| node.road_type == edge.road_type)
             {
                 return false;
             }
@@ -538,6 +589,11 @@ pub struct RoadSegmentRequested {
 pub struct RoadSegmentRemovalRequested {
     pub start: TileCoord,
     pub end: TileCoord,
+}
+
+#[derive(Message, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RoadGraphChanged {
+    pub position: TileCoord,
 }
 
 #[cfg(test)]
@@ -772,4 +828,133 @@ mod tests {
         *map.get_mut(TileCoord { x: 2, y: 1 }).expect("tile exists") = TileData::default();
         assert!(!graph.is_valid_for_map(&map));
     }
+    #[test]
+    fn removing_a_short_road_prunes_newly_isolated_neighbor_nodes() {
+        let mut map = test_map();
+        let mut graph = RoadGraph::default();
+        let plan = graph
+            .plan_segment(
+                &map,
+                TileCoord { x: 4, y: 4 },
+                TileCoord { x: 5, y: 4 },
+                RoadType::Local,
+            )
+            .expect("two-tile road should validate");
+        graph.apply_segment(&mut map, plan);
+
+        let changes = graph
+            .remove_road_tile(&mut map, TileCoord { x: 4, y: 4 })
+            .expect("road tile should be removable");
+
+        assert_eq!(changes.len(), 2);
+        assert_eq!(graph.node_count(), 0);
+        assert_eq!(graph.edge_count(), 0);
+        assert!(!map.get(TileCoord { x: 4, y: 4 }).expect("tile exists").has_road);
+        assert!(!map.get(TileCoord { x: 5, y: 4 }).expect("tile exists").has_road);
+        assert!(graph.is_valid_for_map(&map));
+    }
+
+    fn assert_axis_aligned_segment_properties(
+        base_map: &MapResource,
+        start: TileCoord,
+        end: TileCoord,
+    ) {
+        let mut map = base_map.clone();
+        let mut graph = RoadGraph::default();
+        let forward = graph
+            .plan_segment(&map, start, end, RoadType::Local)
+            .expect("axis-aligned segment should validate");
+        let reverse = graph
+            .plan_segment(&map, end, start, RoadType::Local)
+            .expect("reversed segment should validate");
+
+        let forward_edges: BTreeSet<_> = forward.edges_to_add.iter().copied().collect();
+        let reverse_edges: BTreeSet<_> = reverse.edges_to_add.iter().copied().collect();
+        assert_eq!(forward_edges, reverse_edges);
+        assert_eq!(forward.cost_minor_units(), reverse.cost_minor_units());
+        assert_eq!(forward.tile_count(), forward.edge_count() + 1);
+
+        let expected_nodes = forward.tile_count();
+        let expected_edges = forward.edge_count();
+        let expected_cost = i64::try_from(expected_nodes)
+            .expect("test segment length fits")
+            * ROAD_COST_PER_TILE_MINOR_UNITS;
+        assert_eq!(forward.cost_minor_units(), expected_cost);
+
+        graph.apply_segment(&mut map, forward);
+        assert_eq!(graph.node_count(), expected_nodes);
+        assert_eq!(graph.edge_count(), expected_edges);
+        assert_eq!(graph.connected_component_count(), 1);
+        assert!(graph.is_valid_for_map(&map));
+
+        for edge in graph.edges() {
+            assert_eq!(
+                edge.id.start.0.x.abs_diff(edge.id.end.0.x)
+                    + edge.id.start.0.y.abs_diff(edge.id.end.0.y),
+                1
+            );
+        }
+
+        let changes = graph
+            .remove_segment(&mut map, start, end)
+            .expect("the complete segment should be removable");
+        assert_eq!(changes.len(), expected_nodes);
+        assert_eq!(graph.node_count(), 0);
+        assert_eq!(graph.edge_count(), 0);
+        assert_eq!(graph.connected_component_count(), 0);
+        assert!(map.tiles.iter().all(|tile| !tile.has_road));
+        assert!(graph.is_valid_for_map(&map));
+    }
+
+    #[test]
+    fn exhaustive_axis_aligned_segments_preserve_graph_properties() {
+        let map = MapResource::new(8, 8, 16.0);
+
+        for y in 0_i32..8 {
+            for start_x in 0_i32..7 {
+                for end_x in (start_x + 1)..8 {
+                    assert_axis_aligned_segment_properties(
+                        &map,
+                        TileCoord { x: start_x, y },
+                        TileCoord { x: end_x, y },
+                    );
+                }
+            }
+        }
+
+        for x in 0_i32..8 {
+            for start_y in 0_i32..7 {
+                for end_y in (start_y + 1)..8 {
+                    assert_axis_aligned_segment_properties(
+                        &map,
+                        TileCoord { x, y: start_y },
+                        TileCoord { x, y: end_y },
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn edge_identity_is_direction_independent_for_every_grid_adjacency() {
+        for y in 0_i32..8 {
+            for x in 0_i32..8 {
+                let current = RoadNodeId(TileCoord { x, y });
+                let neighbors = [
+                    (x.checked_add(1).filter(|next| *next < 8))
+                        .map(|next| RoadNodeId(TileCoord { x: next, y })),
+                    (y.checked_add(1).filter(|next| *next < 8))
+                        .map(|next| RoadNodeId(TileCoord { x, y: next })),
+                ];
+
+                for neighbor in neighbors.into_iter().flatten() {
+                    assert_eq!(
+                        RoadEdgeId::new(current, neighbor),
+                        RoadEdgeId::new(neighbor, current)
+                    );
+                }
+            }
+        }
+    }
+
 }

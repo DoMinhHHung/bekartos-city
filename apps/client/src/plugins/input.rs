@@ -1,6 +1,7 @@
 use bevy::{input::touch::Touches, prelude::*, window::PrimaryWindow};
 use game_shared::{
-    BuildKind, BuildRequested, MapResource, RoadSegmentRequested, RoadType, TileCoord, ZoneKind,
+    BuildKind, BuildRequested, CityBudget, MapResource, RoadGraph, RoadSegmentRequested, RoadType,
+    TileCoord, ZoneKind,
 };
 use simulation::SimulationSet;
 
@@ -19,13 +20,19 @@ struct RoadDragStart(Option<TileCoord>);
 #[derive(Component)]
 struct RoadPreviewVisual;
 
+#[derive(Component)]
+struct PlacementPreviewVisual;
+
 pub struct InputPlugin;
 
 impl Plugin for InputPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ActiveBuildTool>()
             .init_resource::<RoadDragStart>()
-            .add_systems(Startup, spawn_road_preview)
+            .add_systems(
+                Startup,
+                (spawn_road_preview, spawn_placement_preview),
+            )
             .add_systems(
                 Update,
                 (
@@ -35,6 +42,7 @@ impl Plugin for InputPlugin {
                     finish_mouse_road_drag,
                     send_touch_build_requests,
                     update_road_preview,
+                    update_placement_preview,
                 )
                     .chain()
                     .before(SimulationSet::ApplyCommands),
@@ -44,10 +52,19 @@ impl Plugin for InputPlugin {
 
 fn spawn_road_preview(mut commands: Commands) {
     commands.spawn((
-        Sprite::from_color(Color::srgba(0.2, 0.85, 0.35, 0.45), Vec2::ONE),
+        Sprite::from_color(Color::srgba(0.2, 0.85, 0.35, 0.55), Vec2::ONE),
         Transform::from_xyz(0.0, 0.0, 2.0),
         Visibility::Hidden,
         RoadPreviewVisual,
+    ));
+}
+
+fn spawn_placement_preview(mut commands: Commands) {
+    commands.spawn((
+        Sprite::from_color(Color::srgba(0.2, 0.85, 0.35, 0.28), Vec2::ONE),
+        Transform::from_xyz(0.0, 0.0, 3.0),
+        Visibility::Hidden,
+        PlacementPreviewVisual,
     ));
 }
 
@@ -195,6 +212,8 @@ fn update_road_preview(
     active_tool: Res<ActiveBuildTool>,
     drag_start: Res<RoadDragStart>,
     map: Res<MapResource>,
+    roads: Res<RoadGraph>,
+    budget: Res<CityBudget>,
     preview: Single<(&mut Transform, &mut Sprite, &mut Visibility), With<RoadPreviewVisual>>,
 ) {
     let (mut transform, mut sprite, mut visibility) = preview.into_inner();
@@ -229,15 +248,78 @@ fn update_road_preview(
     }
 
     let aligned = start.x == end.x || start.y == end.y;
+    let valid = aligned
+        && roads
+            .plan_segment(&map, start, end, RoadType::Local)
+            .is_ok_and(|plan| plan.cost_minor_units() <= budget.available_minor_units);
     let length = delta.length() + map.tile_size_meters * 0.5;
     sprite.custom_size = Some(Vec2::new(length, (map.tile_size_meters * 0.35).max(2.0)));
-    sprite.color = if aligned {
-        Color::srgba(0.2, 0.85, 0.35, 0.45)
+    sprite.color = if valid {
+        Color::srgba(0.18, 0.86, 0.38, 0.58)
     } else {
-        Color::srgba(0.95, 0.2, 0.15, 0.55)
+        Color::srgba(0.95, 0.16, 0.14, 0.62)
     };
     transform.translation = ((start_center + end_center) * 0.5).extend(2.0);
     transform.rotation = Quat::from_rotation_z(delta.y.atan2(delta.x));
+    *visibility = Visibility::Visible;
+}
+
+fn update_placement_preview(
+    window: Single<&Window, With<PrimaryWindow>>,
+    camera: Single<(&Camera, &GlobalTransform), With<Camera2d>>,
+    active_tool: Res<ActiveBuildTool>,
+    map: Res<MapResource>,
+    roads: Res<RoadGraph>,
+    preview: Single<(&mut Transform, &mut Sprite, &mut Visibility), With<PlacementPreviewVisual>>,
+) {
+    let (mut transform, mut sprite, mut visibility) = preview.into_inner();
+
+    if active_tool.0 == BuildKind::Road {
+        *visibility = Visibility::Hidden;
+        return;
+    }
+
+    let Some(cursor_position) = window.cursor_position() else {
+        *visibility = Visibility::Hidden;
+        return;
+    };
+    let (camera, camera_transform) = *camera;
+    let Some(position) = screen_to_tile(camera, camera_transform, cursor_position, &map) else {
+        *visibility = Visibility::Hidden;
+        return;
+    };
+    let (Some(center), Some(tile)) = (map.tile_center(position), map.get(position)) else {
+        *visibility = Visibility::Hidden;
+        return;
+    };
+
+    let (valid, valid_color) = match active_tool.0 {
+        BuildKind::Zone(kind) => {
+            let valid = !tile.has_road
+                && (kind == ZoneKind::None || roads.has_road_frontage(position));
+            let color = match kind {
+                ZoneKind::Residential => Color::srgba(0.18, 0.78, 0.34, 0.34),
+                ZoneKind::Commercial => Color::srgba(0.20, 0.48, 0.94, 0.34),
+                ZoneKind::Industrial => Color::srgba(0.94, 0.66, 0.20, 0.34),
+                ZoneKind::None => Color::srgba(0.65, 0.65, 0.65, 0.25),
+            };
+            (valid, color)
+        }
+        BuildKind::Clear => (
+            tile.has_road || tile.zone != ZoneKind::None,
+            Color::srgba(0.85, 0.85, 0.88, 0.32),
+        ),
+        BuildKind::Road => (false, Color::srgba(0.0, 0.0, 0.0, 0.0)),
+    };
+
+    sprite.color = if valid {
+        valid_color
+    } else {
+        Color::srgba(0.95, 0.14, 0.12, 0.60)
+    };
+    sprite.custom_size = Some(Vec2::splat((map.tile_size_meters * 0.86).max(1.0)));
+    transform.translation = center.extend(3.0);
+    transform.rotation = Quat::IDENTITY;
     *visibility = Visibility::Visible;
 }
 

@@ -7,7 +7,8 @@ use bevy_time::{Fixed, Time};
 use game_shared::{
     AppConfig, BuildAction, BuildKind, BuildOutcome, BuildOutcomeStatus, BuildRejectionReason,
     BuildRequested, CityBudget, MapResource, RoadGraph, RoadGraphError,
-    RoadSegmentRemovalRequested, RoadSegmentRequested, TileChanged, TimeResource,
+    RoadGraphChanged, RoadSegmentRemovalRequested, RoadSegmentRequested, TileChanged,
+    TimeResource,
 };
 
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -32,6 +33,7 @@ impl Plugin for SimulationPlugin {
             .add_message::<BuildRequested>()
             .add_message::<RoadSegmentRequested>()
             .add_message::<RoadSegmentRemovalRequested>()
+            .add_message::<RoadGraphChanged>()
             .add_message::<BuildOutcome>()
             .add_message::<TileChanged>()
             .insert_resource(Time::<Fixed>::from_hz(
@@ -69,6 +71,7 @@ fn apply_road_segment_requests(
     mut roads: ResMut<RoadGraph>,
     mut budget: ResMut<CityBudget>,
     mut changes: MessageWriter<TileChanged>,
+    mut graph_changes: MessageWriter<RoadGraphChanged>,
     mut outcomes: MessageWriter<BuildOutcome>,
 ) {
     for request in requests.read().copied() {
@@ -82,6 +85,9 @@ fn apply_road_segment_requests(
             Ok((tile_changes, cost_minor_units)) => {
                 for change in tile_changes {
                     changes.write(change);
+                }
+                for position in segment_positions(request.start, request.end) {
+                    graph_changes.write(RoadGraphChanged { position });
                 }
                 outcomes.write(BuildOutcome {
                     action,
@@ -123,6 +129,7 @@ fn apply_road_segment_removal_requests(
     mut map: ResMut<MapResource>,
     mut roads: ResMut<RoadGraph>,
     mut changes: MessageWriter<TileChanged>,
+    mut graph_changes: MessageWriter<RoadGraphChanged>,
     mut outcomes: MessageWriter<BuildOutcome>,
 ) {
     for request in requests.read().copied() {
@@ -135,6 +142,9 @@ fn apply_road_segment_removal_requests(
             Ok(tile_changes) => {
                 for change in tile_changes {
                     changes.write(change);
+                }
+                for position in segment_positions(request.start, request.end) {
+                    graph_changes.write(RoadGraphChanged { position });
                 }
                 outcomes.write(BuildOutcome {
                     action,
@@ -158,9 +168,12 @@ fn apply_build_requests(
     mut map: ResMut<MapResource>,
     mut roads: ResMut<RoadGraph>,
     mut changes: MessageWriter<TileChanged>,
+    mut graph_changes: MessageWriter<RoadGraphChanged>,
     mut outcomes: MessageWriter<BuildOutcome>,
 ) {
     for request in requests.read().copied() {
+        let clearing_road = request.kind == BuildKind::Clear
+            && map.get(request.position).is_some_and(|tile| tile.has_road);
         let action = match request.kind {
             BuildKind::Road => BuildAction::PlaceRoadSegment {
                 start: request.position,
@@ -177,19 +190,36 @@ fn apply_build_requests(
         };
 
         match apply_build_request(&mut map, &mut roads, request) {
-            Ok(Some(change)) => {
-                changes.write(change);
+            Ok(tile_changes) if tile_changes.is_empty() => {
+                outcomes.write(BuildOutcome {
+                    action,
+                    status: BuildOutcomeStatus::NoChange,
+                });
+            }
+            Ok(tile_changes) => {
+                for change in tile_changes {
+                    changes.write(change);
+                }
+                if clearing_road {
+                    let position = request.position;
+                    let neighbors = [
+                        position.x.checked_sub(1).map(|x| TileCoord { x, y: position.y }),
+                        position.x.checked_add(1).map(|x| TileCoord { x, y: position.y }),
+                        position.y.checked_sub(1).map(|y| TileCoord { x: position.x, y }),
+                        position.y.checked_add(1).map(|y| TileCoord { x: position.x, y }),
+                        Some(position),
+                    ];
+                    for neighbor in neighbors.into_iter().flatten() {
+                        if map.get(neighbor).is_some() {
+                            graph_changes.write(RoadGraphChanged { position: neighbor });
+                        }
+                    }
+                }
                 outcomes.write(BuildOutcome {
                     action,
                     status: BuildOutcomeStatus::Accepted {
                         cost_minor_units: 0,
                     },
-                });
-            }
-            Ok(None) => {
-                outcomes.write(BuildOutcome {
-                    action,
-                    status: BuildOutcomeStatus::NoChange,
                 });
             }
             Err(reason) => {
@@ -206,7 +236,7 @@ pub fn apply_build_request(
     map: &mut MapResource,
     roads: &mut RoadGraph,
     request: BuildRequested,
-) -> Result<Option<TileChanged>, BuildRejectionReason> {
+) -> Result<Vec<TileChanged>, BuildRejectionReason> {
     let before = *map
         .get(request.position)
         .ok_or(BuildRejectionReason::RoadGraph(RoadGraphError::OutOfBounds))?;
@@ -221,40 +251,54 @@ pub fn apply_build_request(
                 return Err(BuildRejectionReason::NoRoadAccess);
             }
             if before.zone == kind {
-                return Ok(None);
+                return Ok(Vec::new());
             }
 
             let tile = map
                 .get_mut(request.position)
                 .ok_or(BuildRejectionReason::RoadGraph(RoadGraphError::OutOfBounds))?;
             tile.zone = kind;
-            Ok(Some(TileChanged {
+            Ok(vec![TileChanged {
                 position: request.position,
                 before,
                 after: *tile,
-            }))
+            }])
         }
         BuildKind::Clear => {
             if before.has_road {
-                let change = roads
+                return roads
                     .remove_road_tile(map, request.position)
-                    .map_err(BuildRejectionReason::RoadGraph)?;
-                return Ok(Some(change));
+                    .map_err(BuildRejectionReason::RoadGraph);
             }
             if before.zone == Default::default() {
-                return Ok(None);
+                return Ok(Vec::new());
             }
 
             let tile = map
                 .get_mut(request.position)
                 .ok_or(BuildRejectionReason::RoadGraph(RoadGraphError::OutOfBounds))?;
             tile.zone = Default::default();
-            Ok(Some(TileChanged {
+            Ok(vec![TileChanged {
                 position: request.position,
                 before,
                 after: *tile,
-            }))
+            }])
         }
+    }
+}
+
+
+fn segment_positions(start: TileCoord, end: TileCoord) -> Vec<TileCoord> {
+    if start.x == end.x {
+        (start.y.min(end.y)..=start.y.max(end.y))
+            .map(|y| TileCoord { x: start.x, y })
+            .collect()
+    } else if start.y == end.y {
+        (start.x.min(end.x)..=start.x.max(end.x))
+            .map(|x| TileCoord { x, y: start.y })
+            .collect()
+    } else {
+        Vec::new()
     }
 }
 
@@ -372,7 +416,7 @@ mod tests {
             .expect("road should validate");
         roads.apply_segment(&mut map, plan);
 
-        let change = apply_build_request(
+        let changes = apply_build_request(
             &mut map,
             &mut roads,
             BuildRequested {
@@ -380,9 +424,9 @@ mod tests {
                 kind: BuildKind::Zone(ZoneKind::Residential),
             },
         )
-        .expect("zone should have road frontage")
-        .expect("zone should change");
-        assert_eq!(change.after.zone, ZoneKind::Residential);
+        .expect("zone should have road frontage");
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0].after.zone, ZoneKind::Residential);
     }
 
     #[test]
@@ -415,7 +459,7 @@ mod tests {
             .get(road_position)
             .expect("tile exists")
             .elevation_meters;
-        let change = apply_build_request(
+        let changes = apply_build_request(
             &mut map,
             &mut roads,
             BuildRequested {
@@ -423,8 +467,11 @@ mod tests {
                 kind: BuildKind::Clear,
             },
         )
-        .expect("road should be cleared")
-        .expect("road tile should change");
+        .expect("road should be cleared");
+        let change = changes
+            .iter()
+            .find(|change| change.position == road_position)
+            .expect("selected road tile should change");
 
         assert!(!change.after.has_road);
         assert_eq!(
