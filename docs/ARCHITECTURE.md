@@ -100,13 +100,13 @@ RoadGraph plans a complete segment before mutation. Out-of-bounds, zero-length, 
 
 The client renders road surfaces and center markings from the graph, so intersections are shown from their horizontal/vertical connections rather than inferred from a boolean tile flag. RoadGraphChanged marks topology changes separately from TileChanged, allowing the map renderer to refresh road visuals even when a tile remains a road tile but its intersection shape changes. R/C/I zones use translucent overlays. The input layer previews road segments and zoning/clear tiles; valid previews are green and invalid previews are red. These are placement hints; authoritative validation and BuildOutcome remain in SimulationPlugin.
 
-Zones may be placed only on non-road tiles with a road node in one of the four cardinally adjacent tiles. Diagonal adjacency does not count. The first construction budget is intentionally small and provisional; money is represented as integer minor units rather than floating point.
+Zones may be placed only on non-road tiles with a road node in one of the four cardinally adjacent tiles. Diagonal adjacency does not count. After placement, if that frontage is removed, the zone remains on the tile in an unserved state; it is not automatically cleared. Explicit Clear on the zone tile removes it. The first construction budget is intentionally small and provisional; money is represented as integer minor units rather than floating point.
 
 Road geometry is currently an abstract centerline graph. Curves, lanes, geometric intersections, grade separation, road upgrades, parcels/lots, and sophisticated invalid-placement visuals are not implemented.
 
 ## 7. Simulation time and determinism
 
-The foundation configures FixedUpdate at 10 Hz. Render frames and camera movement run independently of simulation ticks.
+The foundation configures FixedUpdate from `AppConfig.simulation_tick_hz` (default 10 Hz). Invalid rates (zero, negative, NaN, infinite) are substituted with the default for the fixed clock and do not advance game time. Render frames and camera movement run independently of simulation ticks.
 
 A fixed timestep does not guarantee deterministic simulation. Floating-point behavior, unordered iteration, random generation, and command ordering can still diverge. Before relying on replay/lockstep, add a seeded RNG, stable command order, integer minor units for money, state hashes, and replay tests. First define repeatability on the same server build/platform; cross-platform determinism is a separate requirement.
 
