@@ -398,3 +398,105 @@ fn pause_still_freezes_clock_but_commands_apply_on_fixed_schedule() {
     assert!(app.world().resource::<CommandQueue>().is_empty());
     assert_eq!(app.world().resource::<RoadGraph>().node_count(), 3);
 }
+
+#[test]
+fn zone_remains_after_adjacent_road_segment_removal() {
+    let mut map = test_map();
+    let mut roads = RoadGraph::default();
+    let mut budget = CityBudget::default();
+    let road_start = TileCoord { x: 1, y: 2 };
+    let road_end = TileCoord { x: 5, y: 2 };
+    let zone_pos = TileCoord { x: 3, y: 3 };
+    apply_road_segment(
+        &mut map,
+        &mut roads,
+        &mut budget,
+        RoadSegmentRequested {
+            start: road_start,
+            end: road_end,
+            road_type: RoadType::Local,
+        },
+    )
+    .expect("road");
+    apply_build_request(
+        &mut map,
+        &mut roads,
+        BuildRequested {
+            position: zone_pos,
+            kind: BuildKind::Zone(ZoneKind::Residential),
+        },
+    )
+    .expect("zone");
+    roads
+        .remove_segment(&mut map, road_start, road_end)
+        .expect("remove");
+    assert_eq!(map.get(zone_pos).map(|t| t.zone), Some(ZoneKind::Residential));
+    assert!(!roads.has_road_frontage(zone_pos));
+}
+
+#[test]
+fn zone_remains_after_adjacent_road_tile_clear() {
+    let mut map = test_map();
+    let mut roads = RoadGraph::default();
+    let mut budget = CityBudget::default();
+    let road_start = TileCoord { x: 1, y: 2 };
+    let road_end = TileCoord { x: 5, y: 2 };
+    let zone_pos = TileCoord { x: 3, y: 3 };
+    let frontage = TileCoord { x: 3, y: 2 };
+    apply_road_segment(
+        &mut map,
+        &mut roads,
+        &mut budget,
+        RoadSegmentRequested {
+            start: road_start,
+            end: road_end,
+            road_type: RoadType::Local,
+        },
+    )
+    .expect("road");
+    apply_build_request(
+        &mut map,
+        &mut roads,
+        BuildRequested {
+            position: zone_pos,
+            kind: BuildKind::Zone(ZoneKind::Industrial),
+        },
+    )
+    .expect("zone");
+    apply_build_request(
+        &mut map,
+        &mut roads,
+        BuildRequested {
+            position: frontage,
+            kind: BuildKind::Clear,
+        },
+    )
+    .expect("clear frontage");
+    assert_eq!(map.get(zone_pos).map(|t| t.zone), Some(ZoneKind::Industrial));
+}
+
+#[test]
+fn bevy_app_configures_fixed_timestep_from_app_config() {
+    let mut app = command_test_app(20.0, 50);
+    let fixed = app.world().resource::<Time<Fixed>>();
+    let expected = 1.0 / 20.0;
+    assert!((fixed.delta_secs_f64() - expected).abs() < 1e-9);
+}
+
+#[test]
+fn bevy_app_invalid_tick_rate_freezes_game_time_at_default_fixed_clock() {
+    let mut app = App::new();
+    app.insert_resource(AppConfig {
+        simulation_tick_hz: 0.0,
+        map_width_tiles: 12,
+        map_height_tiles: 12,
+        ..AppConfig::default()
+    });
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(200)));
+    app.add_plugins((TimePlugin, SimulationPlugin));
+    app.update();
+    for _ in 0..3 {
+        app.update();
+    }
+    assert_eq!(app.world().resource::<TimeResource>().tick, 0);
+}
