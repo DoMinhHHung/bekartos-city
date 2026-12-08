@@ -1,9 +1,8 @@
 use bevy_app::{App, FixedUpdate, Plugin, Startup, Update};
-use bevy_ecs::prelude::{MessageReader, MessageWriter, Res, ResMut, SystemSet};
+use bevy_ecs::{prelude::{MessageReader, MessageWriter, Res, ResMut, SystemSet}, schedule::IntoScheduleConfigs};
 use bevy_time::{Fixed, Time};
 use game_shared::{
     AppConfig, BuildKind, BuildRequested, MapResource, TileChanged, TileData, TimeResource,
-    ZoneKind,
 };
 
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -101,6 +100,7 @@ fn advance_simulation_time(mut game_time: ResMut<TimeResource>, config: Res<AppC
 #[cfg(test)]
 mod tests {
     use super::*;
+    use game_shared::ZoneKind;
 
     #[test]
     fn accepted_build_request_changes_tile_and_returns_change_record() {
