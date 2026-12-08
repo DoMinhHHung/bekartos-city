@@ -89,13 +89,8 @@ impl CommandQueue {
 }
 
 /// Locked simulation clock policy after Startup.
-///
-/// `AppConfig.simulation_tick_hz` is read once when the fixed clock is configured.
-/// Changing `AppConfig` afterward does not update Bevy's fixed timestep or this policy;
-/// the simulation clock is intentionally immutable after startup.
 #[derive(Resource, Clone, Copy, Debug)]
 struct SimulationClockState {
-    /// When false, FixedUpdate may still run at the fallback rate but game time stays frozen.
     advances_game_time: bool,
 }
 
@@ -185,33 +180,18 @@ fn process_command_queue(
         match command {
             SimulationCommand::RoadSegment(request) => {
                 apply_one_road_segment(
-                    request,
-                    &mut map,
-                    &mut roads,
-                    &mut budget,
-                    &mut changes,
-                    &mut graph_changes,
+                    request, &mut map, &mut roads, &mut budget, &mut changes, &mut graph_changes,
                     &mut outcomes,
                 );
             }
             SimulationCommand::RoadRemoval(request) => {
                 apply_one_road_removal(
-                    request,
-                    &mut map,
-                    &mut roads,
-                    &mut changes,
-                    &mut graph_changes,
-                    &mut outcomes,
+                    request, &mut map, &mut roads, &mut changes, &mut graph_changes, &mut outcomes,
                 );
             }
             SimulationCommand::Build(request) => {
                 apply_one_build(
-                    request,
-                    &mut map,
-                    &mut roads,
-                    &mut changes,
-                    &mut graph_changes,
-                    &mut outcomes,
+                    request, &mut map, &mut roads, &mut changes, &mut graph_changes, &mut outcomes,
                 );
             }
         }
@@ -232,7 +212,6 @@ fn apply_one_road_segment(
         end: request.end,
         road_type: request.road_type,
     };
-
     match apply_road_segment(map, roads, budget, request) {
         Ok((tile_changes, cost_minor_units)) => {
             for change in tile_changes {
@@ -267,7 +246,6 @@ fn apply_one_road_removal(
         start: request.start,
         end: request.end,
     };
-
     match roads.remove_segment(map, request.start, request.end) {
         Ok(tile_changes) => {
             for change in tile_changes {
@@ -278,9 +256,7 @@ fn apply_one_road_removal(
             }
             outcomes.write(BuildOutcome {
                 action,
-                status: BuildOutcomeStatus::Accepted {
-                    cost_minor_units: 0,
-                },
+                status: BuildOutcomeStatus::Accepted { cost_minor_units: 0 },
             });
         }
         Err(error) => {
@@ -331,22 +307,10 @@ fn apply_one_build(
             if clearing_road {
                 let position = request.position;
                 let neighbors = [
-                    position
-                        .x
-                        .checked_sub(1)
-                        .map(|x| TileCoord { x, y: position.y }),
-                    position
-                        .x
-                        .checked_add(1)
-                        .map(|x| TileCoord { x, y: position.x }),
-                    position
-                        .y
-                        .checked_sub(1)
-                        .map(|y| TileCoord { x: position.x, y }),
-                    position
-                        .y
-                        .checked_add(1)
-                        .map(|y| TileCoord { x: position.x, y }),
+                    position.x.checked_sub(1).map(|x| TileCoord { x, y: position.y }),
+                    position.x.checked_add(1).map(|x| TileCoord { x, y: position.y }),
+                    position.y.checked_sub(1).map(|y| TileCoord { x: position.x, y }),
+                    position.y.checked_add(1).map(|y| TileCoord { x: position.x, y }),
                     Some(position),
                 ];
                 for neighbor in neighbors.into_iter().flatten() {
@@ -357,9 +321,7 @@ fn apply_one_build(
             }
             outcomes.write(BuildOutcome {
                 action,
-                status: BuildOutcomeStatus::Accepted {
-                    cost_minor_units: 0,
-                },
+                status: BuildOutcomeStatus::Accepted { cost_minor_units: 0 },
             });
         }
         Err(reason) => {
@@ -381,11 +343,9 @@ pub fn apply_road_segment(
         .plan_segment(map, request.start, request.end, request.road_type)
         .map_err(BuildRejectionReason::RoadGraph)?;
     let cost = plan.cost_minor_units();
-
     if budget.available_minor_units < cost {
         return Err(BuildRejectionReason::InsufficientFunds);
     }
-
     let changes = roads.apply_segment(map, plan);
     budget.available_minor_units -= cost;
     Ok((changes, cost))
@@ -399,7 +359,6 @@ pub fn apply_build_request(
     let before = *map
         .get(request.position)
         .ok_or(BuildRejectionReason::RoadGraph(RoadGraphError::OutOfBounds))?;
-
     match request.kind {
         BuildKind::Road => Err(BuildRejectionReason::InvalidRoadCommand),
         BuildKind::Zone(kind) => {
@@ -412,7 +371,6 @@ pub fn apply_build_request(
             if before.zone == kind {
                 return Ok(Vec::new());
             }
-
             let tile = map
                 .get_mut(request.position)
                 .ok_or(BuildRejectionReason::RoadGraph(RoadGraphError::OutOfBounds))?;
@@ -432,7 +390,6 @@ pub fn apply_build_request(
             if before.zone == Default::default() {
                 return Ok(Vec::new());
             }
-
             let tile = map
                 .get_mut(request.position)
                 .ok_or(BuildRejectionReason::RoadGraph(RoadGraphError::OutOfBounds))?;
