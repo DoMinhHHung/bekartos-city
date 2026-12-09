@@ -42,10 +42,7 @@ impl Plugin for MapPlugin {
             Startup,
             spawn_map_visuals.after(SimulationStartupSet::InitializeWorld),
         )
-        .add_systems(
-            Update,
-            (sync_tile_visuals, sync_road_visuals).after(simulation::SimulationSet::ApplyCommands),
-        );
+        .add_systems(Update, (sync_tile_visuals, sync_road_visuals));
     }
 }
 

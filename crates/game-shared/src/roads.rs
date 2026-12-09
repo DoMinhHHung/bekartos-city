@@ -575,14 +575,14 @@ pub struct BuildOutcome {
     pub status: BuildOutcomeStatus,
 }
 
-#[derive(Message, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RoadSegmentRequested {
     pub start: TileCoord,
     pub end: TileCoord,
     pub road_type: RoadType,
 }
 
-#[derive(Message, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RoadSegmentRemovalRequested {
     pub start: TileCoord,
     pub end: TileCoord,

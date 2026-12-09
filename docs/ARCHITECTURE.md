@@ -41,7 +41,7 @@ Start replication with a full snapshot on join and versioned deltas afterward. P
 
 ## 3. ECS conventions
 
-Bevy 0.20 provides buffered Messages for pull-based system communication. BuildRequested, RoadSegmentRequested, RoadSegmentRemovalRequested, RoadGraphChanged, BuildOutcome, and TileChanged derive Message and are registered with add_message. Use observer Events for reactive observer patterns; do not use legacy EventReader for buffered messages.
+Bevy 0.20 provides buffered Messages for pull-based system communication. BuildRequested, RoadSegmentRequested, RoadSegmentRemovalRequested are request DTOs carried inside `SimulationCommand` values on `CommandQueue`; they are not registered as buffered Bevy messages. RoadGraphChanged, BuildOutcome, and TileChanged are output messages registered with add_message. Use observer Events for reactive observer patterns; do not use legacy EventReader for buffered messages.
 
 ### Shared domain components
 
@@ -60,27 +60,53 @@ The client-only TileVisual and RoadPreviewVisual markers are presentation data. 
 - RoadGraph: canonical centerline road nodes and edges. Node IDs are tile coordinates; edge IDs are canonical ordered endpoint pairs. BTreeMap/BTreeSet provide stable iteration.
 - CityBudget: available funds in integer minor units; current road construction values are provisional and will be tuned with the economy.
 - TimeResource: simulation tick, game time, pause state, speed multiplier.
+- CommandQueue: simulation-owned persistent FIFO of typed construction commands (`VecDeque<SimulationCommand>`).
 
-Simulation owns mutation of MapResource, RoadGraph, CityBudget, and TimeResource. Client input sends commands; server will own the authoritative instance in multiplayer.
+Simulation owns mutation of MapResource, RoadGraph, CityBudget, TimeResource, and CommandQueue. Client input enqueues commands; server will own the authoritative instance in multiplayer.
 
 ## 4. Current command flow
 
-    Mouse drag / touch endpoint taps
-      -> InputPlugin
-      -> RoadSegmentRequested
-      -> SimulationPlugin validates geometry, map bounds, zone occupancy, road type, and budget
-      -> RoadGraph + MapResource mutation
-      -> TileChanged + RoadGraphChanged + BuildOutcome
-      -> MapPlugin refreshes affected terrain, road surfaces/markings, and intersections
+Authoritative construction is fixed-tick, not render-frame.
 
-    Zone / clear click
-      -> BuildRequested
-      -> SimulationPlugin validates road frontage and tile state
-      -> MapResource / RoadGraph mutation
-      -> TileChanged + RoadGraphChanged (when a road is cleared) + BuildOutcome
-      -> MapPlugin updates zone and road overlays
+### Bevy main-schedule ordering
 
-Build messages express intent, not accepted state. BuildOutcome reports accepted cost, a structured rejection, or a no-op. TileChanged is emitted only after a successful state transition. A future network adapter will carry the same command DTO to the server; a network client must not mutate authoritative resources directly.
+Each frame Bevy runs `RunFixedMainLoop` (which may execute zero or more `FixedUpdate` ticks) **before** `Update`. Therefore:
+
+- Input systems in `Update` enqueue into `CommandQueue` after any fixed ticks for the current frame have already finished.
+- Those commands become eligible on the **next** frame's fixed ticks, not on a FixedUpdate that already ran earlier in the same frame.
+- Presentation systems also in `Update` observe output messages produced by the fixed ticks that ran earlier in the same frame.
+
+### Pipeline
+
+    Client input (Update)
+      -> InputPlugin maps mouse/touch to intent
+      -> enqueue into simulation `CommandQueue` (persistent FIFO `VecDeque`)
+      -> commands survive frames with zero FixedUpdate runs
+
+    FixedUpdate per simulation tick (ordered sets)
+      1. SimulationFixedSet::ApplyCommands
+           snapshot queue length, then `pop_front` exactly that many commands
+           (preserves VecDeque allocation/capacity; no intermediate Vec)
+           apply each command exactly once in FIFO enqueue order
+           validate geometry, bounds, occupancy, frontage, budget
+           mutate RoadGraph / MapResource / CityBudget
+           emit TileChanged + RoadGraphChanged + BuildOutcome
+      2. SimulationFixedSet::AdvanceClock
+           advance TimeResource when not paused and tick rate is valid
+
+    Client presentation (Update, same frame as the FixedUpdate that emitted)
+      -> MapPlugin reads TileChanged / RoadGraphChanged
+      -> refreshes terrain, road surfaces/markings, zone overlays
+
+Input collection stays in Update because pointer/touch state is frame-timed. The durable queue is a simulation-owned resource, not a short-lived Bevy Message buffer, so pending commands are not lost when a frame does not run FixedUpdate and are not re-applied when a frame runs multiple fixed ticks. Commands enqueued during an ApplyCommands drain wait for a later tick.
+
+Request DTOs (`BuildRequested`, `RoadSegmentRequested`, `RoadSegmentRemovalRequested`) are values carried inside `SimulationCommand`; they are not registered as buffered Bevy messages. Only output messages are registered.
+
+No queue capacity cap is enforced at this milestone: the only producers are local input systems enqueueing a small number of construction intents per frame. A bound would need an explicit `try_enqueue` / overflow policy and is deferred until multiplayer or automated producers exist.
+
+Build intent expresses a request, not accepted state. BuildOutcome reports accepted cost, a structured rejection, or a no-op. TileChanged is emitted only after a successful state transition. A future network adapter will carry the same command DTO to the server; a network client must not mutate authoritative resources directly.
+
+Future demand and growth systems should schedule after AdvanceClock (or in a new set ordered after it) so they observe the post-command world and the updated clock. Do not insert growth systems before ApplyCommands without an explicit ADR.
 
 ## 5. World, tile, and chunk coordinates
 
@@ -108,7 +134,9 @@ Road geometry is currently an abstract centerline graph. Curves, lanes, geometri
 
 The foundation configures FixedUpdate from `AppConfig.simulation_tick_hz` once at Startup (default 10 Hz; valid range 1–240 Hz inclusive). Invalid rates (NaN, infinite, zero, negative, below 1 Hz, above 240 Hz) fall back to the default fixed clock and freeze game time; a one-shot warning is emitted. Game-time steps are taken from `Time<Fixed>::delta`, not by re-reading `AppConfig` each tick, so post-startup config changes do not desynchronize the clock. Render frames and camera movement run independently of simulation ticks.
 
-A fixed timestep does not guarantee deterministic simulation. Floating-point behavior, unordered iteration, random generation, and command ordering can still diverge. Before relying on replay/lockstep, add a seeded RNG, stable command order, integer minor units for money, state hashes, and replay tests. First define repeatability on the same server build/platform; cross-platform determinism is a separate requirement.
+Within each FixedUpdate tick, system order is locked by `SimulationFixedSet`: ApplyCommands (FIFO length-snapshot drain of `CommandQueue`) then AdvanceClock. Construction commands therefore land on a defined tick boundary before the clock advances. Because FixedUpdate runs before Update in the main schedule, presentation systems in Update observe output messages from the fixed ticks of the same frame, while input enqueued in that Update is applied on a later frame's fixed ticks.
+
+A fixed timestep does not guarantee deterministic simulation. Floating-point behavior, unordered iteration, and random generation can still diverge. Command application order is now FIFO and fixed-tick, which removes one major source of non-determinism. Before relying on replay/lockstep, still add a seeded RNG, integer minor units for money, state hashes, and replay tests. First define repeatability on the same server build/platform; cross-platform determinism is a separate requirement.
 
 ## 8. Persistence plan
 
@@ -130,7 +158,7 @@ Future server owns session identity, lobby/join access, authoritative simulation
 
 - Unit tests: coordinates, bounds, validation, graph invariants, economy arithmetic.
 - Exhaustive deterministic property-style tests over every horizontal and vertical segment on a small grid, including reversed endpoints, stable edge identity, connectivity, and add/remove consistency.
-- Integration tests: command -> state change -> message.
+- Integration tests: Update enqueue -> next FixedUpdate apply -> state change -> Update consumers observe output messages.
 - Fixed-clock/replay tests before making determinism claims.
 - Save schema/migration fixtures before changing persisted formats.
 - Multiplayer latency, packet-loss, reconnect, late-join, and soak tests.

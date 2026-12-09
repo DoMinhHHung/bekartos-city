@@ -409,7 +409,7 @@ pub enum BuildKind {
     Clear,
 }
 
-#[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BuildRequested {
     pub position: TileCoord,
     pub kind: BuildKind,

@@ -3,7 +3,7 @@ use game_shared::{
     BuildKind, BuildRequested, CityBudget, MapResource, RoadGraph, RoadSegmentRequested, RoadType,
     TileCoord, ZoneKind,
 };
-use simulation::SimulationSet;
+use simulation::CommandQueue;
 
 #[derive(Resource)]
 struct ActiveBuildTool(BuildKind);
@@ -48,8 +48,7 @@ impl Plugin for InputPlugin {
                     update_road_preview,
                     update_placement_preview,
                 )
-                    .chain()
-                    .before(SimulationSet::ApplyCommands),
+                    .chain(),
             );
     }
 }
@@ -95,7 +94,7 @@ fn send_mouse_zone_requests(
     mouse_buttons: Res<ButtonInput<MouseButton>>,
     active_tool: Res<ActiveBuildTool>,
     map: Res<MapResource>,
-    mut requests: MessageWriter<BuildRequested>,
+    mut queue: ResMut<CommandQueue>,
 ) {
     if !mouse_buttons.just_pressed(MouseButton::Left) || active_tool.0 == BuildKind::Road {
         return;
@@ -109,7 +108,7 @@ fn send_mouse_zone_requests(
         return;
     };
 
-    requests.write(BuildRequested {
+    queue.enqueue_build(BuildRequested {
         position,
         kind: active_tool.0,
     });
@@ -147,7 +146,7 @@ fn finish_mouse_road_drag(
     mouse_buttons: Res<ButtonInput<MouseButton>>,
     map: Res<MapResource>,
     mut drag_start: ResMut<RoadDragStart>,
-    mut requests: MessageWriter<RoadSegmentRequested>,
+    mut queue: ResMut<CommandQueue>,
 ) {
     if !mouse_buttons.just_released(MouseButton::Left) {
         return;
@@ -161,7 +160,7 @@ fn finish_mouse_road_drag(
         .cursor_position()
         .and_then(|cursor| screen_to_tile(camera, camera_transform, cursor, &map))
     {
-        requests.write(RoadSegmentRequested {
+        queue.enqueue_road_segment(RoadSegmentRequested {
             start,
             end,
             road_type: RoadType::Local,
@@ -175,8 +174,7 @@ fn send_touch_build_requests(
     active_tool: Res<ActiveBuildTool>,
     map: Res<MapResource>,
     mut drag_start: ResMut<RoadDragStart>,
-    mut build_requests: MessageWriter<BuildRequested>,
-    mut road_requests: MessageWriter<RoadSegmentRequested>,
+    mut queue: ResMut<CommandQueue>,
 ) {
     let (camera, camera_transform) = *camera;
 
@@ -192,7 +190,7 @@ fn send_touch_build_requests(
 
         if active_tool.0 == BuildKind::Road {
             if let Some(start) = drag_start.0.take() {
-                road_requests.write(RoadSegmentRequested {
+                queue.enqueue_road_segment(RoadSegmentRequested {
                     start,
                     end: position,
                     road_type: RoadType::Local,
@@ -201,7 +199,7 @@ fn send_touch_build_requests(
                 drag_start.0 = Some(position);
             }
         } else {
-            build_requests.write(BuildRequested {
+            queue.enqueue_build(BuildRequested {
                 position,
                 kind: active_tool.0,
             });
