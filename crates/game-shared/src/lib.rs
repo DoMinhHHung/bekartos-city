@@ -1,22 +1,39 @@
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ops::{Deref, DerefMut},
+};
+
 use bevy_ecs::prelude::{Component, Message, Resource};
 use bevy_math::Vec2;
 use serde::{Deserialize, Serialize};
 
+pub mod buildings;
+pub mod lots;
 pub mod roads;
+
+pub use buildings::*;
+pub use lots::*;
 pub use roads::*;
 
 pub const DEFAULT_MAP_WIDTH_TILES: usize = 64;
 pub const DEFAULT_MAP_HEIGHT_TILES: usize = 64;
 pub const DEFAULT_TILE_SIZE_METERS: f32 = 16.0;
 pub const DEFAULT_CHUNK_SIZE_TILES: u32 = 16;
+pub const MAX_CHUNK_SIZE_TILES: u32 = 64;
+
+pub const fn normalize_chunk_size(value: u32) -> u32 {
+    if value == 0 {
+        1
+    } else if value > MAX_CHUNK_SIZE_TILES {
+        MAX_CHUNK_SIZE_TILES
+    } else {
+        value
+    }
+}
 pub const DEFAULT_WORLD_SEED: u64 = 0xBEC_BA705;
 pub const DEFAULT_TERRAIN_AMPLITUDE_METERS: f32 = 8.0;
 pub const DEFAULT_SIMULATION_TICK_HZ: f64 = 10.0;
-/// Inclusive lower bound for a usable simulation tick rate (Hz).
 pub const MIN_SIMULATION_TICK_HZ: f64 = 1.0;
-/// Inclusive upper bound for a usable simulation tick rate (Hz).
-///
-/// Caps the fixed clock so Bevy never receives an unrepresentably small duration.
 pub const MAX_SIMULATION_TICK_HZ: f64 = 240.0;
 
 #[derive(Resource, Clone, Debug)]
@@ -28,6 +45,7 @@ pub struct AppConfig {
     pub world_seed: u64,
     pub terrain_amplitude_meters: f32,
     pub simulation_tick_hz: f64,
+    pub infinite_world: bool,
 }
 
 impl Default for AppConfig {
@@ -40,23 +58,17 @@ impl Default for AppConfig {
             world_seed: DEFAULT_WORLD_SEED,
             terrain_amplitude_meters: DEFAULT_TERRAIN_AMPLITUDE_METERS,
             simulation_tick_hz: DEFAULT_SIMULATION_TICK_HZ,
+            infinite_world: true,
         }
     }
 }
 
 impl AppConfig {
-    /// Whether `simulation_tick_hz` is finite and within [`MIN_SIMULATION_TICK_HZ`]..=[`MAX_SIMULATION_TICK_HZ`].
     pub fn has_valid_simulation_tick_hz(&self) -> bool {
         let hz = self.simulation_tick_hz;
         hz.is_finite() && (MIN_SIMULATION_TICK_HZ..=MAX_SIMULATION_TICK_HZ).contains(&hz)
     }
 
-    /// Tick rate applied to Bevy's fixed clock.
-    ///
-    /// Invalid values (NaN, infinite, zero, negative, below 1 Hz, above 240 Hz) are
-    /// replaced with [`DEFAULT_SIMULATION_TICK_HZ`] so the scheduler always receives a
-    /// representable duration. Game-time advancement is gated separately and does not
-    /// run for invalid configurations.
     pub fn effective_simulation_tick_hz(&self) -> f64 {
         if self.has_valid_simulation_tick_hz() {
             self.simulation_tick_hz
@@ -74,7 +86,9 @@ pub struct TileCoord {
     pub y: i32,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 pub struct ChunkCoord {
     pub x: i32,
     pub y: i32,
@@ -87,6 +101,15 @@ pub enum ZoneKind {
     Residential,
     Commercial,
     Industrial,
+}
+
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+pub enum ZoneDensity {
+    #[default]
+    Low,
+    High,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -102,17 +125,135 @@ pub enum BuildingKind {
 pub struct TileData {
     pub elevation_meters: f32,
     pub zone: ZoneKind,
+    pub density: ZoneDensity,
     pub has_road: bool,
 }
 
-#[derive(Resource, Clone, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MapBounds {
+    pub width_tiles: usize,
+    pub height_tiles: usize,
+}
+
+pub struct TrackedTileMut<'a> {
+    tile: &'a mut TileData,
+    before: TileData,
+    modified_tiles: &'a mut BTreeSet<usize>,
+    index: usize,
+}
+
+impl Deref for TrackedTileMut<'_> {
+    type Target = TileData;
+
+    fn deref(&self) -> &Self::Target {
+        self.tile
+    }
+}
+
+impl DerefMut for TrackedTileMut<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.tile
+    }
+}
+
+impl Drop for TrackedTileMut<'_> {
+    fn drop(&mut self) {
+        if *self.tile != self.before {
+            self.modified_tiles.insert(self.index);
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ChunkData {
+    pub coord: ChunkCoord,
+    pub chunk_size_tiles: u32,
+    pub tiles: Vec<TileData>,
+    pub modified_tiles: BTreeSet<usize>,
+}
+
+impl ChunkData {
+    pub fn new_generated(
+        coord: ChunkCoord,
+        chunk_size_tiles: u32,
+        world_seed: u64,
+        terrain_amplitude_meters: f32,
+    ) -> Option<Self> {
+        let size = normalize_chunk_size(chunk_size_tiles);
+        let size_usize = usize::try_from(size).ok()?;
+        let tile_count = size_usize.checked_mul(size_usize)?;
+        let mut tiles = Vec::with_capacity(tile_count);
+        let size_i64 = i64::from(size);
+        let base_x = i64::from(coord.x).checked_mul(size_i64)?;
+        let base_y = i64::from(coord.y).checked_mul(size_i64)?;
+
+        for ly in 0..size_usize {
+            for lx in 0..size_usize {
+                let wx = base_x.checked_add(lx as i64)?;
+                let wy = base_y.checked_add(ly as i64)?;
+                let elevation_meters =
+                    generate_elevation_i64(wx, wy, world_seed, terrain_amplitude_meters);
+                tiles.push(TileData {
+                    elevation_meters,
+                    zone: ZoneKind::None,
+                    density: ZoneDensity::Low,
+                    has_road: false,
+                });
+            }
+        }
+
+        Some(Self {
+            coord,
+            chunk_size_tiles: size,
+            tiles,
+            modified_tiles: BTreeSet::new(),
+        })
+    }
+
+    pub fn local_index(&self, local_x: usize, local_y: usize) -> Option<usize> {
+        let size = normalize_chunk_size(self.chunk_size_tiles) as usize;
+        if local_x >= size || local_y >= size {
+            return None;
+        }
+        local_y.checked_mul(size)?.checked_add(local_x)
+    }
+
+    pub fn get_local(&self, local_x: usize, local_y: usize) -> Option<&TileData> {
+        let idx = self.local_index(local_x, local_y)?;
+        self.tiles.get(idx)
+    }
+
+    pub fn get_local_mut_modified(
+        &mut self,
+        local_x: usize,
+        local_y: usize,
+    ) -> Option<TrackedTileMut<'_>> {
+        let index = self.local_index(local_x, local_y)?;
+        let tile = self.tiles.get_mut(index)?;
+        let before = *tile;
+        Some(TrackedTileMut {
+            tile,
+            before,
+            modified_tiles: &mut self.modified_tiles,
+            index,
+        })
+    }
+
+    pub fn has_modifications(&self) -> bool {
+        !self.modified_tiles.is_empty()
+    }
+}
+
+#[derive(Resource, Clone, Debug, PartialEq)]
 pub struct MapResource {
     pub width_tiles: usize,
     pub height_tiles: usize,
     pub tile_size_meters: f32,
     pub chunk_size_tiles: u32,
     pub world_seed: u64,
-    pub tiles: Vec<TileData>,
+    pub terrain_amplitude_meters: f32,
+    pub bounds: Option<MapBounds>,
+    pub chunks: BTreeMap<ChunkCoord, ChunkData>,
 }
 
 impl Default for MapResource {
@@ -123,7 +264,9 @@ impl Default for MapResource {
             tile_size_meters: DEFAULT_TILE_SIZE_METERS,
             chunk_size_tiles: DEFAULT_CHUNK_SIZE_TILES,
             world_seed: DEFAULT_WORLD_SEED,
-            tiles: Vec::new(),
+            terrain_amplitude_meters: DEFAULT_TERRAIN_AMPLITUDE_METERS,
+            bounds: None,
+            chunks: BTreeMap::new(),
         }
     }
 }
@@ -146,92 +289,276 @@ impl MapResource {
         chunk_size_tiles: u32,
         world_seed: u64,
     ) -> Self {
-        let tile_count = width_tiles.saturating_mul(height_tiles);
-
-        Self {
+        let mut map = Self {
             width_tiles,
             height_tiles,
             tile_size_meters,
-            chunk_size_tiles: chunk_size_tiles.max(1),
+            chunk_size_tiles: normalize_chunk_size(chunk_size_tiles),
             world_seed,
-            tiles: vec![TileData::default(); tile_count],
+            terrain_amplitude_meters: DEFAULT_TERRAIN_AMPLITUDE_METERS,
+            bounds: Some(MapBounds {
+                width_tiles,
+                height_tiles,
+            }),
+            chunks: BTreeMap::new(),
+        };
+        map.populate_bounded_chunks();
+        map
+    }
+
+    pub fn infinite(
+        tile_size_meters: f32,
+        chunk_size_tiles: u32,
+        world_seed: u64,
+        terrain_amplitude_meters: f32,
+    ) -> Self {
+        Self {
+            width_tiles: 0,
+            height_tiles: 0,
+            tile_size_meters,
+            chunk_size_tiles: normalize_chunk_size(chunk_size_tiles),
+            world_seed,
+            terrain_amplitude_meters,
+            bounds: None,
+            chunks: BTreeMap::new(),
         }
     }
 
     pub fn from_config(config: &AppConfig) -> Self {
-        let mut map = Self::with_world_settings(
-            config.map_width_tiles,
-            config.map_height_tiles,
-            config.tile_size_meters,
-            config.chunk_size_tiles,
-            config.world_seed,
-        );
-        map.generate_terrain(config.terrain_amplitude_meters);
-        map
+        if config.infinite_world {
+            Self::infinite(
+                config.tile_size_meters,
+                config.chunk_size_tiles,
+                config.world_seed,
+                config.terrain_amplitude_meters,
+            )
+        } else {
+            let mut map = Self {
+                width_tiles: config.map_width_tiles,
+                height_tiles: config.map_height_tiles,
+                tile_size_meters: config.tile_size_meters,
+                chunk_size_tiles: normalize_chunk_size(config.chunk_size_tiles),
+                world_seed: config.world_seed,
+                terrain_amplitude_meters: config.terrain_amplitude_meters,
+                bounds: Some(MapBounds {
+                    width_tiles: config.map_width_tiles,
+                    height_tiles: config.map_height_tiles,
+                }),
+                chunks: BTreeMap::new(),
+            };
+            map.populate_bounded_chunks();
+            map
+        }
+    }
+
+    fn populate_bounded_chunks(&mut self) {
+        let chunks = self.chunk_coords();
+        for coord in chunks {
+            self.ensure_chunk(coord);
+        }
+    }
+
+    pub fn is_infinite(&self) -> bool {
+        self.bounds.is_none()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        match self.bounds {
+            Some(b) => b.width_tiles == 0 || b.height_tiles == 0,
+            None => false,
+        }
+    }
+
+    pub fn is_in_bounds(&self, position: TileCoord) -> bool {
+        if let Some(bounds) = self.bounds {
+            if position.x < 0 || position.y < 0 {
+                return false;
+            }
+            let x = position.x as usize;
+            let y = position.y as usize;
+            return x < bounds.width_tiles && y < bounds.height_tiles;
+        }
+        self.chunk_and_local_of(position).is_some()
+    }
+
+    pub fn chunk_and_local_of(&self, position: TileCoord) -> Option<(ChunkCoord, usize, usize)> {
+        if let Some(bounds) = self.bounds
+            && (position.x < 0
+                || position.y < 0
+                || (position.x as usize) >= bounds.width_tiles
+                || (position.y as usize) >= bounds.height_tiles)
+        {
+            return None;
+        }
+        let cs = i32::try_from(normalize_chunk_size(self.chunk_size_tiles)).ok()?;
+        let cx = position.x.div_euclid(cs);
+        let cy = position.y.div_euclid(cs);
+        let lx = usize::try_from(position.x.rem_euclid(cs)).ok()?;
+        let ly = usize::try_from(position.y.rem_euclid(cs)).ok()?;
+        let cs_i64 = i64::from(cs);
+        i64::from(cx).checked_mul(cs_i64)?.checked_add(lx as i64)?;
+        i64::from(cy).checked_mul(cs_i64)?.checked_add(ly as i64)?;
+        Some((ChunkCoord { x: cx, y: cy }, lx, ly))
     }
 
     pub fn generate_terrain(&mut self, amplitude_meters: f32) {
-        let amplitude = if amplitude_meters.is_finite() {
-            amplitude_meters.max(0.0)
-        } else {
-            0.0
-        };
-
-        for y in 0..self.height_tiles {
-            for x in 0..self.width_tiles {
-                let broad = sample_value_noise(x as f32 * 0.045, y as f32 * 0.045, self.world_seed);
-                let detail = sample_value_noise(
-                    x as f32 * 0.12,
-                    y as f32 * 0.12,
-                    self.world_seed ^ 0x9E37_79B9_7F4A_7C15,
-                );
-                let elevation = (broad * 0.75 + detail * 0.25) * amplitude;
-
-                if let Some(tile) = self.get_mut(TileCoord {
-                    x: x as i32,
-                    y: y as i32,
-                }) {
-                    tile.elevation_meters = elevation;
+        self.terrain_amplitude_meters = amplitude_meters;
+        for (coord, chunk) in &mut self.chunks {
+            let size = normalize_chunk_size(chunk.chunk_size_tiles) as usize;
+            let size_i64 = i64::from(normalize_chunk_size(chunk.chunk_size_tiles));
+            let base_x = i64::from(coord.x).saturating_mul(size_i64);
+            let base_y = i64::from(coord.y).saturating_mul(size_i64);
+            for ly in 0..size {
+                for lx in 0..size {
+                    let Some(idx) = chunk.local_index(lx, ly) else {
+                        continue;
+                    };
+                    if chunk.modified_tiles.contains(&idx) {
+                        continue;
+                    }
+                    if let Some(tile) = chunk.tiles.get_mut(idx) {
+                        tile.elevation_meters = generate_elevation_i64(
+                            base_x.saturating_add(lx as i64),
+                            base_y.saturating_add(ly as i64),
+                            self.world_seed,
+                            amplitude_meters,
+                        );
+                    }
                 }
             }
         }
     }
 
+    pub fn ensure_chunk(&mut self, chunk: ChunkCoord) -> Option<&ChunkData> {
+        if let Some(bounds) = self.bounds {
+            if chunk.x < 0 || chunk.y < 0 {
+                return None;
+            }
+            let cs = i64::from(normalize_chunk_size(self.chunk_size_tiles));
+            let start_x = i64::from(chunk.x).checked_mul(cs)?;
+            let start_y = i64::from(chunk.y).checked_mul(cs)?;
+            let w = i64::try_from(bounds.width_tiles).ok()?;
+            let h = i64::try_from(bounds.height_tiles).ok()?;
+            if start_x >= w || start_y >= h {
+                return None;
+            }
+        }
+
+        if !self.chunks.contains_key(&chunk) {
+            let generated = ChunkData::new_generated(
+                chunk,
+                self.chunk_size_tiles,
+                self.world_seed,
+                self.terrain_amplitude_meters,
+            )?;
+            self.chunks.insert(chunk, generated);
+        }
+        self.chunks.get(&chunk)
+    }
+
+    pub fn unload_unmodified_chunk(&mut self, chunk: ChunkCoord) -> bool {
+        if let Some(data) = self.chunks.get(&chunk)
+            && !data.has_modifications()
+        {
+            self.chunks.remove(&chunk);
+            return true;
+        }
+        false
+    }
+
     pub fn index_of(&self, position: TileCoord) -> Option<usize> {
+        let bounds = self.bounds?;
         if position.x < 0 || position.y < 0 {
             return None;
         }
-
         let x = position.x as usize;
         let y = position.y as usize;
-
-        if x >= self.width_tiles || y >= self.height_tiles {
+        if x >= bounds.width_tiles || y >= bounds.height_tiles {
             return None;
         }
-
-        y.checked_mul(self.width_tiles)?.checked_add(x)
+        y.checked_mul(bounds.width_tiles)?.checked_add(x)
     }
 
+    /// Returns a tile only when its authoritative chunk is currently resident.
+    ///
+    /// Use [`MapResource::tile`] for read-only access to generated, non-resident terrain.
     pub fn get(&self, position: TileCoord) -> Option<&TileData> {
-        self.tiles.get(self.index_of(position)?)
+        let (chunk, lx, ly) = self.chunk_and_local_of(position)?;
+        self.chunks.get(&chunk)?.get_local(lx, ly)
     }
 
-    pub fn get_mut(&mut self, position: TileCoord) -> Option<&mut TileData> {
-        let index = self.index_of(position)?;
-        self.tiles.get_mut(index)
+    /// Returns stored tile data or generated terrain without loading a chunk.
+    pub fn tile(&self, position: TileCoord) -> Option<TileData> {
+        let (chunk, lx, ly) = self.chunk_and_local_of(position)?;
+        if let Some(resident) = self.chunks.get(&chunk) {
+            return resident.get_local(lx, ly).copied();
+        }
+        Some(TileData {
+            elevation_meters: generate_elevation_i64(
+                i64::from(position.x),
+                i64::from(position.y),
+                self.world_seed,
+                self.terrain_amplitude_meters,
+            ),
+            zone: ZoneKind::None,
+            density: ZoneDensity::Low,
+            has_road: false,
+        })
+    }
+
+    pub fn get_mut(&mut self, position: TileCoord) -> Option<TrackedTileMut<'_>> {
+        let (chunk, lx, ly) = self.chunk_and_local_of(position)?;
+        self.ensure_chunk(chunk)?;
+        self.chunks.get_mut(&chunk)?.get_local_mut_modified(lx, ly)
+    }
+
+    pub fn iter_resident_tiles(&self) -> impl Iterator<Item = (TileCoord, &TileData)> {
+        let size = normalize_chunk_size(self.chunk_size_tiles) as usize;
+        let size_i32 = size as i32;
+        self.chunks.iter().flat_map(move |(chunk_coord, chunk)| {
+            let base_x = chunk_coord.x.saturating_mul(size_i32);
+            let base_y = chunk_coord.y.saturating_mul(size_i32);
+            let bounds = self.bounds;
+            chunk
+                .tiles
+                .iter()
+                .enumerate()
+                .filter_map(move |(idx, tile)| {
+                    let lx = (idx % size) as i32;
+                    let ly = (idx / size) as i32;
+                    let x = base_x.checked_add(lx)?;
+                    let y = base_y.checked_add(ly)?;
+                    let pos = TileCoord { x, y };
+                    if let Some(b) = bounds
+                        && (pos.x < 0
+                            || pos.y < 0
+                            || (pos.x as usize) >= b.width_tiles
+                            || (pos.y as usize) >= b.height_tiles)
+                    {
+                        return None;
+                    }
+                    Some((pos, tile))
+                })
+        })
     }
 
     pub fn tile_center(&self, position: TileCoord) -> Option<Vec2> {
-        self.index_of(position)?;
-
+        if !self.is_in_bounds(position) {
+            return None;
+        }
         if !self.tile_size_meters.is_finite() || self.tile_size_meters <= 0.0 {
             return None;
         }
 
-        let x = (position.x as f32 + 0.5 - self.width_tiles as f32 * 0.5) * self.tile_size_meters;
-        let y = (position.y as f32 + 0.5 - self.height_tiles as f32 * 0.5) * self.tile_size_meters;
+        let (offset_x, offset_y) = match self.bounds {
+            Some(b) => (b.width_tiles as f32 * 0.5, b.height_tiles as f32 * 0.5),
+            None => (0.0, 0.0),
+        };
+        let x = (position.x as f32 + 0.5 - offset_x) * self.tile_size_meters;
+        let y = (position.y as f32 + 0.5 - offset_y) * self.tile_size_meters;
 
-        Some(Vec2::new(x, y))
+        let center = Vec2::new(x, y);
+        center.is_finite().then_some(center)
     }
 
     pub fn world_to_tile(&self, world_position: Vec2) -> Option<TileCoord> {
@@ -242,35 +569,55 @@ impl MapResource {
             return None;
         }
 
-        let half_width = self.width_tiles as f32 * self.tile_size_meters * 0.5;
-        let half_height = self.height_tiles as f32 * self.tile_size_meters * 0.5;
-        let x = ((world_position.x + half_width) / self.tile_size_meters).floor() as i32;
-        let y = ((world_position.y + half_height) / self.tile_size_meters).floor() as i32;
-        let position = TileCoord { x, y };
+        let (half_width, half_height) = match self.bounds {
+            Some(b) => (
+                b.width_tiles as f32 * self.tile_size_meters * 0.5,
+                b.height_tiles as f32 * self.tile_size_meters * 0.5,
+            ),
+            None => (0.0, 0.0),
+        };
+        let fx = ((world_position.x + half_width) / self.tile_size_meters).floor();
+        let fy = ((world_position.y + half_height) / self.tile_size_meters).floor();
+        if !fx.is_finite()
+            || !fy.is_finite()
+            || fx < i32::MIN as f32
+            || fx >= 2_147_483_648.0
+            || fy < i32::MIN as f32
+            || fy >= 2_147_483_648.0
+        {
+            return None;
+        }
 
-        self.index_of(position)?;
+        let position = TileCoord {
+            x: fx as i32,
+            y: fy as i32,
+        };
+        if !self.is_in_bounds(position) {
+            return None;
+        }
         Some(position)
     }
 
     pub fn chunk_of(&self, position: TileCoord) -> Option<ChunkCoord> {
-        self.index_of(position)?;
-
-        let chunk_size = i32::try_from(self.chunk_size_tiles.max(1)).ok()?;
-        Some(ChunkCoord {
-            x: position.x.div_euclid(chunk_size),
-            y: position.y.div_euclid(chunk_size),
-        })
+        let (chunk, _, _) = self.chunk_and_local_of(position)?;
+        Some(chunk)
     }
 
     pub fn chunk_grid_size(&self) -> (usize, usize) {
-        let chunk_size = self.chunk_size_tiles.max(1) as usize;
+        let Some(bounds) = self.bounds else {
+            return (0, 0);
+        };
+        let chunk_size = normalize_chunk_size(self.chunk_size_tiles) as usize;
         (
-            self.width_tiles.div_ceil(chunk_size),
-            self.height_tiles.div_ceil(chunk_size),
+            bounds.width_tiles.div_ceil(chunk_size),
+            bounds.height_tiles.div_ceil(chunk_size),
         )
     }
 
     pub fn chunk_coords(&self) -> Vec<ChunkCoord> {
+        if self.bounds.is_none() {
+            return self.chunks.keys().copied().collect();
+        }
         let (chunks_wide, chunks_high) = self.chunk_grid_size();
         let mut chunks = Vec::with_capacity(chunks_wide.saturating_mul(chunks_high));
 
@@ -287,23 +634,38 @@ impl MapResource {
     }
 
     pub fn chunk_bounds(&self, chunk: ChunkCoord) -> Option<(TileCoord, TileCoord)> {
-        if chunk.x < 0 || chunk.y < 0 {
-            return None;
-        }
-
-        let chunk_size = i64::from(self.chunk_size_tiles.max(1));
+        let chunk_size = i64::from(normalize_chunk_size(self.chunk_size_tiles));
         let start_x = i64::from(chunk.x).checked_mul(chunk_size)?;
         let start_y = i64::from(chunk.y).checked_mul(chunk_size)?;
-        let width = i64::try_from(self.width_tiles).ok()?;
-        let height = i64::try_from(self.height_tiles).ok()?;
 
-        if start_x >= width || start_y >= height {
-            return None;
+        if let Some(bounds) = self.bounds {
+            if chunk.x < 0 || chunk.y < 0 {
+                return None;
+            }
+            let width = i64::try_from(bounds.width_tiles).ok()?;
+            let height = i64::try_from(bounds.height_tiles).ok()?;
+
+            if start_x >= width || start_y >= height {
+                return None;
+            }
+
+            let end_x = start_x.checked_add(chunk_size)?.min(width);
+            let end_y = start_y.checked_add(chunk_size)?.min(height);
+
+            return Some((
+                TileCoord {
+                    x: i32::try_from(start_x).ok()?,
+                    y: i32::try_from(start_y).ok()?,
+                },
+                TileCoord {
+                    x: i32::try_from(end_x).ok()?,
+                    y: i32::try_from(end_y).ok()?,
+                },
+            ));
         }
 
-        let end_x = start_x.checked_add(chunk_size)?.min(width);
-        let end_y = start_y.checked_add(chunk_size)?.min(height);
-
+        let end_x = start_x.checked_add(chunk_size)?;
+        let end_y = start_y.checked_add(chunk_size)?;
         Some((
             TileCoord {
                 x: i32::try_from(start_x).ok()?,
@@ -315,6 +677,21 @@ impl MapResource {
             },
         ))
     }
+}
+
+pub fn generate_elevation_i64(x: i64, y: i64, world_seed: u64, amplitude_meters: f32) -> f32 {
+    let amplitude = if amplitude_meters.is_finite() {
+        amplitude_meters.max(0.0)
+    } else {
+        0.0
+    };
+    let broad = sample_value_noise(x as f32 * 0.045, y as f32 * 0.045, world_seed);
+    let detail = sample_value_noise(
+        x as f32 * 0.12,
+        y as f32 * 0.12,
+        world_seed ^ 0x9E37_79B9_7F4A_7C15,
+    );
+    (broad * 0.75 + detail * 0.25) * amplitude
 }
 
 fn sample_value_noise(x: f32, y: f32, seed: u64) -> f32 {
@@ -405,8 +782,9 @@ pub struct Population {
 pub enum BuildKind {
     #[default]
     Road,
-    Zone(ZoneKind),
+    Zone(ZoneKind, ZoneDensity),
     Clear,
+    Remove,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -482,12 +860,17 @@ mod tests {
         let config = AppConfig {
             map_width_tiles: 32,
             map_height_tiles: 24,
+            infinite_world: false,
             ..AppConfig::default()
         };
         let first = MapResource::from_config(&config);
         let second = MapResource::from_config(&config);
-        assert_eq!(first.tiles, second.tiles);
-        assert!(first.tiles.iter().any(|tile| tile.elevation_meters != 0.0));
+        assert_eq!(first.chunks, second.chunks);
+        assert!(
+            first
+                .iter_resident_tiles()
+                .any(|(_, tile)| tile.elevation_meters != 0.0)
+        );
     }
 
     #[test]
@@ -495,6 +878,7 @@ mod tests {
         let config = AppConfig {
             map_width_tiles: 32,
             map_height_tiles: 24,
+            infinite_world: false,
             ..AppConfig::default()
         };
         let first = MapResource::from_config(&config);
@@ -502,7 +886,7 @@ mod tests {
             world_seed: config.world_seed.wrapping_add(1),
             ..config
         });
-        assert_ne!(first.tiles, second.tiles);
+        assert_ne!(first.chunks, second.chunks);
     }
 
     #[test]
@@ -513,5 +897,138 @@ mod tests {
         map.tile_size_meters = 0.0;
         assert_eq!(map.world_to_tile(Vec2::ZERO), None);
         assert_eq!(map.tile_center(TileCoord { x: 0, y: 0 }), None);
+    }
+
+    #[test]
+    fn sparse_infinite_world_supports_negative_and_positive_coordinates() {
+        let mut map = MapResource::from_config(&AppConfig::default());
+        assert!(map.is_infinite());
+        assert_eq!(map.chunks.len(), 0);
+
+        let negative = TileCoord { x: -1, y: -17 };
+        assert_eq!(map.chunk_of(negative), Some(ChunkCoord { x: -1, y: -2 }));
+
+        let center = map.tile_center(negative).expect("center valid");
+        assert_eq!(map.world_to_tile(center), Some(negative));
+
+        let read_only_elev = map.tile(negative).expect("tile valid").elevation_meters;
+        assert_eq!(map.get(negative), None, "get only reads resident chunks");
+        assert!(map.tile(negative).is_some(), "tile reads generated terrain");
+        assert_eq!(map.chunks.len(), 0);
+
+        let mut tile_mut = map.get_mut(negative).expect("lazily creates chunk");
+        assert_eq!(tile_mut.elevation_meters, read_only_elev);
+        tile_mut.zone = ZoneKind::Residential;
+        drop(tile_mut);
+        assert_eq!(map.chunks.len(), 1);
+
+        let untouched = ChunkCoord { x: 4, y: -3 };
+        map.ensure_chunk(untouched);
+        assert!(map.unload_unmodified_chunk(untouched));
+        assert!(!map.unload_unmodified_chunk(ChunkCoord { x: -1, y: -2 }));
+        assert_eq!(
+            map.tile(negative).map(|t| t.zone),
+            Some(ZoneKind::Residential)
+        );
+    }
+
+    #[test]
+    fn sparse_world_deterministic_regardless_of_chunk_load_order() {
+        let mut a = MapResource::from_config(&AppConfig::default());
+        let mut b = MapResource::from_config(&AppConfig::default());
+
+        a.ensure_chunk(ChunkCoord { x: -3, y: 2 });
+        a.ensure_chunk(ChunkCoord { x: 0, y: 0 });
+        b.ensure_chunk(ChunkCoord { x: 0, y: 0 });
+        b.ensure_chunk(ChunkCoord { x: -3, y: 2 });
+
+        assert_eq!(
+            a.chunks.get(&ChunkCoord { x: -3, y: 2 }),
+            b.chunks.get(&ChunkCoord { x: -3, y: 2 })
+        );
+        assert_eq!(
+            a.chunks.get(&ChunkCoord { x: 0, y: 0 }),
+            b.chunks.get(&ChunkCoord { x: 0, y: 0 })
+        );
+    }
+}
+#[cfg(test)]
+mod chunk_limit_tests {
+    use super::*;
+
+    #[test]
+    fn chunk_size_is_clamped_before_allocation() {
+        let chunk = ChunkData::new_generated(
+            ChunkCoord { x: 0, y: 0 },
+            u32::MAX,
+            DEFAULT_WORLD_SEED,
+            DEFAULT_TERRAIN_AMPLITUDE_METERS,
+        )
+        .unwrap();
+        assert_eq!(chunk.chunk_size_tiles, MAX_CHUNK_SIZE_TILES);
+        assert_eq!(chunk.tiles.len(), (MAX_CHUNK_SIZE_TILES as usize).pow(2));
+    }
+
+    #[test]
+    fn world_to_tile_rejects_the_unrepresentable_positive_i32_endpoint() {
+        let map = MapResource::from_config(&AppConfig::default());
+        let upper = 2_147_483_648.0_f32 * map.tile_size_meters;
+        assert_eq!(map.world_to_tile(Vec2::new(upper, 0.0)), None);
+    }
+}
+
+#[cfg(test)]
+mod modified_chunk_lifecycle_tests {
+    use super::*;
+
+    #[test]
+    fn modified_authoritative_chunk_is_retained_when_render_residency_unloads() {
+        let mut map = MapResource::from_config(&AppConfig::default());
+        let tile = TileCoord { x: -17, y: 5 };
+        let chunk = map
+            .chunk_of(tile)
+            .expect("infinite world accepts negative coordinates");
+
+        let mut changed = map
+            .get_mut(tile)
+            .expect("tile should materialize its chunk");
+        changed.zone = ZoneKind::Residential;
+        changed.density = ZoneDensity::High;
+        drop(changed);
+
+        assert!(
+            map.chunks
+                .get(&chunk)
+                .is_some_and(ChunkData::has_modifications),
+            "a player edit must mark the authoritative chunk as modified"
+        );
+        assert!(
+            !map.unload_unmodified_chunk(chunk),
+            "render unload must not drop authoritative data containing player edits"
+        );
+
+        map.ensure_chunk(chunk)
+            .expect("the retained chunk remains addressable");
+        let restored = map
+            .get(tile)
+            .expect("edited tile remains in the retained chunk");
+        assert_eq!(restored.zone, ZoneKind::Residential);
+        assert_eq!(restored.density, ZoneDensity::High);
+    }
+
+    #[test]
+    fn merely_borrowing_a_tile_does_not_mark_its_chunk_modified() {
+        let mut map = MapResource::from_config(&AppConfig::default());
+        let tile = TileCoord { x: -17, y: 5 };
+        let chunk = map.chunk_of(tile).expect("chunk coordinate");
+        let borrowed = map.get_mut(tile).expect("tile materializes chunk");
+        drop(borrowed);
+
+        assert!(
+            !map.chunks
+                .get(&chunk)
+                .is_some_and(ChunkData::has_modifications)
+        );
+        assert!(map.unload_unmodified_chunk(chunk));
     }
 }

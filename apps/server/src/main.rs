@@ -9,8 +9,17 @@ fn main() {
     app.update();
 
     let map = app.world().resource::<MapResource>();
-    println!(
-        "Bekartos-City headless simulation initialized: {} x {} tiles",
-        map.width_tiles, map.height_tiles
-    );
+    if map.is_infinite() {
+        println!(
+            "Bekartos-City headless simulation initialized: sparse infinite world ({} resident chunks, {}x{} chunk tiles)",
+            map.chunks.len(),
+            map.chunk_size_tiles,
+            map.chunk_size_tiles
+        );
+    } else {
+        println!(
+            "Bekartos-City headless simulation initialized: {} x {} tiles",
+            map.width_tiles, map.height_tiles
+        );
+    }
 }

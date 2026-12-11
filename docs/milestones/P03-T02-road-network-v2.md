@@ -1,0 +1,129 @@
+# P03-T02 — Road Network v2: Catalog, Curves, Tools, and Intersections
+
+Status: Planned follow-up to the basic P03 orthogonal road graph. Do not mark this milestone complete until domain, simulation, client preview/rendering, and regression tests are implemented together.
+
+## Goal
+
+Replace the current two-type, orthogonal tile-path prototype with a data-driven road network suitable for a Cities: Skylines-style city builder. Preserve simulation authority and stable topology; do not model every road as a single enum variant or as a boolean road tile.
+
+## Reference behavior researched
+
+- Cities: Skylines (CS1) documents Straight, Curved, Freeform, and Upgrade road tools, zone-grid snapping, and one-way direction based on the drawn segment direction. Its manual also notes that road classes affect zoning suitability, noise, and nearby land value.
+- Cities: Skylines II groups roads into Small, Medium, Large, and Highway categories; supports two-way, one-way, and asymmetric lane layouts; and adds Grid, Parallel, Replace, snapping/guides, elevation, cut/fill, bridges, tunnels, ramps, pedestrian streets/paths, bus-only roads, bus lanes, tram tracks, intersections, and roundabouts.
+- CS2's later road updates add more asymmetric lane combinations, parking-road variants, one-way gravel/alley/pedestrian streets, cul-de-sacs, and route/traffic diagnostics.
+
+References:
+- CS1 User Manual, Roads: https://shared.akamaihd.net/store_item_assets/steam/apps/255710/manuals/CitiesSkylines-UserManual_EN.pdf
+- CS2 Road Tools feature: https://www.paradoxinteractive.com/games/cities-skylines-ii/features/road-tools
+- CS2 Detailer's Patch #2: https://www.paradoxinteractive.com/games/cities-skylines-ii/news/detailers-patch-2
+
+## Scope and catalog
+
+### 1. Data-driven road profiles
+
+Use stable profile IDs and profile data, not a growing enum whose variants encode every combination.
+
+- Road class: Small, Medium, Large, Highway.
+- Surface: Dirt/gravel/asphalt/concrete.
+- Lane layout: lane count per direction, two-way, one-way, and asymmetric layouts (for example 3+1, 4+2, 5+2, 3+2).
+- Cross-section features: sidewalks, wide sidewalks, parking, bike lanes, bus lanes, tram tracks, median, grass/tree verges, and sound barriers.
+- Access policy: allowed vehicle classes, pedestrian access, service/delivery access, and whether adjacent zoning/frontage is allowed.
+- Operational metadata: speed class, width, construction cost, maintenance/noise parameters, and elevation/structure compatibility.
+
+Initial profile families should include:
+- Dirt/gravel local road and one-way gravel road.
+- Alley and one-way alley.
+- Small two-lane two-way and one-way roads.
+- Medium four-lane two-way and asymmetric roads.
+- Large six-lane and asymmetric six-/seven-lane roads.
+- Highway two-/three-/four-/six-lane and asymmetric highway variants.
+- Pedestrian path, pedestrian street, bus-only/service road, and tram-only alignment.
+- Parking-road profiles and quay/shoreline-compatible profile hooks where relevant.
+
+Optional road features must be composable modifiers where possible, not duplicated profile types.
+
+### 2. Stable road geometry and topology
+
+- Introduce stable RoadSegmentId and explicit intersection/node identity independent from ECS Entity IDs.
+- Represent centerlines as quantized world-space points. Keep authoritative geometry deterministic and serializable; do not use render transforms as source of truth.
+- Support straight segments, quadratic/cubic curve segments, and freeform polylines.
+- Sample curves using bounded error/spacing and deterministic quantization; produce a tile/lot frontage footprint separately from the visual mesh.
+- Split segments at intersections and maintain reciprocal graph connectivity.
+- Preserve stable IDs when a segment is replaced/upgraded where topology allows.
+- Validate self-intersection, duplicate/overlapping geometry, invalid endpoints, minimum radius, width conflicts, and out-of-world coordinates atomically.
+
+### 3. Road placement tools
+
+- Straight: two-point placement.
+- Curved: start, bend/control point, end.
+- Freeform: append waypoints with cancel/finish behavior.
+- Grid: three-stage rectangular road-grid placement.
+- Parallel: generate paired centerlines at configurable spacing; maintain consistent offsets through curves.
+- Upgrade/Replace: replace profile or modifiers on existing segments while preserving compatible topology.
+- Snapping: endpoints, intersections, segment midpoints, angle increments, zone grid, and parallel alignment.
+- Road guides: length, angle, grade/slope, radius, width, cost, and invalid-placement feedback.
+
+### 4. Structures and intersections
+
+- Ground-level, elevated, bridge, tunnel, and cut/fill road sections with explicit clearance and grade constraints.
+- Entry/exit ramps and lane merges for highways.
+- Automatic T and cross intersections when compatible segments cross.
+- Roundabouts with configurable size and lane configuration.
+- Cul-de-sacs and supported transition pieces.
+- Intersection controls: traffic lights, stop/yield signs, crosswalks, turn-lane metadata, and pedestrian crossings.
+
+### 5. Rendering and chunk streaming
+
+- Generate road ribbon meshes from centerline plus profile cross-section; include lane markings, sidewalks, medians, and optional feature meshes.
+- Clip or partition long road meshes by chunk without changing authoritative segment identity.
+- Rebuild only chunks touched by topology/profile/feature changes.
+- Keep preview meshes separate from authoritative road state.
+- Batch geometry by chunk/profile where it improves measured performance; avoid per-tile entity explosion.
+- Keep visual material/mesh caches bounded and reusable.
+
+### 6. Simulation semantics
+
+- One-way direction follows segment orientation.
+- Lane direction and allowed traffic classes are explicit data.
+- Zoning frontage is derived from road geometry and profile policy, not simply any adjacent road tile.
+- Road upgrades/replacements are atomic and have deterministic costs.
+- Bus/tram/bike/pedestrian facilities are represented now as network metadata; actual transit/traffic simulation is a later milestone.
+- Road maintenance, parking choice, traffic flow, route finding, and noise/land-value effects are later simulation systems unless explicitly added by a separate scope.
+
+## Implementation slices
+
+1. **P03-T02A — Road profile catalog and migration**
+   - Define stable profile IDs, categories, cross-section and access metadata.
+   - Map legacy Local/Collector records to explicit default profiles.
+   - Add catalog completeness, validation, and compatibility tests.
+
+2. **P03-T02B — Curved geometry and road graph**
+   - Add quantized geometry, stable segment IDs, curve sampling, intersection splitting, and atomic path validation.
+   - Keep zoning frontage footprint consistent across positive/negative chunk boundaries.
+
+3. **P03-T02C — Road mesh and preview**
+   - Build profile-aware ribbon meshes, lane markings, and chunk-local render cache.
+   - Add preview validation and tests for chunk clipping/dirty rebuilds.
+
+4. **P03-T02D — Road tools and UI**
+   - Implement Straight, Curved, Freeform, Grid, Parallel, and Replace/Upgrade modes.
+   - Add snap targets, road guides, keyboard/mouse/touch state machines, and cancel semantics.
+
+5. **P03-T02E — Structures and intersections**
+   - Add elevation, bridges/tunnels/cut-fill, ramps, roundabouts, cul-de-sacs, and intersection controls.
+   - Add topology and clearance regression tests.
+
+## Acceptance criteria
+
+- The full initial profile catalog is selectable and each profile produces correct width, lane direction, access, zoning, and cost metadata.
+- Straight/curved/freeform/grid/parallel placement works with deterministic previews and atomic simulation acceptance/rejection.
+- Curves render smoothly at multiple zoom levels and do not collapse into blocky tile paths.
+- Crossings produce one stable intersection and valid connected topology; removing/replacing a segment preserves unrelated connections.
+- One-way and asymmetric direction semantics are correct.
+- Chunk streaming does not lose, duplicate, or visually detach road geometry.
+- Existing Local/Collector test fixtures and data can be migrated without changing intended topology.
+- Desktop and WASM builds pass; native mouse/touch runtime evidence and performance measurements are recorded before completion.
+
+## Explicit non-goals for this milestone
+
+No per-vehicle traffic AI, citywide pathfinding, transit timetables, parking search, road maintenance simulation, or detailed traffic economics. Those depend on the stable road network and belong to the traffic/economy phases.

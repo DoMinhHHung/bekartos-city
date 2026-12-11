@@ -12,7 +12,7 @@ The client must compile for desktop and wasm32-unknown-unknown. Bevy APIs and fe
 - Pin Bevy crates to 0.20.1.
 - Use Rust 1.100.1 in rust-toolchain.toml.
 - Keep workspace MSRV at 1.97.1, the minimum declared by Bevy 0.20.1.
-- Use Bevy's 2D render feature set and WebGL2 browser feature.
+- Use Bevy's 2D/3D render feature sets (`2d_bevy_render`, `3d_bevy_render`, `bevy_ui`) and WebGL2 browser feature for Camera3d and confirmation UI (see ADR-0009).
 - Do not enable multi_threaded in this shared desktop/WASM client configuration.
 
 ## Consequences

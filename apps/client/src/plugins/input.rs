@@ -1,24 +1,82 @@
-use bevy::{ecs::system::SystemParam, input::touch::Touches, prelude::*, window::PrimaryWindow};
+use bevy::{
+    ecs::system::SystemParam,
+    input::touch::Touches,
+    prelude::*,
+    ui_widgets::{Activate, Button},
+    window::PrimaryWindow,
+};
 use game_shared::{
-    BuildKind, BuildRequested, CityBudget, MapResource, RoadGraph, RoadSegmentRequested, RoadType,
-    TileCoord, ZoneKind,
+    BuildKind, BuildRequested, BuildingId, BuildingKind, CityBudget, CreateBuildingRequested,
+    DemolishBuildingRequested, DemolitionApproval, LotId, MapResource, RemovalPolicy, RoadGraph,
+    RoadSegmentRequested, RoadType, TileCoord, ZoneDensity, ZoneKind,
 };
 use simulation::CommandQueue;
 
-#[derive(Resource)]
-struct ActiveBuildTool(BuildKind);
+use super::{
+    buildings::ClientBuildingIndex,
+    camera::{CameraRigState, CameraUpdateSet, CityCamera, screen_to_tile_3d, tile_to_ground_xz},
+    map::{ChunkRenderCache, MapUpdateSet, RemovePresentationState, RemoveTarget},
+};
 
-impl Default for ActiveBuildTool {
-    fn default() -> Self {
-        Self(BuildKind::Road)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BuildTool {
+    Road,
+    Zone(ZoneKind, ZoneDensity),
+    PlaceBuilding,
+    Clear,
+}
+
+impl BuildTool {
+    const fn command_kind(self) -> Option<BuildKind> {
+        match self {
+            Self::Road => Some(BuildKind::Road),
+            Self::Zone(kind, density) => Some(BuildKind::Zone(kind, density)),
+            Self::PlaceBuilding => None,
+            Self::Clear => Some(BuildKind::Clear),
+        }
     }
+}
+
+#[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SelectedTool(pub BuildTool);
+
+impl Default for SelectedTool {
+    fn default() -> Self {
+        Self(BuildTool::Road)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PendingDemolition {
+    pub id: BuildingId,
+    pub lot: LotId,
+    pub kind: BuildingKind,
+}
+
+#[derive(Resource, Default, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PendingDemolitionDialog {
+    pub pending: Option<PendingDemolition>,
 }
 
 #[derive(Resource, Default)]
 struct RoadDragStart(Option<TileCoord>);
 
+#[derive(Resource, Default)]
+struct WorldInputGate {
+    suppress_world_actions: bool,
+}
+
+#[derive(Resource, Default)]
+struct ModalChunkProtection(Option<game_shared::ChunkCoord>);
+
 #[derive(Component)]
 struct RoadPreviewVisual;
+
+#[derive(Component)]
+struct PlacementPreviewVisual;
+
+#[derive(Component)]
+struct DemolitionModalRoot;
 
 #[derive(SystemParam)]
 struct RoadPreviewResources<'w> {
@@ -27,127 +85,559 @@ struct RoadPreviewResources<'w> {
     budget: Res<'w, CityBudget>,
 }
 
-#[derive(Component)]
-struct PlacementPreviewVisual;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToolKeyAction {
+    ToggleRemoveMode,
+    SelectTool(BuildTool),
+}
+
+pub fn apply_tool_key_action(
+    selected_tool: &mut SelectedTool,
+    remove_state: &mut RemovePresentationState,
+    dialog: &mut PendingDemolitionDialog,
+    action: ToolKeyAction,
+) {
+    match action {
+        ToolKeyAction::ToggleRemoveMode => {
+            if dialog.pending.is_some() {
+                dialog.pending = None;
+                remove_state.active = false;
+                remove_state.hover_target = None;
+            } else {
+                remove_state.active = !remove_state.active;
+                if !remove_state.active {
+                    remove_state.hover_target = None;
+                }
+            }
+        }
+        ToolKeyAction::SelectTool(kind) => {
+            if dialog.pending.is_some() {
+                return;
+            }
+            selected_tool.0 = kind;
+            remove_state.active = false;
+            remove_state.hover_target = None;
+        }
+    }
+}
+
+fn enqueue_selected_tool(queue: &mut CommandQueue, tool: BuildTool, position: TileCoord) {
+    if let Some(kind) = tool.command_kind() {
+        queue.enqueue_build(BuildRequested { position, kind });
+    } else {
+        queue.enqueue_create_building(CreateBuildingRequested {
+            lot: LotId::from_tile(position),
+        });
+    }
+}
+
+#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct InputUpdateSet;
 
 pub struct InputPlugin;
 
 impl Plugin for InputPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<ActiveBuildTool>()
+        app.init_resource::<SelectedTool>()
+            .init_resource::<PendingDemolitionDialog>()
             .init_resource::<RoadDragStart>()
+            .init_resource::<WorldInputGate>()
+            .init_resource::<ModalChunkProtection>()
             .add_systems(Startup, (spawn_road_preview, spawn_placement_preview))
             .add_systems(
                 Update,
                 (
-                    select_build_tool,
-                    send_mouse_zone_requests,
+                    reset_world_input_gate,
+                    handle_keyboard_tool_and_remove,
+                    update_remove_hover_target,
+                    handle_remove_mode_click,
+                    sync_demolition_modal_ui,
+                    send_mouse_build_requests,
                     begin_mouse_road_drag,
                     finish_mouse_road_drag,
                     send_touch_build_requests,
                     update_road_preview,
                     update_placement_preview,
                 )
-                    .chain(),
+                    .chain()
+                    .in_set(InputUpdateSet)
+                    .after(CameraUpdateSet)
+                    .before(MapUpdateSet),
             );
     }
 }
 
-fn spawn_road_preview(mut commands: Commands) {
+fn spawn_road_preview(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
     commands.spawn((
-        Sprite::from_color(Color::srgba(0.2, 0.85, 0.35, 0.55), Vec2::ONE),
-        Transform::from_xyz(0.0, 0.0, 2.0),
+        Mesh3d(meshes.add(Cuboid::new(1.0, 0.25, 1.0))),
+        MeshMaterial3d(materials.add(StandardMaterial {
+            base_color: Color::srgba(0.2, 0.85, 0.35, 0.55),
+            unlit: true,
+            alpha_mode: AlphaMode::Blend,
+            ..default()
+        })),
+        Transform::from_xyz(0.0, 0.35, 0.0),
         Visibility::Hidden,
         RoadPreviewVisual,
     ));
 }
 
-fn spawn_placement_preview(mut commands: Commands) {
+fn spawn_placement_preview(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
     commands.spawn((
-        Sprite::from_color(Color::srgba(0.2, 0.85, 0.35, 0.28), Vec2::ONE),
-        Transform::from_xyz(0.0, 0.0, 3.0),
+        Mesh3d(meshes.add(Cuboid::new(1.0, 0.20, 1.0))),
+        MeshMaterial3d(materials.add(StandardMaterial {
+            base_color: Color::srgba(0.2, 0.85, 0.35, 0.28),
+            unlit: true,
+            alpha_mode: AlphaMode::Blend,
+            ..default()
+        })),
+        Transform::from_xyz(0.0, 0.30, 0.0),
         Visibility::Hidden,
         PlacementPreviewVisual,
     ));
 }
 
-fn select_build_tool(
-    keyboard: Res<ButtonInput<KeyCode>>,
-    mut active_tool: ResMut<ActiveBuildTool>,
-) {
-    if keyboard.just_pressed(KeyCode::Digit1) {
-        active_tool.0 = BuildKind::Road;
-    } else if keyboard.just_pressed(KeyCode::Digit2) {
-        active_tool.0 = BuildKind::Zone(ZoneKind::Residential);
-    } else if keyboard.just_pressed(KeyCode::Digit3) {
-        active_tool.0 = BuildKind::Zone(ZoneKind::Commercial);
-    } else if keyboard.just_pressed(KeyCode::Digit4) {
-        active_tool.0 = BuildKind::Zone(ZoneKind::Industrial);
-    } else if keyboard.just_pressed(KeyCode::Digit5) {
-        active_tool.0 = BuildKind::Clear;
-    }
+fn reset_world_input_gate(mut gate: ResMut<WorldInputGate>) {
+    gate.suppress_world_actions = false;
 }
 
-fn send_mouse_zone_requests(
-    window: Single<&Window, With<PrimaryWindow>>,
-    camera: Single<(&Camera, &GlobalTransform), With<Camera2d>>,
-    mouse_buttons: Res<ButtonInput<MouseButton>>,
-    active_tool: Res<ActiveBuildTool>,
+#[allow(clippy::too_many_arguments)]
+fn handle_keyboard_tool_and_remove(
+    keyboard: Res<ButtonInput<KeyCode>>,
+    mut selected_tool: ResMut<SelectedTool>,
+    mut remove_state: ResMut<RemovePresentationState>,
+    mut dialog: ResMut<PendingDemolitionDialog>,
+    mut drag_start: ResMut<RoadDragStart>,
+    mut cache: ResMut<ChunkRenderCache>,
     map: Res<MapResource>,
-    mut queue: ResMut<CommandQueue>,
+    mut gate: ResMut<WorldInputGate>,
 ) {
-    if !mouse_buttons.just_pressed(MouseButton::Left) || active_tool.0 == BuildKind::Road {
+    if keyboard.just_pressed(KeyCode::KeyR) {
+        gate.suppress_world_actions = true;
+        if let Some(start) = drag_start.0.take()
+            && let Some(chunk) = map.chunk_of(start)
+        {
+            cache.road_drag_protected.remove(&chunk);
+        }
+        apply_tool_key_action(
+            &mut selected_tool,
+            &mut remove_state,
+            &mut dialog,
+            ToolKeyAction::ToggleRemoveMode,
+        );
         return;
     }
 
-    let (camera, camera_transform) = *camera;
+    let chosen = if keyboard.just_pressed(KeyCode::Digit1) {
+        Some(BuildTool::Road)
+    } else if keyboard.just_pressed(KeyCode::Digit2) {
+        Some(BuildTool::Zone(ZoneKind::Residential, ZoneDensity::Low))
+    } else if keyboard.just_pressed(KeyCode::Digit3) {
+        Some(BuildTool::Zone(ZoneKind::Residential, ZoneDensity::High))
+    } else if keyboard.just_pressed(KeyCode::Digit4) {
+        Some(BuildTool::Zone(ZoneKind::Commercial, ZoneDensity::Low))
+    } else if keyboard.just_pressed(KeyCode::Digit5) {
+        Some(BuildTool::Zone(ZoneKind::Commercial, ZoneDensity::High))
+    } else if keyboard.just_pressed(KeyCode::Digit6) {
+        Some(BuildTool::Zone(ZoneKind::Industrial, ZoneDensity::Low))
+    } else if keyboard.just_pressed(KeyCode::Digit7) {
+        Some(BuildTool::Zone(ZoneKind::Industrial, ZoneDensity::High))
+    } else if keyboard.just_pressed(KeyCode::Digit8) {
+        Some(BuildTool::PlaceBuilding)
+    } else if keyboard.just_pressed(KeyCode::Digit0) {
+        Some(BuildTool::Clear)
+    } else {
+        None
+    };
+
+    if let Some(kind) = chosen {
+        gate.suppress_world_actions = true;
+        if let Some(start) = drag_start.0.take()
+            && let Some(chunk) = map.chunk_of(start)
+        {
+            cache.road_drag_protected.remove(&chunk);
+        }
+        apply_tool_key_action(
+            &mut selected_tool,
+            &mut remove_state,
+            &mut dialog,
+            ToolKeyAction::SelectTool(kind),
+        );
+    }
+}
+
+fn resolve_remove_target(
+    tile: TileCoord,
+    map: &MapResource,
+    roads: &RoadGraph,
+    buildings: &ClientBuildingIndex,
+) -> Option<RemoveTarget> {
+    let lot = LotId::from_tile(tile);
+    if let Some(id) = buildings.id_at_lot(lot)
+        && buildings.contains_id(id)
+    {
+        return Some(RemoveTarget::Building(id));
+    }
+    if roads.has_road_tile(tile) {
+        return Some(RemoveTarget::Road(tile));
+    }
+    if map.tile(tile).is_some_and(|t| t.zone != ZoneKind::None) {
+        return Some(RemoveTarget::Zone(tile));
+    }
+    None
+}
+
+fn update_remove_hover_target(
+    window: Single<&Window, With<PrimaryWindow>>,
+    camera: Single<(&Camera, &Transform), With<CityCamera>>,
+    map: Res<MapResource>,
+    roads: Res<RoadGraph>,
+    buildings: Res<ClientBuildingIndex>,
+    dialog: Res<PendingDemolitionDialog>,
+    mut remove_state: ResMut<RemovePresentationState>,
+) {
+    if !remove_state.active {
+        if remove_state.hover_target.is_some() {
+            remove_state.hover_target = None;
+        }
+        return;
+    }
+    if dialog.pending.is_some() {
+        if remove_state.hover_target.is_some() {
+            remove_state.hover_target = None;
+        }
+        return;
+    }
+
+    let Some(cursor_position) = window.cursor_position() else {
+        if remove_state.hover_target.is_some() {
+            remove_state.hover_target = None;
+        }
+        return;
+    };
+    let (camera_ref, camera_transform) = *camera;
+    let camera_global = GlobalTransform::from(*camera_transform);
+    let Some(tile) = screen_to_tile_3d(camera_ref, &camera_global, cursor_position, &map) else {
+        remove_state.hover_target = None;
+        return;
+    };
+
+    let target = resolve_remove_target(tile, &map, &roads, &buildings);
+    if remove_state.hover_target != target {
+        remove_state.hover_target = target;
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn handle_remove_mode_click(
+    mouse_buttons: Res<ButtonInput<MouseButton>>,
+    touches: Res<Touches>,
+    window: Single<&Window, With<PrimaryWindow>>,
+    camera: Single<(&Camera, &Transform), With<CityCamera>>,
+    map: Res<MapResource>,
+    roads: Res<RoadGraph>,
+    buildings: Res<ClientBuildingIndex>,
+    remove_state: Res<RemovePresentationState>,
+    gate: Res<WorldInputGate>,
+    mut dialog: ResMut<PendingDemolitionDialog>,
+    mut queue: ResMut<CommandQueue>,
+) {
+    if gate.suppress_world_actions || !remove_state.active || dialog.pending.is_some() {
+        return;
+    }
+
+    let pointer = if mouse_buttons.just_pressed(MouseButton::Left) {
+        window.cursor_position()
+    } else {
+        touches
+            .iter_just_pressed()
+            .next()
+            .map(|touch| touch.position())
+    };
+    let Some(pointer) = pointer else {
+        return;
+    };
+    let (camera_ref, camera_transform) = *camera;
+    let camera_global = GlobalTransform::from(*camera_transform);
+    let Some(tile) = screen_to_tile_3d(camera_ref, &camera_global, pointer, &map) else {
+        return;
+    };
+    let Some(target) = resolve_remove_target(tile, &map, &roads, &buildings) else {
+        return;
+    };
+
+    match target {
+        RemoveTarget::Road(position) | RemoveTarget::Zone(position) => {
+            queue.enqueue_build(BuildRequested {
+                position,
+                kind: BuildKind::Remove,
+            });
+        }
+        RemoveTarget::Building(id) => {
+            let Some(entry) = buildings.get(id).copied() else {
+                return;
+            };
+            match entry.removal_policy {
+                RemovalPolicy::Immediate => {
+                    queue.enqueue_demolish_building(DemolishBuildingRequested {
+                        id,
+                        approval: DemolitionApproval::NotRequired,
+                    });
+                }
+                RemovalPolicy::RequireConfirmation => {
+                    dialog.pending = Some(PendingDemolition {
+                        id: entry.id,
+                        lot: entry.lot,
+                        kind: entry.state.kind,
+                    });
+                }
+            }
+        }
+    }
+}
+
+fn sync_demolition_modal_ui(
+    mut commands: Commands,
+    dialog: Res<PendingDemolitionDialog>,
+    map: Res<MapResource>,
+    mut cache: ResMut<ChunkRenderCache>,
+    mut protection: ResMut<ModalChunkProtection>,
+    existing_modals: Query<Entity, With<DemolitionModalRoot>>,
+) {
+    if !dialog.is_changed() {
+        return;
+    }
+
+    for entity in &existing_modals {
+        commands.entity(entity).despawn();
+    }
+    if let Some(previous) = protection.0.take() {
+        cache.modal_protected.remove(&previous);
+    }
+
+    let Some(pending) = dialog.pending else {
+        return;
+    };
+
+    if let Some(chunk) = map.chunk_of(pending.lot.tile()) {
+        cache.modal_protected.insert(chunk);
+        protection.0 = Some(chunk);
+    }
+
+    commands
+        .spawn((
+            DemolitionModalRoot,
+            Node {
+                position_type: PositionType::Absolute,
+                top: Val::Px(24.0),
+                left: Val::Percent(50.0),
+                margin: UiRect::left(Val::Px(-180.0)),
+                width: Val::Px(360.0),
+                padding: UiRect::all(Val::Px(16.0)),
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(12.0),
+                border: UiRect::all(Val::Px(2.0)),
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.08, 0.09, 0.12, 0.96)),
+            BorderColor::all(Color::srgb(0.85, 0.25, 0.22)),
+        ))
+        .with_children(|root| {
+            root.spawn((
+                Text::new(format!(
+                    "Demolish {:?} Building #{}?",
+                    pending.kind,
+                    pending.id.get()
+                )),
+                TextFont {
+                    font_size: FontSize::Px(16.0),
+                    ..default()
+                },
+                TextColor(Color::WHITE),
+            ));
+
+            root.spawn(Node {
+                flex_direction: FlexDirection::Row,
+                justify_content: JustifyContent::FlexEnd,
+                column_gap: Val::Px(10.0),
+                ..default()
+            })
+            .with_children(|buttons| {
+                buttons
+                    .spawn((
+                        Button,
+                        Node {
+                            padding: UiRect::axes(Val::Px(14.0), Val::Px(8.0)),
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgb(0.78, 0.18, 0.16)),
+                    ))
+                    .observe(confirm_demolition)
+                    .with_children(|btn| {
+                        btn.spawn((
+                            Text::new("Yes, Demolish"),
+                            TextFont {
+                                font_size: FontSize::Px(14.0),
+                                ..default()
+                            },
+                            TextColor(Color::WHITE),
+                        ));
+                    });
+
+                buttons
+                    .spawn((
+                        Button,
+                        Node {
+                            padding: UiRect::axes(Val::Px(14.0), Val::Px(8.0)),
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgb(0.24, 0.26, 0.30)),
+                    ))
+                    .observe(cancel_demolition)
+                    .with_children(|btn| {
+                        btn.spawn((
+                            Text::new("No"),
+                            TextFont {
+                                font_size: FontSize::Px(14.0),
+                                ..default()
+                            },
+                            TextColor(Color::WHITE),
+                        ));
+                    });
+            });
+        });
+}
+
+fn confirm_demolition(
+    _activate: On<Activate>,
+    mut dialog: ResMut<PendingDemolitionDialog>,
+    buildings: Res<ClientBuildingIndex>,
+    mut queue: ResMut<CommandQueue>,
+) {
+    let Some(pending) = dialog.pending else {
+        return;
+    };
+    if buildings
+        .get(pending.id)
+        .is_some_and(|entry| entry.lot == pending.lot)
+    {
+        queue.enqueue_demolish_building(DemolishBuildingRequested {
+            id: pending.id,
+            approval: DemolitionApproval::Confirmed,
+        });
+    }
+    dialog.pending = None;
+}
+
+fn cancel_demolition(_activate: On<Activate>, mut dialog: ResMut<PendingDemolitionDialog>) {
+    dialog.pending = None;
+}
+
+#[allow(clippy::too_many_arguments)]
+fn send_mouse_build_requests(
+    window: Single<&Window, With<PrimaryWindow>>,
+    camera: Single<&Camera, With<CityCamera>>,
+    rig: Res<CameraRigState>,
+    mouse_buttons: Res<ButtonInput<MouseButton>>,
+    selected_tool: Res<SelectedTool>,
+    remove_state: Res<RemovePresentationState>,
+    dialog: Res<PendingDemolitionDialog>,
+    map: Res<MapResource>,
+    mut queue: ResMut<CommandQueue>,
+    gate: Res<WorldInputGate>,
+) {
+    if gate.suppress_world_actions {
+        return;
+    }
+    if remove_state.active
+        || dialog.pending.is_some()
+        || !mouse_buttons.just_pressed(MouseButton::Left)
+        || selected_tool.0 == BuildTool::Road
+    {
+        return;
+    }
+
+    let camera_ref = *camera;
+    let camera_transform = GlobalTransform::from(rig.compute_transform());
     let Some(cursor_position) = window.cursor_position() else {
         return;
     };
-    let Some(position) = screen_to_tile(camera, camera_transform, cursor_position, &map) else {
+    let Some(position) = screen_to_tile_3d(camera_ref, &camera_transform, cursor_position, &map)
+    else {
         return;
     };
 
-    queue.enqueue_build(BuildRequested {
-        position,
-        kind: active_tool.0,
-    });
+    enqueue_selected_tool(&mut queue, selected_tool.0, position);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn begin_mouse_road_drag(
     window: Single<&Window, With<PrimaryWindow>>,
-    camera: Single<(&Camera, &GlobalTransform), With<Camera2d>>,
+    camera: Single<&Camera, With<CityCamera>>,
+    rig: Res<CameraRigState>,
     mouse_buttons: Res<ButtonInput<MouseButton>>,
-    active_tool: Res<ActiveBuildTool>,
+    selected_tool: Res<SelectedTool>,
+    remove_state: Res<RemovePresentationState>,
+    dialog: Res<PendingDemolitionDialog>,
     map: Res<MapResource>,
     mut drag_start: ResMut<RoadDragStart>,
+    mut cache: ResMut<ChunkRenderCache>,
+    gate: Res<WorldInputGate>,
 ) {
+    if gate.suppress_world_actions {
+        return;
+    }
     if !mouse_buttons.just_pressed(MouseButton::Left) {
         return;
     }
 
-    drag_start.0 = None;
-    if active_tool.0 != BuildKind::Road {
+    if let Some(previous) = drag_start.0.take()
+        && let Some(chunk) = map.chunk_of(previous)
+    {
+        cache.road_drag_protected.remove(&chunk);
+    }
+    if remove_state.active || dialog.pending.is_some() || selected_tool.0 != BuildTool::Road {
         return;
     }
 
-    let (camera, camera_transform) = *camera;
+    let camera_ref = *camera;
+    let camera_transform = GlobalTransform::from(rig.compute_transform());
     if let Some(position) = window
         .cursor_position()
-        .and_then(|cursor| screen_to_tile(camera, camera_transform, cursor, &map))
+        .and_then(|cursor| screen_to_tile_3d(camera_ref, &camera_transform, cursor, &map))
     {
         drag_start.0 = Some(position);
+        if let Some(chunk) = map.chunk_of(position) {
+            cache.road_drag_protected.insert(chunk);
+        }
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn finish_mouse_road_drag(
     window: Single<&Window, With<PrimaryWindow>>,
-    camera: Single<(&Camera, &GlobalTransform), With<Camera2d>>,
+    camera: Single<&Camera, With<CityCamera>>,
+    rig: Res<CameraRigState>,
     mouse_buttons: Res<ButtonInput<MouseButton>>,
+    remove_state: Res<RemovePresentationState>,
+    dialog: Res<PendingDemolitionDialog>,
     map: Res<MapResource>,
     mut drag_start: ResMut<RoadDragStart>,
+    mut cache: ResMut<ChunkRenderCache>,
     mut queue: ResMut<CommandQueue>,
+    gate: Res<WorldInputGate>,
 ) {
+    if gate.suppress_world_actions {
+        return;
+    }
     if !mouse_buttons.just_released(MouseButton::Left) {
         return;
     }
@@ -155,10 +645,18 @@ fn finish_mouse_road_drag(
     let Some(start) = drag_start.0.take() else {
         return;
     };
-    let (camera, camera_transform) = *camera;
+    if let Some(chunk) = map.chunk_of(start) {
+        cache.road_drag_protected.remove(&chunk);
+    }
+    if remove_state.active || dialog.pending.is_some() {
+        return;
+    }
+
+    let camera_ref = *camera;
+    let camera_transform = GlobalTransform::from(rig.compute_transform());
     if let Some(end) = window
         .cursor_position()
-        .and_then(|cursor| screen_to_tile(camera, camera_transform, cursor, &map))
+        .and_then(|cursor| screen_to_tile_3d(camera_ref, &camera_transform, cursor, &map))
     {
         queue.enqueue_road_segment(RoadSegmentRequested {
             start,
@@ -168,28 +666,53 @@ fn finish_mouse_road_drag(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn send_touch_build_requests(
-    camera: Single<(&Camera, &GlobalTransform), With<Camera2d>>,
+    camera: Single<&Camera, With<CityCamera>>,
+    rig: Res<CameraRigState>,
     touches: Res<Touches>,
-    active_tool: Res<ActiveBuildTool>,
+    selected_tool: Res<SelectedTool>,
+    remove_state: Res<RemovePresentationState>,
+    dialog: Res<PendingDemolitionDialog>,
     map: Res<MapResource>,
     mut drag_start: ResMut<RoadDragStart>,
+    mut cache: ResMut<ChunkRenderCache>,
     mut queue: ResMut<CommandQueue>,
+    gate: Res<WorldInputGate>,
 ) {
-    let (camera, camera_transform) = *camera;
+    if gate.suppress_world_actions {
+        return;
+    }
+    if remove_state.active || dialog.pending.is_some() {
+        if let Some(start) = drag_start.0.take()
+            && let Some(chunk) = map.chunk_of(start)
+        {
+            cache.road_drag_protected.remove(&chunk);
+        }
+        return;
+    }
 
-    if active_tool.0 != BuildKind::Road {
-        drag_start.0 = None;
+    let camera_ref = *camera;
+    let camera_transform = GlobalTransform::from(rig.compute_transform());
+    if selected_tool.0 != BuildTool::Road
+        && let Some(start) = drag_start.0.take()
+        && let Some(chunk) = map.chunk_of(start)
+    {
+        cache.road_drag_protected.remove(&chunk);
     }
 
     for touch in touches.iter_just_pressed() {
-        let Some(position) = screen_to_tile(camera, camera_transform, touch.position(), &map)
+        let Some(position) =
+            screen_to_tile_3d(camera_ref, &camera_transform, touch.position(), &map)
         else {
             continue;
         };
 
-        if active_tool.0 == BuildKind::Road {
+        if selected_tool.0 == BuildTool::Road {
             if let Some(start) = drag_start.0.take() {
+                if let Some(chunk) = map.chunk_of(start) {
+                    cache.road_drag_protected.remove(&chunk);
+                }
                 queue.enqueue_road_segment(RoadSegmentRequested {
                     start,
                     end: position,
@@ -197,28 +720,44 @@ fn send_touch_build_requests(
                 });
             } else {
                 drag_start.0 = Some(position);
+                if let Some(chunk) = map.chunk_of(position) {
+                    cache.road_drag_protected.insert(chunk);
+                }
             }
         } else {
-            queue.enqueue_build(BuildRequested {
-                position,
-                kind: active_tool.0,
-            });
+            enqueue_selected_tool(&mut queue, selected_tool.0, position);
         }
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn update_road_preview(
     window: Single<&Window, With<PrimaryWindow>>,
-    camera: Single<(&Camera, &GlobalTransform), With<Camera2d>>,
+    camera: Single<&Camera, With<CityCamera>>,
+    rig: Res<CameraRigState>,
     mouse_buttons: Res<ButtonInput<MouseButton>>,
-    active_tool: Res<ActiveBuildTool>,
+    selected_tool: Res<SelectedTool>,
+    remove_state: Res<RemovePresentationState>,
+    dialog: Res<PendingDemolitionDialog>,
     drag_start: Res<RoadDragStart>,
     world: RoadPreviewResources<'_>,
-    preview: Single<(&mut Transform, &mut Sprite, &mut Visibility), With<RoadPreviewVisual>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    preview: Single<
+        (
+            &mut Transform,
+            &MeshMaterial3d<StandardMaterial>,
+            &mut Visibility,
+        ),
+        With<RoadPreviewVisual>,
+    >,
 ) {
-    let (mut transform, mut sprite, mut visibility) = preview.into_inner();
+    let (mut transform, mat_handle, mut visibility) = preview.into_inner();
 
-    if active_tool.0 != BuildKind::Road || !mouse_buttons.pressed(MouseButton::Left) {
+    if remove_state.active
+        || dialog.pending.is_some()
+        || selected_tool.0 != BuildTool::Road
+        || !mouse_buttons.pressed(MouseButton::Left)
+    {
         *visibility = Visibility::Hidden;
         return;
     }
@@ -227,22 +766,24 @@ fn update_road_preview(
         *visibility = Visibility::Hidden;
         return;
     };
-    let (camera, camera_transform) = *camera;
+    let camera_ref = *camera;
+    let camera_transform = GlobalTransform::from(rig.compute_transform());
     let Some(end) = window
         .cursor_position()
-        .and_then(|cursor| screen_to_tile(camera, camera_transform, cursor, &world.map))
+        .and_then(|cursor| screen_to_tile_3d(camera_ref, &camera_transform, cursor, &world.map))
     else {
         *visibility = Visibility::Hidden;
         return;
     };
-    let (Some(start_center), Some(end_center)) =
-        (world.map.tile_center(start), world.map.tile_center(end))
-    else {
+    let (Some(start_xz), Some(end_xz)) = (
+        tile_to_ground_xz(start, &world.map),
+        tile_to_ground_xz(end, &world.map),
+    ) else {
         *visibility = Visibility::Hidden;
         return;
     };
 
-    let delta = end_center - start_center;
+    let delta = end_xz - start_xz;
     if delta.length_squared() <= f32::EPSILON {
         *visibility = Visibility::Hidden;
         return;
@@ -255,31 +796,46 @@ fn update_road_preview(
             .plan_segment(&world.map, start, end, RoadType::Local)
             .is_ok_and(|plan| plan.cost_minor_units() <= world.budget.available_minor_units);
     let length = delta.length() + world.map.tile_size_meters * 0.5;
-    sprite.custom_size = Some(Vec2::new(
-        length,
-        (world.map.tile_size_meters * 0.35).max(2.0),
-    ));
-    sprite.color = if valid {
-        Color::srgba(0.18, 0.86, 0.38, 0.58)
-    } else {
-        Color::srgba(0.95, 0.16, 0.14, 0.62)
-    };
-    transform.translation = ((start_center + end_center) * 0.5).extend(2.0);
-    transform.rotation = Quat::from_rotation_z(delta.y.atan2(delta.x));
+    let width = (world.map.tile_size_meters * 0.35).max(2.0);
+    let mid = (start_xz + end_xz) * 0.5;
+    transform.translation = Vec3::new(mid.x, 0.35, mid.y);
+    transform.scale = Vec3::new(length, 1.0, width);
+    transform.rotation = Quat::from_rotation_y(-delta.y.atan2(delta.x));
+
+    if let Some(mut mat) = materials.get_mut(&mat_handle.0) {
+        mat.base_color = if valid {
+            Color::srgba(0.18, 0.86, 0.38, 0.58)
+        } else {
+            Color::srgba(0.95, 0.16, 0.14, 0.62)
+        };
+    }
     *visibility = Visibility::Visible;
 }
 
+#[allow(clippy::too_many_arguments)]
 fn update_placement_preview(
     window: Single<&Window, With<PrimaryWindow>>,
-    camera: Single<(&Camera, &GlobalTransform), With<Camera2d>>,
-    active_tool: Res<ActiveBuildTool>,
+    camera: Single<&Camera, With<CityCamera>>,
+    rig: Res<CameraRigState>,
+    selected_tool: Res<SelectedTool>,
+    remove_state: Res<RemovePresentationState>,
+    dialog: Res<PendingDemolitionDialog>,
     map: Res<MapResource>,
     roads: Res<RoadGraph>,
-    preview: Single<(&mut Transform, &mut Sprite, &mut Visibility), With<PlacementPreviewVisual>>,
+    buildings: Res<ClientBuildingIndex>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    preview: Single<
+        (
+            &mut Transform,
+            &MeshMaterial3d<StandardMaterial>,
+            &mut Visibility,
+        ),
+        With<PlacementPreviewVisual>,
+    >,
 ) {
-    let (mut transform, mut sprite, mut visibility) = preview.into_inner();
+    let (mut transform, mat_handle, mut visibility) = preview.into_inner();
 
-    if active_tool.0 == BuildKind::Road {
+    if remove_state.active || dialog.pending.is_some() || selected_tool.0 == BuildTool::Road {
         *visibility = Visibility::Hidden;
         return;
     }
@@ -288,54 +844,162 @@ fn update_placement_preview(
         *visibility = Visibility::Hidden;
         return;
     };
-    let (camera, camera_transform) = *camera;
-    let Some(position) = screen_to_tile(camera, camera_transform, cursor_position, &map) else {
+    let camera_ref = *camera;
+    let camera_transform = GlobalTransform::from(rig.compute_transform());
+    let Some(position) = screen_to_tile_3d(camera_ref, &camera_transform, cursor_position, &map)
+    else {
         *visibility = Visibility::Hidden;
         return;
     };
-    let (Some(center), Some(tile)) = (map.tile_center(position), map.get(position)) else {
+    let (Some(xz), Some(tile)) = (tile_to_ground_xz(position, &map), map.tile(position)) else {
         *visibility = Visibility::Hidden;
         return;
     };
 
-    let (valid, valid_color) = match active_tool.0 {
-        BuildKind::Zone(kind) => {
+    let (valid, valid_color) = match selected_tool.0 {
+        BuildTool::Zone(kind, density) => {
             let valid =
                 !tile.has_road && (kind == ZoneKind::None || roads.has_road_frontage(position));
-            let color = match kind {
-                ZoneKind::Residential => Color::srgba(0.18, 0.78, 0.34, 0.34),
-                ZoneKind::Commercial => Color::srgba(0.20, 0.48, 0.94, 0.34),
-                ZoneKind::Industrial => Color::srgba(0.94, 0.66, 0.20, 0.34),
-                ZoneKind::None => Color::srgba(0.65, 0.65, 0.65, 0.25),
+            let color = match (kind, density) {
+                (ZoneKind::Residential, ZoneDensity::Low) => Color::srgba(0.18, 0.78, 0.34, 0.34),
+                (ZoneKind::Residential, ZoneDensity::High) => Color::srgba(0.10, 0.55, 0.22, 0.34),
+                (ZoneKind::Commercial, ZoneDensity::Low) => Color::srgba(0.20, 0.48, 0.94, 0.34),
+                (ZoneKind::Commercial, ZoneDensity::High) => Color::srgba(0.12, 0.30, 0.65, 0.34),
+                (ZoneKind::Industrial, ZoneDensity::Low) => Color::srgba(0.94, 0.66, 0.20, 0.34),
+                (ZoneKind::Industrial, ZoneDensity::High) => Color::srgba(0.70, 0.48, 0.14, 0.34),
+                (ZoneKind::None, _) => Color::srgba(0.65, 0.65, 0.65, 0.25),
             };
             (valid, color)
         }
-        BuildKind::Clear => (
+        BuildTool::PlaceBuilding => {
+            let lot = LotId::from_tile(position);
+            let valid =
+                lot.developable_zone(&map, &roads).is_ok() && buildings.id_at_lot(lot).is_none();
+            (valid, Color::srgba(0.24, 0.86, 0.52, 0.42))
+        }
+        BuildTool::Clear => (
             tile.has_road || tile.zone != ZoneKind::None,
             Color::srgba(0.85, 0.85, 0.88, 0.32),
         ),
-        BuildKind::Road => (false, Color::srgba(0.0, 0.0, 0.0, 0.0)),
+        BuildTool::Road => (false, Color::srgba(0.0, 0.0, 0.0, 0.0)),
     };
 
-    sprite.color = if valid {
-        valid_color
-    } else {
-        Color::srgba(0.95, 0.14, 0.12, 0.60)
-    };
-    sprite.custom_size = Some(Vec2::splat((map.tile_size_meters * 0.86).max(1.0)));
-    transform.translation = center.extend(3.0);
+    if let Some(mut mat) = materials.get_mut(&mat_handle.0) {
+        mat.base_color = if valid {
+            valid_color
+        } else {
+            Color::srgba(0.95, 0.14, 0.12, 0.60)
+        };
+    }
+
+    let footprint = (map.tile_size_meters * 0.86).max(1.0);
+    transform.translation = Vec3::new(xz.x, 0.30, xz.y);
+    transform.scale = Vec3::new(footprint, 1.0, footprint);
     transform.rotation = Quat::IDENTITY;
     *visibility = Visibility::Visible;
 }
 
-fn screen_to_tile(
-    camera: &Camera,
-    camera_transform: &GlobalTransform,
-    screen_position: Vec2,
-    map: &MapResource,
-) -> Option<TileCoord> {
-    let world_position = camera
-        .viewport_to_world_2d(camera_transform, screen_position)
-        .ok()?;
-    map.world_to_tile(world_position)
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn r_toggle_preserves_every_selected_tool_across_enter_and_exit() {
+        let tools = [
+            BuildTool::Road,
+            BuildTool::Zone(ZoneKind::Residential, ZoneDensity::Low),
+            BuildTool::Zone(ZoneKind::Residential, ZoneDensity::High),
+            BuildTool::Zone(ZoneKind::Commercial, ZoneDensity::Low),
+            BuildTool::Zone(ZoneKind::Commercial, ZoneDensity::High),
+            BuildTool::Zone(ZoneKind::Industrial, ZoneDensity::Low),
+            BuildTool::Zone(ZoneKind::Industrial, ZoneDensity::High),
+            BuildTool::PlaceBuilding,
+            BuildTool::Clear,
+        ];
+
+        for tool in tools {
+            let mut selected = SelectedTool(tool);
+            let mut remove = RemovePresentationState {
+                active: false,
+                hover_target: None,
+            };
+            let mut dialog = PendingDemolitionDialog::default();
+
+            apply_tool_key_action(
+                &mut selected,
+                &mut remove,
+                &mut dialog,
+                ToolKeyAction::ToggleRemoveMode,
+            );
+            assert!(remove.active);
+            assert_eq!(selected.0, tool);
+
+            remove.hover_target = Some(RemoveTarget::Road(TileCoord { x: 1, y: 2 }));
+
+            apply_tool_key_action(
+                &mut selected,
+                &mut remove,
+                &mut dialog,
+                ToolKeyAction::ToggleRemoveMode,
+            );
+            assert!(!remove.active);
+            assert_eq!(remove.hover_target, None);
+            assert_eq!(selected.0, tool);
+        }
+    }
+
+    #[test]
+    fn r_while_dialog_open_cancels_pending_demolition_and_exits_remove_mode() {
+        let mut selected = SelectedTool(BuildTool::Zone(ZoneKind::Commercial, ZoneDensity::High));
+        let mut remove = RemovePresentationState {
+            active: true,
+            hover_target: Some(RemoveTarget::Building(
+                BuildingId::new(3).expect("non-zero building ID"),
+            )),
+        };
+        let mut dialog = PendingDemolitionDialog {
+            pending: Some(PendingDemolition {
+                id: BuildingId::new(3).expect("non-zero building ID"),
+                lot: LotId::from_tile(TileCoord { x: 2, y: 2 }),
+                kind: BuildingKind::Commercial,
+            }),
+        };
+
+        apply_tool_key_action(
+            &mut selected,
+            &mut remove,
+            &mut dialog,
+            ToolKeyAction::ToggleRemoveMode,
+        );
+        assert!(dialog.pending.is_none());
+        assert!(!remove.active);
+        assert_eq!(remove.hover_target, None);
+        assert_eq!(
+            selected.0,
+            BuildTool::Zone(ZoneKind::Commercial, ZoneDensity::High)
+        );
+    }
+
+    #[test]
+    fn selecting_new_tool_during_remove_mode_updates_tool_and_exits_remove_mode() {
+        let mut selected = SelectedTool(BuildTool::Road);
+        let mut remove = RemovePresentationState {
+            active: true,
+            hover_target: Some(RemoveTarget::Zone(TileCoord { x: 0, y: 0 })),
+        };
+        let mut dialog = PendingDemolitionDialog::default();
+
+        apply_tool_key_action(
+            &mut selected,
+            &mut remove,
+            &mut dialog,
+            ToolKeyAction::SelectTool(BuildTool::Zone(ZoneKind::Industrial, ZoneDensity::High)),
+        );
+        assert!(!remove.active);
+        assert_eq!(remove.hover_target, None);
+        assert_eq!(
+            selected.0,
+            BuildTool::Zone(ZoneKind::Industrial, ZoneDensity::High)
+        );
+    }
 }

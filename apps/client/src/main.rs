@@ -1,7 +1,7 @@
 mod plugins;
 
 use bevy::prelude::*;
-use plugins::{CameraPlugin, InputPlugin, MapPlugin};
+use plugins::{BuildingsPlugin, CameraPlugin, InputPlugin, MapPlugin};
 use simulation::SimulationPlugin;
 
 fn main() {
@@ -14,6 +14,12 @@ fn main() {
             }),
             ..default()
         }))
-        .add_plugins((SimulationPlugin, MapPlugin, CameraPlugin, InputPlugin))
+        .add_plugins((
+            SimulationPlugin,
+            CameraPlugin,
+            MapPlugin,
+            BuildingsPlugin,
+            InputPlugin,
+        ))
         .run();
 }

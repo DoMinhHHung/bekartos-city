@@ -13,6 +13,7 @@ fn test_map() -> MapResource {
     MapResource::from_config(&AppConfig {
         map_width_tiles: 12,
         map_height_tiles: 12,
+        infinite_world: false,
         ..AppConfig::default()
     })
 }
@@ -53,7 +54,7 @@ fn insufficient_budget_does_not_mutate_graph_or_map() {
     let mut budget = CityBudget {
         available_minor_units: 1,
     };
-    let before = map.tiles.clone();
+    let before = map.clone();
     let result = apply_road_segment(
         &mut map,
         &mut roads,
@@ -65,7 +66,7 @@ fn insufficient_budget_does_not_mutate_graph_or_map() {
         },
     );
     assert_eq!(result, Err(BuildRejectionReason::InsufficientFunds));
-    assert_eq!(map.tiles, before);
+    assert_eq!(map, before);
     assert_eq!(roads.node_count(), 0);
     assert_eq!(roads.edge_count(), 0);
     assert_eq!(budget.available_minor_units, 1);
@@ -83,7 +84,7 @@ fn zoning_requires_adjacent_road_and_rejects_without_mutation() {
             &mut roads,
             BuildRequested {
                 position: zone_pos,
-                kind: BuildKind::Zone(ZoneKind::Residential),
+                kind: BuildKind::Zone(ZoneKind::Residential, Default::default()),
             },
         ),
         Err(BuildRejectionReason::NoRoadAccess)
@@ -104,7 +105,7 @@ fn zoning_requires_adjacent_road_and_rejects_without_mutation() {
         &mut roads,
         BuildRequested {
             position: zone_pos,
-            kind: BuildKind::Zone(ZoneKind::Residential),
+            kind: BuildKind::Zone(ZoneKind::Residential, Default::default()),
         },
     )
     .expect("zone with frontage");
@@ -176,7 +177,7 @@ fn clearing_zone_preserves_generated_elevation() {
         &mut roads,
         BuildRequested {
             position: zone_pos,
-            kind: BuildKind::Zone(ZoneKind::Residential),
+            kind: BuildKind::Zone(ZoneKind::Residential, Default::default()),
         },
     )
     .expect("zone");
@@ -217,7 +218,7 @@ fn explicit_clear_removes_zone_while_road_removal_keeps_it() {
         &mut roads,
         BuildRequested {
             position: zone_pos,
-            kind: BuildKind::Zone(ZoneKind::Commercial),
+            kind: BuildKind::Zone(ZoneKind::Commercial, Default::default()),
         },
     )
     .expect("zone");
@@ -303,7 +304,7 @@ fn zone_remains_after_adjacent_road_segment_removal() {
         &mut roads,
         BuildRequested {
             position: zone_pos,
-            kind: BuildKind::Zone(ZoneKind::Residential),
+            kind: BuildKind::Zone(ZoneKind::Residential, Default::default()),
         },
     )
     .expect("zone");
@@ -342,7 +343,7 @@ fn zone_remains_after_adjacent_road_tile_clear() {
         &mut roads,
         BuildRequested {
             position: zone_pos,
-            kind: BuildKind::Zone(ZoneKind::Industrial),
+            kind: BuildKind::Zone(ZoneKind::Industrial, Default::default()),
         },
     )
     .expect("zone");
@@ -368,8 +369,10 @@ struct PendingTestEnqueue(Option<SimulationCommand>);
 struct OutputMessageCounts {
     tile_changed: usize,
     road_graph_changed: usize,
+    building_changed: usize,
     build_outcome: usize,
     last_accepted_cost: Option<i64>,
+    last_rejection: Option<BuildRejectionReason>,
 }
 
 fn enqueue_from_update(mut pending: ResMut<PendingTestEnqueue>, mut queue: ResMut<CommandQueue>) {
@@ -381,15 +384,21 @@ fn enqueue_from_update(mut pending: ResMut<PendingTestEnqueue>, mut queue: ResMu
 fn collect_output_messages(
     mut tiles: MessageReader<TileChanged>,
     mut graphs: MessageReader<RoadGraphChanged>,
+    mut buildings: MessageReader<game_shared::BuildingChanged>,
     mut outcomes: MessageReader<BuildOutcome>,
     mut counts: ResMut<OutputMessageCounts>,
 ) {
     counts.tile_changed += tiles.read().count();
     counts.road_graph_changed += graphs.read().count();
+    counts.building_changed += buildings.read().count();
     for outcome in outcomes.read() {
         counts.build_outcome += 1;
-        if let BuildOutcomeStatus::Accepted { cost_minor_units } = outcome.status {
-            counts.last_accepted_cost = Some(cost_minor_units);
+        match outcome.status {
+            BuildOutcomeStatus::Accepted { cost_minor_units } => {
+                counts.last_accepted_cost = Some(cost_minor_units);
+            }
+            BuildOutcomeStatus::Rejected(reason) => counts.last_rejection = Some(reason),
+            BuildOutcomeStatus::NoChange => {}
         }
     }
 }
@@ -400,6 +409,7 @@ fn schedule_test_app(tick_hz: f64, frame_ms: u64) -> App {
         simulation_tick_hz: tick_hz,
         map_width_tiles: 12,
         map_height_tiles: 12,
+        infinite_world: false,
         ..AppConfig::default()
     });
     app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO));
@@ -474,8 +484,6 @@ fn command_survives_frames_without_fixed_tick() {
     app.world_mut().resource_mut::<PendingTestEnqueue>().0 =
         Some(road_cmd(TileCoord { x: 2, y: 2 }, TileCoord { x: 5, y: 2 }));
 
-    // Update enqueues after the fixed loop. The first four 20 ms frames
-    // remain below the 100 ms fixed interval.
     app.update();
     for _ in 0..3 {
         app.update();
@@ -488,7 +496,6 @@ fn command_survives_frames_without_fixed_tick() {
         DEFAULT_CITY_BUDGET_MINOR_UNITS
     );
 
-    // The next eligible fixed tick drains the command exactly once.
     app.update();
     assert_eq!(app.world().resource::<TimeResource>().tick, 1);
     assert!(app.world().resource::<CommandQueue>().is_empty());
@@ -556,7 +563,7 @@ fn commands_apply_in_fifo_order_affecting_acceptance() {
         let mut q = app.world_mut().resource_mut::<CommandQueue>();
         q.enqueue_build(BuildRequested {
             position: zone_pos,
-            kind: BuildKind::Zone(ZoneKind::Residential),
+            kind: BuildKind::Zone(ZoneKind::Residential, Default::default()),
         });
         q.enqueue_road_segment(RoadSegmentRequested {
             start: road_start,
@@ -582,7 +589,7 @@ fn commands_apply_in_fifo_order_affecting_acceptance() {
         });
         q.enqueue_build(BuildRequested {
             position: zone_pos,
-            kind: BuildKind::Zone(ZoneKind::Residential),
+            kind: BuildKind::Zone(ZoneKind::Residential, Default::default()),
         });
     }
     app2.update();
@@ -821,5 +828,446 @@ fn queue_capacity_is_preserved_across_drains() {
     assert_eq!(
         app.world().resource::<OutputMessageCounts>().build_outcome,
         9
+    );
+}
+
+#[test]
+fn simulation_plugin_initializes_an_empty_building_registry_headlessly() {
+    let mut app = App::new();
+    app.add_plugins((TimePlugin, SimulationPlugin));
+    app.update();
+
+    let registry = app.world().resource::<BuildingRegistry>();
+    assert!(registry.is_empty());
+    assert_eq!(
+        registry.allocator(),
+        game_shared::BuildingIdAllocator::default()
+    );
+}
+
+#[test]
+fn existing_construction_commands_do_not_create_or_change_buildings() {
+    let mut app = schedule_test_app(10.0, 100);
+    let road = TileCoord { x: 2, y: 2 };
+    app.world_mut()
+        .resource_mut::<CommandQueue>()
+        .enqueue_road_segment(RoadSegmentRequested {
+            start: road,
+            end: TileCoord { x: 6, y: 2 },
+            road_type: RoadType::Local,
+        });
+    app.world_mut()
+        .resource_mut::<CommandQueue>()
+        .enqueue_build(BuildRequested {
+            position: TileCoord { x: 3, y: 3 },
+            kind: BuildKind::Zone(ZoneKind::Residential, Default::default()),
+        });
+    for _ in 0..3 {
+        app.update();
+    }
+
+    let map = app.world().resource::<MapResource>();
+    assert_eq!(
+        map.get(TileCoord { x: 3, y: 3 }).map(|tile| tile.zone),
+        Some(ZoneKind::Residential)
+    );
+    let registry = app.world().resource::<BuildingRegistry>();
+    assert!(registry.is_empty());
+    assert_eq!(
+        registry.allocator(),
+        game_shared::BuildingIdAllocator::default()
+    );
+}
+
+#[test]
+fn density_is_stored_and_changed_independently() {
+    use game_shared::ZoneDensity;
+
+    let zone_pos = TileCoord { x: 3, y: 3 };
+    let road_start = TileCoord { x: 2, y: 2 };
+    let road_end = TileCoord { x: 4, y: 2 };
+
+    let mut app = schedule_test_app(10.0, 100);
+
+    app.world_mut()
+        .resource_mut::<CommandQueue>()
+        .enqueue_road_segment(RoadSegmentRequested {
+            start: road_start,
+            end: road_end,
+            road_type: RoadType::Local,
+        });
+    app.update();
+
+    app.world_mut()
+        .resource_mut::<CommandQueue>()
+        .enqueue_build(BuildRequested {
+            position: zone_pos,
+            kind: BuildKind::Zone(ZoneKind::Residential, ZoneDensity::Low),
+        });
+    app.update();
+
+    let tile_low = app
+        .world()
+        .resource::<MapResource>()
+        .get(zone_pos)
+        .copied()
+        .expect("tile exists");
+    assert_eq!(tile_low.zone, ZoneKind::Residential);
+    assert_eq!(tile_low.density, ZoneDensity::Low);
+
+    app.world_mut()
+        .resource_mut::<CommandQueue>()
+        .enqueue_build(BuildRequested {
+            position: zone_pos,
+            kind: BuildKind::Zone(ZoneKind::Residential, ZoneDensity::High),
+        });
+    app.update();
+
+    let tile_high = app
+        .world()
+        .resource::<MapResource>()
+        .get(zone_pos)
+        .copied()
+        .expect("tile exists");
+    assert_eq!(tile_high.zone, ZoneKind::Residential);
+    assert_eq!(tile_high.density, ZoneDensity::High);
+
+    app.world_mut()
+        .resource_mut::<CommandQueue>()
+        .enqueue_build(BuildRequested {
+            position: zone_pos,
+            kind: BuildKind::Zone(ZoneKind::Residential, ZoneDensity::High),
+        });
+    app.update();
+
+    let tile_unchanged = app
+        .world()
+        .resource::<MapResource>()
+        .get(zone_pos)
+        .copied()
+        .expect("tile exists");
+    assert_eq!(tile_unchanged, tile_high);
+}
+
+#[test]
+fn create_and_demolish_building_commands_are_authoritative_and_atomic() {
+    use game_shared::{
+        BuildingId, CreateBuildingRequested, DemolishBuildingRequested, DemolitionApproval, LotId,
+        RemovalPolicy, ZoneDensity,
+    };
+
+    let mut app = schedule_test_app(10.0, 100);
+    let road_start = TileCoord { x: 2, y: 2 };
+    let road_end = TileCoord { x: 6, y: 2 };
+    let lot_pos = TileCoord { x: 4, y: 3 };
+    let lot = LotId::from_tile(lot_pos);
+
+    app.world_mut()
+        .resource_mut::<CommandQueue>()
+        .enqueue_create_building(CreateBuildingRequested { lot });
+    app.update();
+    assert!(app.world().resource::<BuildingRegistry>().is_empty());
+    assert_eq!(
+        app.world()
+            .resource::<BuildingRegistry>()
+            .allocator()
+            .next_id(),
+        1
+    );
+
+    {
+        let mut q = app.world_mut().resource_mut::<CommandQueue>();
+        q.enqueue_road_segment(RoadSegmentRequested {
+            start: road_start,
+            end: road_end,
+            road_type: RoadType::Local,
+        });
+        q.enqueue_build(BuildRequested {
+            position: lot_pos,
+            kind: BuildKind::Zone(ZoneKind::Residential, ZoneDensity::High),
+        });
+        q.enqueue_create_building(CreateBuildingRequested { lot });
+    }
+    app.update();
+
+    let created_id: BuildingId = {
+        let registry = app.world().resource::<BuildingRegistry>();
+        let record = registry.get(lot).expect("building created on valid lot");
+        assert_eq!(record.removal_policy, RemovalPolicy::RequireConfirmation);
+        assert_eq!(record.state.capacity, 24);
+        assert!(registry.has_consistent_indices());
+        record.id
+    };
+
+    let next_before = app
+        .world()
+        .resource::<BuildingRegistry>()
+        .allocator()
+        .next_id();
+    app.world_mut()
+        .resource_mut::<CommandQueue>()
+        .enqueue_create_building(CreateBuildingRequested { lot });
+    app.update();
+    assert_eq!(
+        app.world()
+            .resource::<BuildingRegistry>()
+            .allocator()
+            .next_id(),
+        next_before
+    );
+
+    app.world_mut()
+        .resource_mut::<CommandQueue>()
+        .enqueue_build(BuildRequested {
+            position: lot_pos,
+            kind: BuildKind::Clear,
+        });
+    app.update();
+    assert!(
+        app.world()
+            .resource::<BuildingRegistry>()
+            .find(created_id)
+            .is_some()
+    );
+
+    app.world_mut()
+        .resource_mut::<CommandQueue>()
+        .enqueue_build(BuildRequested {
+            position: TileCoord { x: 4, y: 2 },
+            kind: BuildKind::Remove,
+        });
+    app.update();
+    assert!(
+        app.world()
+            .resource::<BuildingRegistry>()
+            .find(created_id)
+            .is_some(),
+        "removing the adjacent road must not implicitly demolish the building"
+    );
+
+    app.world_mut()
+        .resource_mut::<CommandQueue>()
+        .enqueue_demolish_building(DemolishBuildingRequested {
+            id: created_id,
+            approval: DemolitionApproval::NotRequired,
+        });
+    app.update();
+    assert!(
+        app.world()
+            .resource::<BuildingRegistry>()
+            .find(created_id)
+            .is_some(),
+        "confirmation-required buildings must survive an unconfirmed demolition"
+    );
+
+    app.world_mut()
+        .resource_mut::<CommandQueue>()
+        .enqueue_demolish_building(DemolishBuildingRequested {
+            id: created_id,
+            approval: DemolitionApproval::Confirmed,
+        });
+    app.update();
+    {
+        let registry = app.world().resource::<BuildingRegistry>();
+        assert!(registry.is_empty());
+        assert!(registry.find(created_id).is_none());
+        assert!(registry.has_consistent_indices());
+    }
+
+    app.world_mut()
+        .resource_mut::<CommandQueue>()
+        .enqueue_demolish_building(DemolishBuildingRequested {
+            id: created_id,
+            approval: DemolitionApproval::Confirmed,
+        });
+    app.update();
+    assert!(app.world().resource::<BuildingRegistry>().is_empty());
+
+    assert_eq!(
+        app.world()
+            .resource::<OutputMessageCounts>()
+            .building_changed,
+        2
+    );
+}
+
+#[test]
+fn occupied_building_lot_rejects_rezone_and_clear_commands() {
+    use game_shared::{CreateBuildingRequested, LotId, ZoneDensity};
+
+    let mut app = schedule_test_app(10.0, 100);
+    let road_start = TileCoord { x: 2, y: 2 };
+    let road_end = TileCoord { x: 6, y: 2 };
+    let lot_pos = TileCoord { x: 4, y: 3 };
+    let lot = LotId::from_tile(lot_pos);
+
+    {
+        let mut queue = app.world_mut().resource_mut::<CommandQueue>();
+        queue.enqueue_road_segment(RoadSegmentRequested {
+            start: road_start,
+            end: road_end,
+            road_type: RoadType::Local,
+        });
+        queue.enqueue_build(BuildRequested {
+            position: lot_pos,
+            kind: BuildKind::Zone(ZoneKind::Residential, ZoneDensity::Low),
+        });
+        queue.enqueue_create_building(CreateBuildingRequested { lot });
+    }
+    app.update();
+
+    let (id, record, tile) = {
+        let registry = app.world().resource::<BuildingRegistry>();
+        let record = *registry.get(lot).expect("building created");
+        let tile = *app
+            .world()
+            .resource::<MapResource>()
+            .get(lot_pos)
+            .expect("tile exists");
+        (record.id, record, tile)
+    };
+
+    for kind in [
+        BuildKind::Zone(ZoneKind::Commercial, ZoneDensity::High),
+        BuildKind::Clear,
+        BuildKind::Remove,
+    ] {
+        app.world_mut()
+            .resource_mut::<CommandQueue>()
+            .enqueue_build(BuildRequested {
+                position: lot_pos,
+                kind,
+            });
+        app.update();
+        assert_eq!(
+            app.world().resource::<MapResource>().get(lot_pos),
+            Some(&tile)
+        );
+        assert_eq!(
+            app.world().resource::<BuildingRegistry>().find(id).copied(),
+            Some(record)
+        );
+        assert_eq!(
+            app.world().resource::<OutputMessageCounts>().last_rejection,
+            Some(BuildRejectionReason::LotOccupied(id))
+        );
+    }
+}
+
+#[test]
+fn immediate_building_policy_allows_unconfirmed_demolition() {
+    use game_shared::{
+        DemolishBuildingRequested, DemolitionApproval, LotId, RemovalPolicy, ZoneDensity,
+    };
+
+    let mut app = schedule_test_app(10.0, 100);
+    let road_start = TileCoord { x: 2, y: 2 };
+    let road_end = TileCoord { x: 6, y: 2 };
+    let lot_pos = TileCoord { x: 4, y: 3 };
+    let lot = LotId::from_tile(lot_pos);
+
+    {
+        let mut queue = app.world_mut().resource_mut::<CommandQueue>();
+        queue.enqueue_road_segment(RoadSegmentRequested {
+            start: road_start,
+            end: road_end,
+            road_type: RoadType::Local,
+        });
+        queue.enqueue_build(BuildRequested {
+            position: lot_pos,
+            kind: BuildKind::Zone(ZoneKind::Residential, ZoneDensity::Low),
+        });
+    }
+    app.update();
+
+    let id = {
+        let map = app.world().resource::<MapResource>().clone();
+        let roads = app.world().resource::<RoadGraph>().clone();
+        let mut registry = app.world_mut().resource_mut::<BuildingRegistry>();
+        registry
+            .insert_new_with_policy(
+                lot,
+                game_shared::BuildingState::for_zone(ZoneKind::Residential, ZoneDensity::Low)
+                    .unwrap(),
+                RemovalPolicy::Immediate,
+                &map,
+                &roads,
+            )
+            .unwrap()
+    };
+    assert_eq!(
+        app.world()
+            .resource::<BuildingRegistry>()
+            .find(id)
+            .unwrap()
+            .removal_policy,
+        RemovalPolicy::Immediate
+    );
+    app.world_mut()
+        .resource_mut::<CommandQueue>()
+        .enqueue_demolish_building(DemolishBuildingRequested {
+            id,
+            approval: DemolitionApproval::NotRequired,
+        });
+    app.update();
+    assert!(app.world().resource::<BuildingRegistry>().is_empty());
+}
+
+#[test]
+fn remove_kind_on_road_emits_road_graph_changed_and_works_across_negative_chunks() {
+    let mut app = App::new();
+    app.insert_resource(AppConfig::default());
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO));
+    app.init_resource::<OutputMessageCounts>();
+    app.add_plugins((TimePlugin, SimulationPlugin));
+    app.add_systems(Update, collect_output_messages);
+    app.update();
+    app.world_mut()
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+            100,
+        )));
+
+    app.world_mut()
+        .resource_mut::<CommandQueue>()
+        .enqueue_road_segment(RoadSegmentRequested {
+            start: TileCoord { x: -2, y: 0 },
+            end: TileCoord { x: 2, y: 0 },
+            road_type: RoadType::Local,
+        });
+    app.world_mut()
+        .resource_mut::<CommandQueue>()
+        .enqueue_build(BuildRequested {
+            position: TileCoord { x: -1, y: 1 },
+            kind: BuildKind::Zone(ZoneKind::Commercial, game_shared::ZoneDensity::Low),
+        });
+    app.update();
+
+    assert_eq!(app.world().resource::<RoadGraph>().node_count(), 5);
+    assert_eq!(
+        app.world()
+            .resource::<MapResource>()
+            .tile(TileCoord { x: -1, y: 1 })
+            .map(|t| t.zone),
+        Some(ZoneKind::Commercial)
+    );
+
+    let before_graph_msgs = app
+        .world()
+        .resource::<OutputMessageCounts>()
+        .road_graph_changed;
+    app.world_mut()
+        .resource_mut::<CommandQueue>()
+        .enqueue_build(BuildRequested {
+            position: TileCoord { x: 0, y: 0 },
+            kind: BuildKind::Remove,
+        });
+    app.update();
+
+    assert!(
+        app.world()
+            .resource::<OutputMessageCounts>()
+            .road_graph_changed
+            > before_graph_msgs,
+        "BuildKind::Remove on a road tile must emit RoadGraphChanged"
     );
 }
