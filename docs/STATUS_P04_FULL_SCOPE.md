@@ -3,10 +3,10 @@
 - Repository: `DoMinhHHung/bekartos-city`
 - Branch: `feat/p04-building-foundation`
 - PR: #3, open and unmerged
-- Validated code HEAD: `d643aa3ae2c4989c27fb5b5c50ac9d1d8be8632a`
-- Documentation follow-up HEAD: `55c5b6d0d013077f9cfa495885c06bd8ec896a66`
-- Original P04 remediation candidate `66c04ea544f82d3a8f928c8d837a74de744c2c12` is an ancestor of the current branch.
-- GitHub Actions [run #118](https://github.com/DoMinhHHung/bekartos-city/actions/runs/48753048881) validated the code HEAD; [run #120](https://github.com/DoMinhHHung/bekartos-city/actions/runs/48753959163) validated the documentation follow-up. Both completed successfully before this review remediation.
+- Latest source HEAD validated: `54c84f5863c0b3b8e8cdaa6f5e3dfb14dfc0e717`
+- GitHub Actions [run #193](https://github.com/DoMinhHHung/bekartos-city/actions/runs/48825203592) completed successfully on that exact source HEAD; all 8 jobs passed.
+- The current status-document refresh is documentation-only; no source code or lockfile changes follow the validated source HEAD.
+- PR #3 remains open and unmerged; final external review is still required.
 
 ## Implemented
 
@@ -17,7 +17,7 @@
 - Rejected creation leaves the registry and allocator unchanged.
 - Explicit `RemovalPolicy` is stored per record. Simulation assigns the safe default `RequireConfirmation`; client requests cannot choose policy.
 - Demolition rechecks existence and approval in simulation.
-- Simulation publishes a shared `BuildingSnapshot`; the client bootstraps/reconciles its ID-keyed read model from that snapshot and consumes change messages. Client source no longer references `BuildingRegistry`.
+- Simulation applies `BuildingChanged` events incrementally to a `BuildingSnapshot` indexed by `BuildingId`; full replacement advances a separate generation. The client bootstraps/reconciles only when that generation changes, then updates only affected IDs from the message stream. Client source cannot access `BuildingRegistry`.
 
 ### Remove Mode and demolition UI
 - `SelectedTool` is independent from Remove Mode. `R` toggles the mode without overwriting the selected construction tool.
@@ -43,7 +43,9 @@
 
 ## CI validation on exact HEAD
 
-<badge>PASS — GitHub Actions run #118</badge>
+<badge>PASS — GitHub Actions run #193</badge>
+
+Validated source HEAD: `54c84f5863c0b3b8e8cdaa6f5e3dfb14dfc0e717`
 
 - [x] Locked metadata and lockfile validation
 - [x] `cargo fmt --all -- --check`
