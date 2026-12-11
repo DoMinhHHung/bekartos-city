@@ -167,11 +167,10 @@ fn initialize_map(mut map: ResMut<MapResource>, config: Res<AppConfig>) {
 
 fn publish_building_snapshot(
     mut changes: MessageReader<BuildingChanged>,
-    registry: Res<BuildingRegistry>,
     mut snapshot: ResMut<BuildingSnapshot>,
 ) {
-    if changes.read().count() != 0 {
-        snapshot.replace(registry.iter().copied());
+    for change in changes.read().copied() {
+        snapshot.apply_change(change);
     }
 }
 

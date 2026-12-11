@@ -23,7 +23,7 @@ pub struct ClientBuildingEntry {
 pub struct ClientBuildingIndex {
     by_id: BTreeMap<BuildingId, ClientBuildingEntry>,
     by_lot: BTreeMap<LotId, BuildingId>,
-    snapshot_revision: Option<u64>,
+    snapshot_generation: Option<u64>,
     applied_residency_generation: Option<u64>,
 }
 
@@ -176,31 +176,25 @@ fn sync_building_visuals(
     existing_roots: Query<(Entity, &BuildingVisual)>,
 ) {
     let residency_changed = index.applied_residency_generation != Some(cache.residency_generation);
-    let mut dirty_ids: Vec<BuildingId> = Vec::new();
+    let mut dirty_ids = BTreeSet::<BuildingId>::new();
 
-    if index.snapshot_revision != Some(snapshot.revision) {
+    if index.snapshot_generation != Some(snapshot.generation) {
         let previous_ids: BTreeSet<BuildingId> = index.by_id.keys().copied().collect();
         index.by_id.clear();
         index.by_lot.clear();
 
-        for record in &snapshot.records {
-            index.apply_change(building_record_created(*record));
+        for record in snapshot.iter().copied() {
+            index.apply_change(building_record_created(record));
         }
 
         let current_ids: BTreeSet<BuildingId> = index.by_id.keys().copied().collect();
-        for id in previous_ids.union(&current_ids).copied() {
-            if !dirty_ids.contains(&id) {
-                dirty_ids.push(id);
-            }
-        }
-        index.snapshot_revision = Some(snapshot.revision);
+        dirty_ids.extend(previous_ids.union(&current_ids).copied());
+        index.snapshot_generation = Some(snapshot.generation);
     }
 
     for event in changes.read().copied() {
         index.apply_change(event);
-        if !dirty_ids.contains(&event.id) {
-            dirty_ids.push(event.id);
-        }
+        dirty_ids.insert(event.id);
     }
 
     if dirty_ids.is_empty() && !residency_changed {

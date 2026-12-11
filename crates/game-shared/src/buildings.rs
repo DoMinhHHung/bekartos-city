@@ -1,4 +1,7 @@
-use std::num::{NonZeroU8, NonZeroU32};
+use std::{
+    collections::BTreeMap,
+    num::{NonZeroU8, NonZeroU32},
+};
 
 use bevy_ecs::prelude::Resource;
 use serde::{Deserialize, Serialize};
@@ -188,14 +191,41 @@ pub struct BuildingRecord {
 
 #[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
 pub struct BuildingSnapshot {
-    pub records: Vec<BuildingRecord>,
+    pub records: BTreeMap<BuildingId, BuildingRecord>,
     pub revision: u64,
+    pub generation: u64,
 }
 
 impl BuildingSnapshot {
     pub fn replace(&mut self, records: impl IntoIterator<Item = BuildingRecord>) {
-        self.records = records.into_iter().collect();
+        self.records = records
+            .into_iter()
+            .map(|record| (record.id, record))
+            .collect();
         self.revision = self.revision.saturating_add(1);
+        self.generation = self.generation.saturating_add(1);
+    }
+
+    pub fn apply_change(&mut self, change: BuildingChanged) {
+        let changed = match change.kind {
+            BuildingChangeKind::Created | BuildingChangeKind::Updated => {
+                let record = BuildingRecord {
+                    id: change.id,
+                    lot: change.lot,
+                    state: change.state,
+                    removal_policy: change.removal_policy,
+                };
+                self.records.insert(change.id, record) != Some(record)
+            }
+            BuildingChangeKind::Removed => self.records.remove(&change.id).is_some(),
+        };
+        if changed {
+            self.revision = self.revision.saturating_add(1);
+        }
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &BuildingRecord> {
+        self.records.values()
     }
 }
 
@@ -389,6 +419,83 @@ mod tests {
         assert!(BuildingId::try_from(0).is_err());
         assert!(BuildingId::try_from(1).is_ok());
         assert!(BuildingIdAllocator::try_from(BuildingIdAllocatorRepr { next: 0 }).is_err());
+    }
+
+    #[test]
+    fn building_snapshot_applies_changes_incrementally_without_replacing_generation() {
+        use crate::TileCoord;
+
+        let id = BuildingId::new(1).expect("non-zero ID");
+        let lot = LotId::from_tile(TileCoord { x: 3, y: 4 });
+        let state = residential();
+        let mut snapshot = BuildingSnapshot::default();
+        let created = BuildingChanged {
+            id,
+            lot,
+            state,
+            removal_policy: RemovalPolicy::RequireConfirmation,
+            kind: BuildingChangeKind::Created,
+        };
+
+        snapshot.apply_change(created);
+        assert_eq!(snapshot.revision, 1);
+        assert_eq!(snapshot.generation, 0);
+        assert_eq!(
+            snapshot.records.get(&id),
+            Some(&BuildingRecord {
+                id,
+                lot,
+                state,
+                removal_policy: RemovalPolicy::RequireConfirmation,
+            })
+        );
+
+        let updated_state = BuildingState {
+            capacity: 12,
+            ..state
+        };
+        snapshot.apply_change(BuildingChanged {
+            state: updated_state,
+            kind: BuildingChangeKind::Updated,
+            ..created
+        });
+        assert_eq!(snapshot.revision, 2);
+        assert_eq!(snapshot.generation, 0);
+        assert_eq!(snapshot.records.get(&id).unwrap().state, updated_state);
+
+        snapshot.apply_change(BuildingChanged {
+            kind: BuildingChangeKind::Removed,
+            ..created
+        });
+        assert!(snapshot.records.is_empty());
+        assert_eq!(snapshot.revision, 3);
+        assert_eq!(snapshot.generation, 0);
+
+        snapshot.apply_change(BuildingChanged {
+            kind: BuildingChangeKind::Removed,
+            ..created
+        });
+        assert_eq!(snapshot.revision, 3, "removing a missing ID is a no-op");
+    }
+
+    #[test]
+    fn building_snapshot_replace_advances_generation_and_rebuilds_id_index() {
+        use crate::TileCoord;
+
+        let id = BuildingId::new(2).expect("non-zero ID");
+        let record = BuildingRecord {
+            id,
+            lot: LotId::from_tile(TileCoord { x: 1, y: -2 }),
+            state: residential(),
+            removal_policy: RemovalPolicy::Immediate,
+        };
+        let mut snapshot = BuildingSnapshot::default();
+        snapshot.replace([record]);
+
+        assert_eq!(snapshot.revision, 1);
+        assert_eq!(snapshot.generation, 1);
+        assert_eq!(snapshot.records.get(&id), Some(&record));
+        assert_eq!(snapshot.iter().copied().collect::<Vec<_>>(), vec![record]);
     }
 
     #[test]
