@@ -94,6 +94,7 @@ impl BuildingRegistry {
         self.buildings.get(lot)
     }
 
+    #[cfg(test)]
     pub fn iter(&self) -> impl Iterator<Item = &BuildingRecord> {
         self.buildings.values()
     }
