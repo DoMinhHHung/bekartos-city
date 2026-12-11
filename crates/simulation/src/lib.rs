@@ -546,7 +546,7 @@ fn apply_one_demolish_building(
     });
 }
 
-pub fn apply_road_segment(
+pub(crate) fn apply_road_segment(
     map: &mut MapResource,
     roads: &mut RoadGraph,
     budget: &mut CityBudget,
@@ -564,7 +564,11 @@ pub fn apply_road_segment(
     Ok((changes, cost))
 }
 
-pub fn apply_build_request(
+/// Applies a tile-level build request without consulting `BuildingRegistry`.
+///
+/// Crate-private on purpose: the occupied-lot guard for rezone/clear lives in
+/// `apply_one_build`, so callers outside the command queue would bypass it.
+pub(crate) fn apply_build_request(
     map: &mut MapResource,
     roads: &mut RoadGraph,
     request: BuildRequested,
