@@ -2,7 +2,7 @@
 
 - Status: Superseded by the P04 follow-on implementation milestones
 - Branch: feat/p04-building-foundation
-- Last reviewed: 2026-12-10
+- Last reviewed: 2026-12-12
 
 ## Original scope
 
@@ -13,7 +13,7 @@ T03 established manual Low/High density zoning, free camera navigation, and the 
 - ZoneDensity has Low and High values and is stored independently from ZoneKind.
 - BuildKind::Zone includes both zone kind and density.
 - Keyboard construction tools remain independent of Remove Mode.
-- Removing a zone resets zone and density according to the existing tile contract.
+- Removing a zone resets both zone and density to their defaults. A `ZoneKind::None` request is normalized to Low density.
 - Removing a road updates RoadGraph and affected neighbor/dirty-chunk state.
 - Clearing zones or roads does not implicitly remove a standing BuildingRecord.
 - WASD/arrow movement and middle-mouse pan follow the camera orientation; Q/E control yaw; mouse wheel zooms to the cursor's ground-plane hit.

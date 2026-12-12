@@ -1,9 +1,9 @@
 # P04-T04 to P04-T08: Building Runtime, Demolition, Sparse World, Streaming, and Camera3D
 
-- Status: Candidate changeset prepared; not pushed; validation pending
+- Status: Implemented on the active PR branch; current-HEAD CI evidence is tracked in `docs/STATUS_P04_FULL_SCOPE.md`.
 - Branch: feat/p04-building-foundation
 - PR: #3 (open, unmerged)
-- Implementation baseline: branch HEAD 0b76176f9c191632128b9158e8391fba43b0cd31; this milestone includes the pending follow-on changeset before the next push.
+- Baseline: use the live PR branch HEAD. Historical candidate SHA values in earlier copies of this milestone are obsolete; this document describes the implementation currently present on the branch.
 
 ## T04 — Building runtime and rendering
 
@@ -11,7 +11,7 @@
 - [x] Resolve current zone/density and derive the initial complete building state in simulation (Low capacity 8, High capacity 24).
 - [x] Validate lot, road frontage, zone-kind match, building state, and occupancy before allocating BuildingId.
 - [x] Keep monotonic IDs and one record per lot; maintain the ID-to-lot index.
-- [x] Add explicit update command; only a valid state change emits BuildingChanged::Updated. Same-state updates do not emit messages.
+- [ ] Define a trusted internal state-transition API after allowed transitions are specified. There is no `UpdateBuildingRequested` or public update command; `BuildingChangeKind::Updated` is a reserved event variant.
 - [x] Reject changing a building's kind in place so the record cannot diverge from the lot's original zone kind.
 - [x] Add ID-keyed client read model, registry bootstrap, root deduplication, and multi-part visual components.
 - [x] Despawn nonresident building roots and recreate them from the read model when their chunk becomes resident.
@@ -42,11 +42,11 @@
 
 ## T07 — Chunk streaming
 
-- [x] Calculate visible chunks using Camera3d viewport rays intersecting the ground plane.
+- [x] Calculate the ground footprint by intersecting the 12 edges of the 8-vertex near/far camera frustum with the ground plane; convert the footprint to chunks and clip against finite map bounds.
 - [x] Prioritize nearest chunks, add a padding ring, and throttle loads per frame.
 - [x] Enforce resident budget, allowing explicit operation pins to exceed it when necessary.
 - [x] Keep separate external, modal, and road-drag pins; one operation cannot remove another operation's pin.
-- [x] Unload unmodified chunk data and regenerate deterministically; retain modified chunk data.
+- [x] Unload render chunks whenever they leave the selected-visible set and are not operation-pinned, independent of the current resident count. Drop/regenerate unmodified authoritative chunk data; retain modified tile data in session memory while its render entities are unloaded.
 - [x] Use one render dirty source: `TileChanged`/`RoadGraphChanged` messages populate `ChunkRenderCache.dirty`; rebuild only dirty resident chunks.
 - [x] Despawn building visuals in nonresident chunks and recreate them by BuildingId when reloaded.
 - [x] Expose ChunkStreamingMetrics: resident/budget/stored/modified counts, queue, loads/unloads, dirty rebuilds, render mesh count, and estimated tile payload bytes.
@@ -64,8 +64,8 @@
 
 ## Cross-phase verification
 
-- [x] Add unit/integration tests for domain allocator/index invariants, create/reject atomicity, Immediate/RequireConfirmation policy, explicit demolition, update/no-op, negative chunk coordinates, deterministic terrain, road graph boundaries, budget selection, input transitions, and camera reset timing.
-- [ ] Run locked metadata, rustfmt, workspace check/test, Clippy, client/server builds, WASM build, and dependency audit on the exact pushed commit.
+- [x] Add unit/integration tests for domain allocator/index invariants, create/reject atomicity, occupied-lot guards, Immediate/RequireConfirmation policy, explicit demolition, negative chunk coordinates, deterministic terrain, road graph boundaries, budget selection, input suppression, camera/frustum visibility, and snapshot synchronization.
+- [ ] Run locked metadata, rustfmt, workspace check/test, Clippy, client/server builds, WASM build, and dependency audit on the latest source commit. CI evidence and its exact validated SHA are recorded in `docs/STATUS_P04_FULL_SCOPE.md`.
 - [ ] Perform native runtime verification on desktop and a mobile/touch target.
 
 ## Known limitations

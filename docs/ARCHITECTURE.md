@@ -144,7 +144,7 @@ Road geometry is currently an abstract centerline graph. Curves, lanes, geometri
 
 **Aggregate population.** Residents and jobs are aggregate counters on a building. There are no household, citizen, or workplace identities or entities in the MVP; they are deferred until first-class cohorts or agents are required.
 
-**Current lifecycle boundary.** Removing a zone or road never deletes a standing building. Frontage gates new development only; an existing record remains authoritative if its lot later loses frontage or zoning. Explicit demolition is the only removal path and is revalidated by simulation against `BuildingId` and the record's `RemovalPolicy` (ADR-0007). Automatic growth, occupancy progression, demolition animation, and save/load are not implemented.
+**Current lifecycle boundary.** Removing a road or losing road frontage does not delete an established building; frontage is required for new development, not for continued existence. A zone/density mutation or zone clear on an occupied lot is rejected with `LotOccupied`; the building must be explicitly demolished before its lot can be rezoned or cleared. Painting the exact same zone and density is a no-op, subject to validation order. Explicit demolition is the only building-removal path and is revalidated by simulation against `BuildingId` and the record's `RemovalPolicy` (ADR-0007). Automatic growth, occupancy progression, demolition animation, and save/load are not implemented.
 
 ## 7. Simulation time and determinism
 

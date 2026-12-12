@@ -18,7 +18,7 @@ The early prototype used a flat tile vector. P04 requires a world that can be ex
 - Unmodified chunks may be dropped from authoritative memory and regenerated. Chunks with modifications remain in memory for the current session. This is not disk persistence.
 - RoadGraph remains authoritative and coordinate-based. Road/frontage resolution does not depend on whether the related chunk is rendered.
 - Client rendering uses a separate ChunkRenderCache with visible-region selection, nearest-first queueing, load budget, resident budget, and independent operation pins. Render entities contain no authoritative tile state.
-- Dirty tile changes mark the changed tile's chunk and cardinal-neighbor chunks for local rebuild.
+- `TileChanged` marks only the chunk containing the changed tile. `RoadGraphChanged` also marks the chunks containing the changed road tile and its four cardinal neighbors, because a road topology change can alter adjacent intersection/frontage visuals.
 - ChunkStreamingMetrics reports resident/stored/modified chunk counts, queue depth, per-frame load/unload/rebuild counts, mesh entity count, and an estimate of allocated tile payload bytes only.
 
 ## Consequences

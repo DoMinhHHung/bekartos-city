@@ -94,7 +94,8 @@ Acceptance: profile metadata drives visible geometry and zoning/access behavior;
 
 - [x] Formalize ordered simulation system sets and tick input ordering.
 - [x] Add stable LotId and BuildingId and authoritative BuildingRegistry with monotonic allocation and lot/ID indexes.
-- [x] Add typed create/update/demolish commands, explicit removal policy/approval, BuildingChanged Created/Updated/Removed, and client ID-keyed building visuals.
+- [x] Add typed create/demolish commands, explicit removal policy/approval, BuildingChanged Created/Removed, and client ID-keyed building visuals.
+- [ ] Define and implement a trusted internal building-state transition API. `UpdateBuildingRequested` is not implemented; `BuildingChangeKind::Updated` remains a reserved event variant.
 - [x] Add the building domain model: capacity (Low = 8, High = 24), aggregate residents/jobs, integer construction progress, and invariants (automatic growth/construction progression remain out of scope).
 - [ ] Add aggregate R/C/I demand and growth rules.
 - [ ] Add seeded RNG with explicit seed ownership.
