@@ -4,8 +4,9 @@ use bevy_ecs::prelude::{Message, Resource};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    BuildingId, LotError, LotId, MapResource, RoadProfileCatalog, RoadProfileError, RoadProfileId,
-    TileChanged, TileCoord, ZoneDensity, ZoneKind,
+    BuildingId, BusLaneAllocation, LaneLayout, LotError, LotId, MapResource, RoadProfile,
+    RoadProfileCatalog, RoadProfileError, RoadProfileId, TileChanged, TileCoord, ZoneDensity,
+    ZoneKind,
 };
 
 /// Backward-compatible alias; new placement costs come from the selected profile.
@@ -77,6 +78,53 @@ impl RoadNode {
 pub struct RoadEdge {
     pub id: RoadEdgeId,
     pub profile_id: RoadProfileId,
+    pub profile_forward_from: RoadNodeId,
+}
+
+impl RoadEdge {
+    fn profile_direction_from(&self, from: RoadNodeId) -> Option<bool> {
+        if from == self.profile_forward_from {
+            Some(true)
+        } else if from == self.id.start || from == self.id.end {
+            Some(false)
+        } else {
+            None
+        }
+    }
+
+    pub fn lane_layout_from(
+        &self,
+        from: RoadNodeId,
+        profile: &RoadProfile,
+    ) -> Option<LaneLayout> {
+        if profile.id != self.profile_id {
+            return None;
+        }
+        match self.profile_direction_from(from)? {
+            true => Some(profile.lanes),
+            false => Some(LaneLayout {
+                forward: profile.lanes.reverse,
+                reverse: profile.lanes.forward,
+            }),
+        }
+    }
+
+    pub fn bus_lane_allocation_from(
+        &self,
+        from: RoadNodeId,
+        profile: &RoadProfile,
+    ) -> Option<BusLaneAllocation> {
+        if profile.id != self.profile_id {
+            return None;
+        }
+        match self.profile_direction_from(from)? {
+            true => Some(profile.bus_lanes),
+            false => Some(BusLaneAllocation {
+                forward: profile.bus_lanes.reverse,
+                reverse: profile.bus_lanes.forward,
+            }),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -99,6 +147,7 @@ pub enum RoadGraphError {
     ZoneOccupiesRoad,
     RoadTypeConflict,
     RoadProfileConflict,
+    RoadProfileDirectionConflict,
     UnknownRoadProfile(RoadProfileId),
     InvalidRoadProfile(RoadProfileError),
     AlreadyExists,
@@ -112,6 +161,7 @@ pub struct RoadSegmentPlan {
     path: Vec<RoadNodeId>,
     nodes_to_add: Vec<RoadNodeId>,
     edges_to_add: Vec<RoadEdgeId>,
+    edge_forward_from: BTreeMap<RoadEdgeId, RoadNodeId>,
     profile_id: RoadProfileId,
     cost_minor_units: i64,
 }
@@ -257,15 +307,26 @@ impl RoadGraph {
                 nodes_to_add.push(*id);
             }
         }
+        let directional_profile = profile.lanes.forward != profile.lanes.reverse
+            || profile.bus_lanes.forward != profile.bus_lanes.reverse;
         let mut edges_to_add = Vec::new();
+        let mut edge_forward_from = BTreeMap::new();
         for pair in path.windows(2) {
             let edge_id = RoadEdgeId::new(pair[0], pair[1]);
             match self.edges.get(&edge_id) {
                 Some(existing) if existing.profile_id != profile_id => {
                     return Err(RoadGraphError::RoadProfileConflict);
                 }
+                Some(existing)
+                    if directional_profile && existing.profile_forward_from != pair[0] =>
+                {
+                    return Err(RoadGraphError::RoadProfileDirectionConflict);
+                }
                 Some(_) => {}
-                None => edges_to_add.push(edge_id),
+                None => {
+                    edges_to_add.push(edge_id);
+                    edge_forward_from.insert(edge_id, pair[0]);
+                }
             }
         }
         if nodes_to_add.is_empty() && edges_to_add.is_empty() {
@@ -280,6 +341,7 @@ impl RoadGraph {
             path,
             nodes_to_add,
             edges_to_add,
+            edge_forward_from,
             profile_id,
             cost_minor_units,
         })
@@ -312,11 +374,16 @@ impl RoadGraph {
         }
 
         for edge_id in plan.edges_to_add {
+            let profile_forward_from = *plan
+                .edge_forward_from
+                .get(&edge_id)
+                .expect("every planned edge has a placement orientation");
             self.edges.insert(
                 edge_id,
                 RoadEdge {
                     id: edge_id,
                     profile_id: plan.profile_id,
+                    profile_forward_from,
                 },
             );
 
@@ -526,6 +593,8 @@ impl RoadGraph {
                 || !self.nodes.contains_key(&edge_id.start)
                 || !self.nodes.contains_key(&edge_id.end)
                 || !is_adjacent(edge_id.start.0, edge_id.end.0)
+                || (edge.profile_forward_from != edge_id.start
+                    && edge.profile_forward_from != edge_id.end)
                 || !self
                     .nodes
                     .get(&edge_id.start)
@@ -1221,6 +1290,54 @@ mod road_profile_integration_tests {
             graph.has_road_frontage(TileCoord { x: 5, y: 6 }),
             "the horizontal local road grants frontage on its north side"
         );
+    }
+
+    #[test]
+    fn directional_profiles_preserve_requested_orientation() {
+        let mut map = test_map();
+        let mut graph = RoadGraph::default();
+
+        for (profile_id, y) in [
+            (profile_ids::GRAVEL_ONE_WAY, 3),
+            (profile_ids::MEDIUM_ASYMMETRIC_3_1, 7),
+        ] {
+            let start = TileCoord { x: 9, y };
+            let end = TileCoord { x: 3, y };
+            let plan = graph
+                .plan_profile_segment(&map, start, end, profile_id)
+                .expect("directional profile should plan");
+            graph.apply_segment(&mut map, plan);
+
+            let profile = RoadProfileCatalog::builtin().get(profile_id).unwrap();
+            for edge in graph.edges().filter(|edge| edge.profile_id == profile_id) {
+                assert_eq!(
+                    edge.lane_layout_from(edge.profile_forward_from, profile),
+                    Some(profile.lanes)
+                );
+                assert_eq!(
+                    edge.bus_lane_allocation_from(edge.profile_forward_from, profile),
+                    Some(profile.bus_lanes)
+                );
+
+                let reverse_from = if edge.profile_forward_from == edge.id.start {
+                    edge.id.end
+                } else {
+                    edge.id.start
+                };
+                let reverse_layout = edge.lane_layout_from(reverse_from, profile).unwrap();
+                assert_eq!(reverse_layout.forward, profile.lanes.reverse);
+                assert_eq!(reverse_layout.reverse, profile.lanes.forward);
+            }
+
+            if profile_id == profile_ids::GRAVEL_ONE_WAY {
+                assert_eq!(
+                    graph.plan_profile_segment(&map, end, start, profile_id),
+                    Err(RoadGraphError::RoadProfileDirectionConflict)
+                );
+            }
+        }
+
+        assert!(graph.is_valid_for_map(&map));
     }
 
     #[test]
