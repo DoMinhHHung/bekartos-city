@@ -8,7 +8,8 @@ use bevy::{
 use game_shared::{
     BuildKind, BuildRequested, BuildingId, BuildingKind, CityBudget, CreateBuildingRequested,
     DemolishBuildingRequested, DemolitionApproval, LotId, MapResource, RemovalPolicy, RoadGraph,
-    RoadSegmentRequested, RoadType, TileCoord, ZoneDensity, ZoneKind, build_request_changes_zone,
+    RoadSegmentRequested, RoadType, TileCoord, TileData, ZoneDensity, ZoneKind,
+    build_request_changes_zone,
 };
 use simulation::CommandQueue;
 
