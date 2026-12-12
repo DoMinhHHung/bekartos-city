@@ -11,11 +11,11 @@ use bevy_ecs::{
 use bevy_time::{Fixed, Time};
 use game_shared::{
     AppConfig, BuildAction, BuildKind, BuildOutcome, BuildOutcomeStatus, BuildRejectionReason,
-    BuildRequested, build_request_changes_zone, BuildingChangeKind, BuildingChanged, BuildingIdError, BuildingSnapshot,
+    BuildRequested, BuildingChangeKind, BuildingChanged, BuildingIdError, BuildingSnapshot,
     BuildingState, CityBudget, CreateBuildingRequested, DemolishBuildingRequested,
     DemolitionApproval, LotError, LotId, MapResource, RemovalPolicy, RoadGraph, RoadGraphChanged,
     RoadGraphError, RoadSegmentRemovalRequested, RoadSegmentRequested, TileChanged, TileCoord,
-    TimeResource,
+    TimeResource, build_request_changes_zone,
 };
 
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -604,9 +604,7 @@ pub(crate) fn apply_build_request(
                     .remove_road_tile(map, request.position)
                     .map_err(BuildRejectionReason::RoadGraph);
             }
-            if before.zone == Default::default()
-                && before.density == game_shared::ZoneDensity::Low
-            {
+            if before.zone == Default::default() && before.density == game_shared::ZoneDensity::Low {
                 return Ok(Vec::new());
             }
             let mut tile = map

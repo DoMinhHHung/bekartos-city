@@ -841,8 +841,7 @@ pub fn build_request_changes_zone(tile: TileData, kind: BuildKind) -> bool {
             tile.zone != zone || tile.density != density
         }
         BuildKind::Clear | BuildKind::Remove => {
-            !tile.has_road
-                && (tile.zone != ZoneKind::None || tile.density != ZoneDensity::Low)
+            !tile.has_road && (tile.zone != ZoneKind::None || tile.density != ZoneDensity::Low)
         }
         BuildKind::Road => false,
     }

@@ -13,8 +13,7 @@ use super::{
         ClientBuildingIndex,
     },
     camera::{
-        CAMERA_FAR, CAMERA_NEAR, CameraUpdateSet, CityCamera, ray_to_ground_xz,
-        tile_to_ground_xz,
+        CAMERA_FAR, CAMERA_NEAR, CameraUpdateSet, CityCamera, ray_to_ground_xz, tile_to_ground_xz,
     },
     input::InputUpdateSet,
 };
@@ -424,10 +423,10 @@ mod chunk_budget_tests {
 
 #[cfg(test)]
 mod visible_chunk_tests {
-    use super::*;
     use super::super::camera::{
-        CAMERA_ORBIT_DISTANCE, CAMERA_NEAR, CameraRigState, DEFAULT_CAMERA_YAW_RAD,
+        CAMERA_NEAR, CAMERA_ORBIT_DISTANCE, CameraRigState, DEFAULT_CAMERA_YAW_RAD,
     };
+    use super::*;
 
     fn vertical_frustum(
         minimum_x: f32,
@@ -493,12 +492,21 @@ mod visible_chunk_tests {
     fn finite_map_is_clipped_as_a_region_not_by_its_viewport_corners() {
         let map = MapResource::new(64, 64, 16.0);
         let (near, far) = vertical_frustum(-640.0, 640.0, -640.0, 640.0);
-        for (x, y) in [(-640.0, -640.0), (640.0, -640.0), (-640.0, 640.0), (640.0, 640.0)] {
+        for (x, y) in [
+            (-640.0, -640.0),
+            (640.0, -640.0),
+            (-640.0, 640.0),
+            (640.0, 640.0),
+        ] {
             assert_eq!(map.world_to_tile(Vec2::new(x, y)), None);
         }
         let visible = visible_chunks_from_frustum(near, far, &map, 0);
         assert_eq!(visible.len(), 16);
-        assert!(map.chunk_coords().iter().all(|chunk| visible.contains(chunk)));
+        assert!(
+            map.chunk_coords()
+                .iter()
+                .all(|chunk| visible.contains(chunk))
+        );
     }
 
     #[test]
@@ -515,8 +523,12 @@ mod visible_chunk_tests {
     #[test]
     fn frustum_without_a_ground_intersection_returns_no_chunks() {
         let map = MapResource::from_config(&game_shared::AppConfig::default());
-        let near = [Vec3::new(-2.0, 10.0, -2.0), Vec3::new(2.0, 10.0, -2.0),
-            Vec3::new(-2.0, 10.0, 2.0), Vec3::new(2.0, 10.0, 2.0)];
+        let near = [
+            Vec3::new(-2.0, 10.0, -2.0),
+            Vec3::new(2.0, 10.0, -2.0),
+            Vec3::new(-2.0, 10.0, 2.0),
+            Vec3::new(2.0, 10.0, 2.0),
+        ];
         let far = near.map(|point| point + Vec3::Y * 100.0);
         assert!(visible_chunks_from_frustum(near, far, &map, 1).is_empty());
     }
@@ -668,20 +680,25 @@ fn cached_material(
         .clone()
 }
 
-fn ground_plane_frustum_intersections(
-    near: [Vec3; 4],
-    far: [Vec3; 4],
-) -> Vec<Vec3> {
+fn ground_plane_frustum_intersections(near: [Vec3; 4], far: [Vec3; 4]) -> Vec<Vec3> {
     const EDGES: [(usize, usize); 12] = [
-        (0, 1), (1, 3), (3, 2), (2, 0),
-        (4, 5), (5, 7), (7, 6), (6, 4),
-        (0, 4), (1, 5), (2, 6), (3, 7),
+        (0, 1),
+        (1, 3),
+        (3, 2),
+        (2, 0),
+        (4, 5),
+        (5, 7),
+        (7, 6),
+        (6, 4),
+        (0, 4),
+        (1, 5),
+        (2, 6),
+        (3, 7),
     ];
     const PLANE_EPSILON: f32 = 1e-4;
 
     let vertices = [
-        near[0], near[1], near[2], near[3],
-        far[0], far[1], far[2], far[3],
+        near[0], near[1], near[2], near[3], far[0], far[1], far[2], far[3],
     ];
     let mut intersections = Vec::with_capacity(8);
     for (start, end) in EDGES {
@@ -776,8 +793,7 @@ pub fn calculate_visible_chunks(
             return Vec::new();
         };
         near[index] = ray.origin;
-        far[index] = ray.origin
-            + ray.direction.as_vec3() * (CAMERA_FAR - CAMERA_NEAR);
+        far[index] = ray.origin + ray.direction.as_vec3() * (CAMERA_FAR - CAMERA_NEAR);
     }
     visible_chunks_from_frustum(near, far, map, padding)
 }
@@ -926,11 +942,13 @@ fn sync_remove_hover_visual(
     let residency_changed = *last_residency_generation != Some(cache.residency_generation);
     *last_residency_generation = Some(cache.residency_generation);
     let building_visual_missing = match presentation.hover_target {
-        Some(RemoveTarget::Building(id)) if presentation.active => building_index
-            .get(id)
-            .and_then(|entry| map.chunk_of(entry.lot.tile()))
-            .is_some_and(|chunk| cache.resident.contains_key(&chunk))
-            && !buildings.iter().any(|visual| visual.id == id),
+        Some(RemoveTarget::Building(id)) if presentation.active => {
+            building_index
+                .get(id)
+                .and_then(|entry| map.chunk_of(entry.lot.tile()))
+                .is_some_and(|chunk| cache.resident.contains_key(&chunk))
+                && !buildings.iter().any(|visual| visual.id == id)
+        }
         _ => false,
     };
     if !presentation.is_changed() && !residency_changed && !building_visual_missing {

@@ -16,8 +16,8 @@ use simulation::CommandQueue;
 use super::{
     buildings::ClientBuildingIndex,
     camera::{
-        CameraRigState, CameraUpdateSet, CameraZoomFrameSuppression, CityCamera,
-        screen_to_tile_3d, tile_to_ground_xz,
+        CameraRigState, CameraUpdateSet, CameraZoomFrameSuppression, CityCamera, screen_to_tile_3d,
+        tile_to_ground_xz,
     },
     map::{ChunkRenderCache, MapUpdateSet, RemovePresentationState, RemoveTarget},
 };
@@ -77,8 +77,7 @@ impl WorldInputGate {
     }
 
     fn begin_frame(&mut self, zoom_changed: bool) {
-        self.suppress_world_actions =
-            std::mem::take(&mut self.suppress_next) || zoom_changed;
+        self.suppress_world_actions = std::mem::take(&mut self.suppress_next) || zoom_changed;
     }
 }
 
@@ -913,13 +912,11 @@ fn update_placement_preview(
             let occupied_lot_change = buildings.id_at_lot(lot).is_some()
                 && build_request_changes_zone(tile, BuildKind::Clear);
             (
-                (tile.has_road
-                    || tile.zone != ZoneKind::None
-                    || tile.density != ZoneDensity::Low)
+                (tile.has_road || tile.zone != ZoneKind::None || tile.density != ZoneDensity::Low)
                     && !occupied_lot_change,
                 Color::srgba(0.85, 0.85, 0.88, 0.32),
             )
-        },
+        }
         BuildTool::Road => (false, Color::srgba(0.0, 0.0, 0.0, 0.0)),
     };
 
@@ -973,15 +970,12 @@ mod tests {
             tile,
             BuildKind::Zone(ZoneKind::Residential, ZoneDensity::Low)
         ));
-        assert!(preview_zone_change(
+        assert!(build_request_changes_zone(
             tile,
             BuildKind::Zone(ZoneKind::Commercial, ZoneDensity::High)
         ));
-        assert!(preview_zone_change(tile, BuildKind::Clear));
-        assert!(!preview_zone_change(
-            TileData::default(),
-            BuildKind::Clear
-        ));
+        assert!(build_request_changes_zone(tile, BuildKind::Clear));
+        assert!(!build_request_changes_zone(TileData::default(), BuildKind::Clear));
     }
 
     #[test]
