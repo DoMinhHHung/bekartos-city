@@ -248,11 +248,7 @@ impl RoadGraph {
         })
     }
 
-    fn node_grants_zoning_frontage(
-        &self,
-        node_id: RoadNodeId,
-        frontage_axis: RoadAxis,
-    ) -> bool {
+    fn node_grants_zoning_frontage(&self, node_id: RoadNodeId, frontage_axis: RoadAxis) -> bool {
         let catalog = RoadProfileCatalog::builtin();
         self.nodes.get(&node_id).is_some_and(|node| {
             node.connected_edges.iter().any(|edge_id| {

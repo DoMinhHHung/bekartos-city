@@ -220,10 +220,9 @@ mod tests {
 
     fn cardinal_extension(cardinal: TileCoord) -> TileCoord {
         match (cardinal.x - 4, cardinal.y - 4) {
-            (-1, 0) => tile(cardinal.x - 1, cardinal.y),
-            (1, 0) => tile(cardinal.x + 1, cardinal.y),
-            (0, -1) => tile(cardinal.x, cardinal.y - 1),
-            _ => tile(cardinal.x, cardinal.y + 1),
+            (-1, 0) | (1, 0) => tile(cardinal.x, cardinal.y + 1),
+            (0, -1) | (0, 1) => tile(cardinal.x + 1, cardinal.y),
+            _ => unreachable!("cardinal neighbor must be one tile from lot"),
         }
     }
 
