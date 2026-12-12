@@ -927,6 +927,7 @@ fn apply_presentation_color<'a>(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn sync_remove_hover_visual(
     mut commands: Commands,
     presentation: Res<RemovePresentationState>,
