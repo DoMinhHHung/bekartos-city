@@ -172,7 +172,6 @@ pub enum RoadGraphError {
     NonOrthogonalSegment,
     OutOfBounds,
     ZoneOccupiesRoad,
-    RoadTypeConflict,
     RoadProfileConflict,
     RoadProfileDirectionConflict,
     UnknownRoadProfile(RoadProfileId),
@@ -187,8 +186,7 @@ pub enum RoadGraphError {
 pub struct RoadSegmentPlan {
     path: Vec<RoadNodeId>,
     nodes_to_add: Vec<RoadNodeId>,
-    edges_to_add: Vec<RoadEdgeId>,
-    edge_forward_from: BTreeMap<RoadEdgeId, RoadNodeId>,
+    edges_to_add: Vec<(RoadEdgeId, RoadNodeId)>,
     profile_id: RoadProfileId,
     cost_minor_units: i64,
 }
@@ -236,7 +234,16 @@ impl RoadGraph {
         self.nodes.contains_key(&RoadNodeId(position))
     }
 
+    /// Compatibility wrapper retaining the Residential frontage policy.
     pub fn has_road_frontage(&self, position: TileCoord) -> bool {
+        self.has_road_frontage_for(position, ZoneKind::Residential)
+    }
+
+    /// Frontage is granted by a side-aligned road edge, not by a segment end cap.
+    pub fn has_road_frontage_for(&self, position: TileCoord, zone: ZoneKind) -> bool {
+        if zone == ZoneKind::None {
+            return false;
+        }
         let neighbors = [
             (
                 position
@@ -270,12 +277,17 @@ impl RoadGraph {
 
         neighbors.into_iter().any(|(neighbor, frontage_axis)| {
             neighbor.is_some_and(|position| {
-                self.node_grants_zoning_frontage(RoadNodeId(position), frontage_axis)
+                self.node_grants_zoning_frontage(RoadNodeId(position), frontage_axis, zone)
             })
         })
     }
 
-    fn node_grants_zoning_frontage(&self, node_id: RoadNodeId, frontage_axis: RoadAxis) -> bool {
+    fn node_grants_zoning_frontage(
+        &self,
+        node_id: RoadNodeId,
+        frontage_axis: RoadAxis,
+        zone: ZoneKind,
+    ) -> bool {
         let catalog = RoadProfileCatalog::builtin();
         self.nodes.get(&node_id).is_some_and(|node| {
             node.connected_edges.iter().any(|edge_id| {
@@ -284,12 +296,26 @@ impl RoadGraph {
                 } else {
                     RoadAxis::Horizontal
                 };
-                edge_axis == frontage_axis
-                    && self
-                        .edges
-                        .get(edge_id)
-                        .and_then(|edge| catalog.get(edge.profile_id))
-                        .is_some_and(|profile| profile.access.grants_zoning_frontage)
+                if edge_axis != frontage_axis {
+                    return false;
+                }
+                self.edges
+                    .get(edge_id)
+                    .and_then(|edge| catalog.get(edge.profile_id))
+                    .is_some_and(|profile| {
+                        let access = profile.access;
+                        access.grants_zoning_frontage
+                            && match zone {
+                                ZoneKind::None => false,
+                                ZoneKind::Residential => true,
+                                ZoneKind::Commercial => {
+                                    access.allows_delivery || access.allows_private_vehicles
+                                }
+                                ZoneKind::Industrial => {
+                                    access.allows_delivery && access.allows_service
+                                }
+                            }
+                    })
             })
         })
     }
@@ -313,6 +339,8 @@ impl RoadGraph {
         end: TileCoord,
         profile_id: RoadProfileId,
     ) -> Result<RoadSegmentPlan, RoadGraphError> {
+        RoadProfileCatalog::ensure_builtin_valid()
+            .map_err(RoadGraphError::InvalidRoadProfile)?;
         let profile = RoadProfileCatalog::builtin()
             .get(profile_id)
             .ok_or(RoadGraphError::UnknownRoadProfile(profile_id))?;
@@ -341,7 +369,6 @@ impl RoadGraph {
             || profile.bus_lanes.forward != profile.bus_lanes.reverse
             || directional_cross_section;
         let mut edges_to_add = Vec::new();
-        let mut edge_forward_from = BTreeMap::new();
         for pair in path.windows(2) {
             let edge_id = RoadEdgeId::new(pair[0], pair[1]);
             match self.edges.get(&edge_id) {
@@ -355,8 +382,12 @@ impl RoadGraph {
                 }
                 Some(_) => {}
                 None => {
-                    edges_to_add.push(edge_id);
-                    edge_forward_from.insert(edge_id, pair[0]);
+                    let profile_forward_from = if directional_profile {
+                        pair[0]
+                    } else {
+                        edge_id.start
+                    };
+                    edges_to_add.push((edge_id, profile_forward_from));
                 }
             }
         }
@@ -372,7 +403,6 @@ impl RoadGraph {
             path,
             nodes_to_add,
             edges_to_add,
-            edge_forward_from,
             profile_id,
             cost_minor_units,
         })
@@ -404,11 +434,7 @@ impl RoadGraph {
             }
         }
 
-        for edge_id in plan.edges_to_add {
-            let profile_forward_from = *plan
-                .edge_forward_from
-                .get(&edge_id)
-                .expect("every planned edge has a placement orientation");
+        for (edge_id, profile_forward_from) in plan.edges_to_add {
             self.edges.insert(
                 edge_id,
                 RoadEdge {
@@ -599,6 +625,9 @@ impl RoadGraph {
     }
 
     pub fn is_valid_for_map(&self, map: &MapResource) -> bool {
+        if RoadProfileCatalog::ensure_builtin_valid().is_err() {
+            return false;
+        }
         let catalog = RoadProfileCatalog::builtin();
         for (id, node) in &self.nodes {
             if node.id != *id
@@ -616,10 +645,7 @@ impl RoadGraph {
             }
         }
         for (edge_id, edge) in &self.edges {
-            let Some(profile) = catalog.get(edge.profile_id) else {
-                return false;
-            };
-            if profile.validate().is_err()
+            if catalog.get(edge.profile_id).is_none()
                 || edge.id != *edge_id
                 || !self.nodes.contains_key(&edge_id.start)
                 || !self.nodes.contains_key(&edge_id.end)
@@ -1404,6 +1430,7 @@ mod road_profile_integration_tests {
 
             if profile_id == profile_ids::GRAVEL_ONE_WAY
                 || profile_id == profile_ids::SMALL_PARKING_STREET
+                || profile_id == profile_ids::MEDIUM_ASYMMETRIC_3_1
             {
                 assert_eq!(
                     graph.plan_profile_segment(&map, end, start, profile_id),
@@ -1413,6 +1440,98 @@ mod road_profile_integration_tests {
         }
 
         assert!(graph.is_valid_for_map(&map));
+    }
+
+    #[test]
+    fn frontage_is_granted_by_the_side_of_a_road_not_its_endpoints() {
+        let mut map = test_map();
+        let mut graph = RoadGraph::default();
+        let plan = graph
+            .plan_profile_segment(
+                &map,
+                TileCoord { x: 2, y: 4 },
+                TileCoord { x: 6, y: 4 },
+                profile_ids::SMALL_TWO_LANE_TWO_WAY,
+            )
+            .unwrap();
+        graph.apply_segment(&mut map, plan);
+        for endpoint in [TileCoord { x: 1, y: 4 }, TileCoord { x: 7, y: 4 }] {
+            assert!(!graph.has_road_frontage(endpoint), "endpoint {endpoint:?}");
+        }
+        for side in [TileCoord { x: 4, y: 3 }, TileCoord { x: 4, y: 5 }] {
+            assert!(graph.has_road_frontage(side), "side {side:?}");
+        }
+    }
+
+    #[test]
+    fn frontage_works_on_both_axes_of_an_l_junction() {
+        let mut map = test_map();
+        let mut graph = RoadGraph::default();
+        let horizontal = graph
+            .plan_profile_segment(
+                &map,
+                TileCoord { x: 2, y: 4 },
+                TileCoord { x: 4, y: 4 },
+                profile_ids::SMALL_TWO_LANE_TWO_WAY,
+            )
+            .unwrap();
+        graph.apply_segment(&mut map, horizontal);
+        let vertical = graph
+            .plan_profile_segment(
+                &map,
+                TileCoord { x: 4, y: 2 },
+                TileCoord { x: 4, y: 4 },
+                profile_ids::SMALL_TWO_LANE_TWO_WAY,
+            )
+            .unwrap();
+        graph.apply_segment(&mut map, vertical);
+        assert!(graph.has_road_frontage(TileCoord { x: 3, y: 3 }));
+        assert!(graph.has_road_frontage(TileCoord { x: 5, y: 3 }));
+    }
+
+    #[test]
+    fn pedestrian_path_frontage_is_residential_only() {
+        let mut map = test_map();
+        let mut graph = RoadGraph::default();
+        let plan = graph
+            .plan_profile_segment(
+                &map,
+                TileCoord { x: 2, y: 4 },
+                TileCoord { x: 6, y: 4 },
+                profile_ids::PEDESTRIAN_PATH,
+            )
+            .unwrap();
+        graph.apply_segment(&mut map, plan);
+        let lot = TileCoord { x: 4, y: 3 };
+        assert!(graph.has_road_frontage_for(lot, ZoneKind::Residential));
+        assert!(!graph.has_road_frontage_for(lot, ZoneKind::Commercial));
+        assert!(!graph.has_road_frontage_for(lot, ZoneKind::Industrial));
+    }
+
+    #[test]
+    fn mixed_profile_intersection_only_grants_frontage_on_the_matching_road_axis() {
+        let mut map = test_map();
+        let mut graph = RoadGraph::default();
+        let local = graph
+            .plan_profile_segment(
+                &map,
+                TileCoord { x: 1, y: 5 },
+                TileCoord { x: 9, y: 5 },
+                profile_ids::SMALL_TWO_LANE_TWO_WAY,
+            )
+            .unwrap();
+        graph.apply_segment(&mut map, local);
+        let highway = graph
+            .plan_profile_segment(
+                &map,
+                TileCoord { x: 5, y: 1 },
+                TileCoord { x: 5, y: 9 },
+                profile_ids::HIGHWAY_TWO_LANE,
+            )
+            .unwrap();
+        graph.apply_segment(&mut map, highway);
+        assert!(!graph.has_road_frontage(TileCoord { x: 6, y: 5 }));
+        assert!(graph.has_road_frontage(TileCoord { x: 5, y: 6 }));
     }
 
     #[test]
@@ -1446,6 +1565,59 @@ mod road_profile_integration_tests {
             Err(RoadGraphError::RoadProfileConflict)
         );
         assert!(graph.is_valid_for_map(&map));
+    }
+
+    #[test]
+    fn symmetric_profiles_have_canonical_orientation_independent_of_draw_direction() {
+        let mut forward_map = test_map();
+        let mut reverse_map = test_map();
+        let mut forward_graph = RoadGraph::default();
+        let mut reverse_graph = RoadGraph::default();
+        let forward_plan = forward_graph
+            .plan_profile_segment(
+                &forward_map,
+                TileCoord { x: 2, y: 3 },
+                TileCoord { x: 7, y: 3 },
+                profile_ids::SMALL_TWO_LANE_TWO_WAY,
+            )
+            .unwrap();
+        let reverse_plan = reverse_graph
+            .plan_profile_segment(
+                &reverse_map,
+                TileCoord { x: 7, y: 3 },
+                TileCoord { x: 2, y: 3 },
+                profile_ids::SMALL_TWO_LANE_TWO_WAY,
+            )
+            .unwrap();
+        forward_graph.apply_segment(&mut forward_map, forward_plan);
+        reverse_graph.apply_segment(&mut reverse_map, reverse_plan);
+        assert_eq!(forward_graph, reverse_graph);
+        assert_eq!(forward_map, reverse_map);
+    }
+
+    #[test]
+    fn edge_direction_accessors_reject_non_endpoint_nodes() {
+        let mut map = test_map();
+        let mut graph = RoadGraph::default();
+        let start = TileCoord { x: 2, y: 2 };
+        let end = TileCoord { x: 4, y: 2 };
+        let plan = graph
+            .plan_profile_segment(&map, start, end, profile_ids::SMALL_TWO_LANE_TWO_WAY)
+            .unwrap();
+        graph.apply_segment(&mut map, plan);
+        let edge = graph
+            .edge(RoadEdgeId::new(
+                RoadNodeId(start),
+                RoadNodeId(TileCoord { x: 3, y: 2 }),
+            ))
+            .unwrap();
+        let profile = RoadProfileCatalog::builtin()
+            .get(profile_ids::SMALL_TWO_LANE_TWO_WAY)
+            .unwrap();
+        let unrelated = RoadNodeId(TileCoord { x: 9, y: 9 });
+        assert_eq!(edge.lane_layout_from(unrelated, profile), None);
+        assert_eq!(edge.bus_lane_allocation_from(unrelated, profile), None);
+        assert_eq!(edge.cross_section_from(unrelated, profile), None);
     }
 
     #[test]

@@ -895,7 +895,7 @@ fn update_placement_preview(
                 BuildKind::Zone(kind, density),
             );
             let valid = !tile.has_road
-                && (kind == ZoneKind::None || roads.has_road_frontage(position))
+                && (kind == ZoneKind::None || roads.has_road_frontage_for(position, kind))
                 && !occupied_lot_change;
             let color = match (kind, density) {
                 (ZoneKind::Residential, ZoneDensity::Low) => Color::srgba(0.18, 0.78, 0.34, 0.34),

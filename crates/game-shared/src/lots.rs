@@ -37,6 +37,10 @@ impl LotId {
         roads.has_road_frontage(self.0)
     }
 
+    pub fn has_road_frontage_for(self, roads: &RoadGraph, zone: ZoneKind) -> bool {
+        roads.has_road_frontage_for(self.0, zone)
+    }
+
     pub fn developable_zone(
         self,
         map: &MapResource,
@@ -46,7 +50,7 @@ impl LotId {
             return Err(LotError::RoadOccupied);
         }
         let zone = self.zone(map)?;
-        if !self.has_road_frontage(roads) {
+        if !self.has_road_frontage_for(roads, zone) {
             return Err(LotError::NoRoadFrontage);
         }
         Ok(zone)
