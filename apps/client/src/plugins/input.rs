@@ -14,7 +14,10 @@ use simulation::CommandQueue;
 
 use super::{
     buildings::ClientBuildingIndex,
-    camera::{CameraRigState, CameraUpdateSet, CityCamera, screen_to_tile_3d, tile_to_ground_xz},
+    camera::{
+        CameraRigState, CameraUpdateSet, CameraZoomFrameSuppression, CityCamera,
+        screen_to_tile_3d, tile_to_ground_xz,
+    },
     map::{ChunkRenderCache, MapUpdateSet, RemovePresentationState, RemoveTarget},
 };
 
@@ -64,6 +67,18 @@ struct RoadDragStart(Option<TileCoord>);
 #[derive(Resource, Default)]
 struct WorldInputGate {
     suppress_world_actions: bool,
+    suppress_next: bool,
+}
+
+impl WorldInputGate {
+    fn suppress_next_world_action(&mut self) {
+        self.suppress_next = true;
+    }
+
+    fn begin_frame(&mut self, zoom_changed: bool) {
+        self.suppress_world_actions =
+            std::mem::take(&mut self.suppress_next) || zoom_changed;
+    }
 }
 
 #[derive(Resource, Default)]
@@ -142,6 +157,7 @@ impl Plugin for InputPlugin {
             .init_resource::<PendingDemolitionDialog>()
             .init_resource::<RoadDragStart>()
             .init_resource::<WorldInputGate>()
+            .init_resource::<CameraZoomFrameSuppression>()
             .init_resource::<ModalChunkProtection>()
             .add_systems(Startup, (spawn_road_preview, spawn_placement_preview))
             .add_systems(
@@ -205,8 +221,11 @@ fn spawn_placement_preview(
     ));
 }
 
-fn reset_world_input_gate(mut gate: ResMut<WorldInputGate>) {
-    gate.suppress_world_actions = false;
+fn reset_world_input_gate(
+    mut gate: ResMut<WorldInputGate>,
+    mut zoom_suppression: ResMut<CameraZoomFrameSuppression>,
+) {
+    gate.begin_frame(std::mem::take(&mut zoom_suppression.suppress_world_actions));
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -519,9 +538,11 @@ fn sync_demolition_modal_ui(
 fn confirm_demolition(
     _activate: On<Activate>,
     mut dialog: ResMut<PendingDemolitionDialog>,
+    mut gate: ResMut<WorldInputGate>,
     buildings: Res<ClientBuildingIndex>,
     mut queue: ResMut<CommandQueue>,
 ) {
+    gate.suppress_next_world_action();
     let Some(pending) = dialog.pending else {
         return;
     };
@@ -537,7 +558,12 @@ fn confirm_demolition(
     dialog.pending = None;
 }
 
-fn cancel_demolition(_activate: On<Activate>, mut dialog: ResMut<PendingDemolitionDialog>) {
+fn cancel_demolition(
+    _activate: On<Activate>,
+    mut dialog: ResMut<PendingDemolitionDialog>,
+    mut gate: ResMut<WorldInputGate>,
+) {
+    gate.suppress_next_world_action();
     dialog.pending = None;
 }
 
@@ -813,6 +839,24 @@ fn update_road_preview(
 }
 
 #[allow(clippy::too_many_arguments)]
+fn preview_zone_change(tile: TileData, kind: BuildKind) -> bool {
+    match kind {
+        BuildKind::Zone(kind, density) => {
+            let density = if kind == ZoneKind::None {
+                ZoneDensity::Low
+            } else {
+                density
+            };
+            tile.zone != kind || tile.density != density
+        }
+        BuildKind::Clear | BuildKind::Remove => {
+            !tile.has_road
+                && (tile.zone != ZoneKind::None || tile.density != ZoneDensity::Low)
+        }
+        BuildKind::Road => false,
+    }
+}
+
 fn update_placement_preview(
     window: Single<&Window, With<PrimaryWindow>>,
     camera: Single<&Camera, With<CityCamera>>,
@@ -858,8 +902,12 @@ fn update_placement_preview(
 
     let (valid, valid_color) = match selected_tool.0 {
         BuildTool::Zone(kind, density) => {
-            let valid =
-                !tile.has_road && (kind == ZoneKind::None || roads.has_road_frontage(position));
+            let lot = LotId::from_tile(position);
+            let occupied_lot_change = buildings.id_at_lot(lot).is_some()
+                && preview_zone_change(tile, BuildKind::Zone(kind, density));
+            let valid = !tile.has_road
+                && (kind == ZoneKind::None || roads.has_road_frontage(position))
+                && !occupied_lot_change;
             let color = match (kind, density) {
                 (ZoneKind::Residential, ZoneDensity::Low) => Color::srgba(0.18, 0.78, 0.34, 0.34),
                 (ZoneKind::Residential, ZoneDensity::High) => Color::srgba(0.10, 0.55, 0.22, 0.34),
@@ -877,10 +925,18 @@ fn update_placement_preview(
                 lot.developable_zone(&map, &roads).is_ok() && buildings.id_at_lot(lot).is_none();
             (valid, Color::srgba(0.24, 0.86, 0.52, 0.42))
         }
-        BuildTool::Clear => (
-            tile.has_road || tile.zone != ZoneKind::None,
-            Color::srgba(0.85, 0.85, 0.88, 0.32),
-        ),
+        BuildTool::Clear => {
+            let lot = LotId::from_tile(position);
+            let occupied_lot_change = buildings.id_at_lot(lot).is_some()
+                && preview_zone_change(tile, BuildKind::Clear);
+            (
+                (tile.has_road
+                    || tile.zone != ZoneKind::None
+                    || tile.density != ZoneDensity::Low)
+                    && !occupied_lot_change,
+                Color::srgba(0.85, 0.85, 0.88, 0.32),
+            )
+        },
         BuildTool::Road => (false, Color::srgba(0.0, 0.0, 0.0, 0.0)),
     };
 
@@ -902,6 +958,47 @@ fn update_placement_preview(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dialog_activation_suppresses_only_the_world_input_frame_that_closes_it() {
+        let mut gate = WorldInputGate::default();
+        gate.suppress_next_world_action();
+        gate.begin_frame(false);
+        assert!(gate.suppress_world_actions);
+        gate.begin_frame(false);
+        assert!(!gate.suppress_world_actions);
+    }
+
+    #[test]
+    fn zoom_suppression_is_consumed_by_the_current_world_input_frame() {
+        let mut gate = WorldInputGate::default();
+        gate.begin_frame(true);
+        assert!(gate.suppress_world_actions);
+        gate.begin_frame(false);
+        assert!(!gate.suppress_world_actions);
+    }
+
+    #[test]
+    fn occupied_lot_preview_only_rejects_mutations_not_noops() {
+        let tile = TileData {
+            zone: ZoneKind::Residential,
+            density: ZoneDensity::Low,
+            ..default()
+        };
+        assert!(!preview_zone_change(
+            tile,
+            BuildKind::Zone(ZoneKind::Residential, ZoneDensity::Low)
+        ));
+        assert!(preview_zone_change(
+            tile,
+            BuildKind::Zone(ZoneKind::Commercial, ZoneDensity::High)
+        ));
+        assert!(preview_zone_change(tile, BuildKind::Clear));
+        assert!(!preview_zone_change(
+            TileData::default(),
+            BuildKind::Clear
+        ));
+    }
 
     #[test]
     fn r_toggle_preserves_every_selected_tool_across_enter_and_exit() {
