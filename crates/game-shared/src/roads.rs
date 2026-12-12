@@ -92,11 +92,7 @@ impl RoadEdge {
         }
     }
 
-    pub fn lane_layout_from(
-        &self,
-        from: RoadNodeId,
-        profile: &RoadProfile,
-    ) -> Option<LaneLayout> {
+    pub fn lane_layout_from(&self, from: RoadNodeId, profile: &RoadProfile) -> Option<LaneLayout> {
         if profile.id != self.profile_id {
             return None;
         }
