@@ -838,6 +838,14 @@ fn update_road_preview(
 }
 
 #[allow(clippy::too_many_arguments)]
+fn occupied_lot_would_reject_preview(
+    has_building: bool,
+    tile: TileData,
+    kind: BuildKind,
+) -> bool {
+    has_building && build_request_changes_zone(tile, kind)
+}
+
 fn update_placement_preview(
     window: Single<&Window, With<PrimaryWindow>>,
     camera: Single<&Camera, With<CityCamera>>,
@@ -884,8 +892,11 @@ fn update_placement_preview(
     let (valid, valid_color) = match selected_tool.0 {
         BuildTool::Zone(kind, density) => {
             let lot = LotId::from_tile(position);
-            let occupied_lot_change = buildings.id_at_lot(lot).is_some()
-                && build_request_changes_zone(tile, BuildKind::Zone(kind, density));
+            let occupied_lot_change = occupied_lot_would_reject_preview(
+                buildings.id_at_lot(lot).is_some(),
+                tile,
+                BuildKind::Zone(kind, density),
+            );
             let valid = !tile.has_road
                 && (kind == ZoneKind::None || roads.has_road_frontage(position))
                 && !occupied_lot_change;
@@ -908,8 +919,11 @@ fn update_placement_preview(
         }
         BuildTool::Clear => {
             let lot = LotId::from_tile(position);
-            let occupied_lot_change = buildings.id_at_lot(lot).is_some()
-                && build_request_changes_zone(tile, BuildKind::Clear);
+            let occupied_lot_change = occupied_lot_would_reject_preview(
+                buildings.id_at_lot(lot).is_some(),
+                tile,
+                BuildKind::Clear,
+            );
             (
                 (tile.has_road || tile.zone != ZoneKind::None || tile.density != ZoneDensity::Low)
                     && !occupied_lot_change,
@@ -965,21 +979,28 @@ mod tests {
             density: ZoneDensity::Low,
             ..default()
         };
-        assert!(!build_request_changes_zone(
+        assert!(!occupied_lot_would_reject_preview(
+            true,
             tile,
             BuildKind::Zone(ZoneKind::Residential, ZoneDensity::Low)
         ));
-        assert!(build_request_changes_zone(
+        assert!(occupied_lot_would_reject_preview(
+            true,
             tile,
             BuildKind::Zone(ZoneKind::Commercial, ZoneDensity::High)
         ));
-        assert!(build_request_changes_zone(tile, BuildKind::Clear));
-        assert!(!build_request_changes_zone(
+        assert!(occupied_lot_would_reject_preview(true, tile, BuildKind::Clear));
+        assert!(!occupied_lot_would_reject_preview(
+            false,
+            tile,
+            BuildKind::Zone(ZoneKind::Commercial, ZoneDensity::High)
+        ));
+        assert!(!occupied_lot_would_reject_preview(
+            true,
             TileData::default(),
             BuildKind::Clear
         ));
     }
-
     #[test]
     fn r_toggle_preserves_every_selected_tool_across_enter_and_exit() {
         let tools = [

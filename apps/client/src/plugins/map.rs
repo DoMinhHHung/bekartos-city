@@ -422,6 +422,19 @@ mod chunk_budget_tests {
 }
 
 #[cfg(test)]
+mod remove_hover_sync_tests {
+    use super::should_sync_remove_hover_visual;
+
+    #[test]
+    fn hover_sync_retries_after_residency_changes_or_a_late_building_visual() {
+        assert!(should_sync_remove_hover_visual(false, true, false));
+        assert!(should_sync_remove_hover_visual(false, false, true));
+        assert!(should_sync_remove_hover_visual(true, false, false));
+        assert!(!should_sync_remove_hover_visual(false, false, false));
+    }
+}
+
+#[cfg(test)]
 mod visible_chunk_tests {
     use super::super::camera::{
         CAMERA_NEAR, CAMERA_ORBIT_DISTANCE, CameraRigState, DEFAULT_CAMERA_YAW_RAD,
@@ -928,6 +941,14 @@ fn apply_presentation_color<'a>(
 }
 
 #[allow(clippy::too_many_arguments)]
+fn should_sync_remove_hover_visual(
+    presentation_changed: bool,
+    residency_changed: bool,
+    building_visual_missing: bool,
+) -> bool {
+    presentation_changed || residency_changed || building_visual_missing
+}
+
 fn sync_remove_hover_visual(
     mut commands: Commands,
     presentation: Res<RemovePresentationState>,
@@ -952,7 +973,11 @@ fn sync_remove_hover_visual(
         }
         _ => false,
     };
-    if !presentation.is_changed() && !residency_changed && !building_visual_missing {
+    if !should_sync_remove_hover_visual(
+        presentation.is_changed(),
+        residency_changed,
+        building_visual_missing,
+    ) {
         return;
     }
 
