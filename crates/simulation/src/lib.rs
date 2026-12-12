@@ -609,6 +609,7 @@ fn apply_one_demolish_building(
     });
 }
 
+#[cfg(test)]
 pub(crate) fn apply_road_segment(
     map: &mut MapResource,
     roads: &mut RoadGraph,
