@@ -1619,6 +1619,57 @@ mod road_profile_integration_tests {
         assert_eq!(edge.cross_section_from(unrelated, profile), None);
     }
 
+    /// Manual microbenchmark for the hot frontage path.
+    ///
+    /// Run with:
+    /// cargo test -p game-shared benchmark_frontage_for_10000_lots_against_2000_edges -- --ignored --nocapture
+    #[test]
+    #[ignore = "manual frontage microbenchmark; reports elapsed time without a flaky threshold"]
+    fn benchmark_frontage_for_10000_lots_against_2000_edges() {
+        use std::time::Instant;
+
+        let mut map = MapResource::from_config(&AppConfig {
+            infinite_world: false,
+            map_width_tiles: 1_024,
+            map_height_tiles: 32,
+            ..AppConfig::default()
+        });
+        let mut graph = RoadGraph::default();
+
+        for y in [10, 20] {
+            let plan = graph
+                .plan_profile_segment(
+                    &map,
+                    TileCoord { x: 10, y },
+                    TileCoord { x: 1_010, y },
+                    profile_ids::SMALL_TWO_LANE_TWO_WAY,
+                )
+                .expect("benchmark road segment should plan");
+            graph.apply_segment(&mut map, plan);
+        }
+        assert_eq!(graph.edge_count(), 2_000);
+
+        let lots: Vec<_> = (0..10_000)
+            .map(|index| TileCoord {
+                x: 10 + (index % 1_000),
+                y: if index % 2 == 0 { 11 } else { 21 },
+            })
+            .collect();
+
+        let started = Instant::now();
+        let frontage_count = lots
+            .iter()
+            .filter(|position| graph.has_road_frontage(**position))
+            .count();
+        let elapsed = started.elapsed();
+
+        assert_eq!(frontage_count, 10_000);
+        println!(
+            "frontage benchmark: {frontage_count} lots / {} edges in {elapsed:?}",
+            graph.edge_count()
+        );
+    }
+
     #[test]
     fn unknown_profile_is_rejected_before_graph_mutation() {
         let map = test_map();
