@@ -514,10 +514,10 @@ impl MapResource {
 
     pub fn iter_resident_tiles(&self) -> impl Iterator<Item = (TileCoord, &TileData)> {
         let size = normalize_chunk_size(self.chunk_size_tiles) as usize;
-        let size_i64 = i64::try_from(size).ok()?;
+        let size_i64 = size as i64;
         self.chunks.iter().flat_map(move |(chunk_coord, chunk)| {
-            let base_x = i64::from(chunk_coord.x).checked_mul(size_i64)?;
-            let base_y = i64::from(chunk_coord.y).checked_mul(size_i64)?;
+            let base_x = i64::from(chunk_coord.x) * size_i64;
+            let base_y = i64::from(chunk_coord.y) * size_i64;
             let bounds = self.bounds;
             chunk
                 .tiles
