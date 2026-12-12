@@ -9,8 +9,8 @@ use simulation::SimulationStartupSet;
 
 use super::{
     buildings::{
-        BasePresentationColor, BuildingVisual, BuildingVisualPart, ClientBuildingIndex,
-        sync_building_visuals,
+        BasePresentationColor, BuildingVisual, BuildingVisualPart, BuildingsUpdateSet,
+        ClientBuildingIndex,
     },
     camera::{
         CAMERA_FAR, CAMERA_NEAR, CameraUpdateSet, CityCamera, ray_to_ground_xz,
@@ -142,7 +142,7 @@ impl Plugin for MapPlugin {
                 Update,
                 sync_remove_hover_visual
                     .after(MapUpdateSet)
-                    .after(sync_building_visuals),
+                    .after(BuildingsUpdateSet),
             );
     }
 }

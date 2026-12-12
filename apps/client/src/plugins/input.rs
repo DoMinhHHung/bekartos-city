@@ -8,7 +8,7 @@ use bevy::{
 use game_shared::{
     BuildKind, BuildRequested, BuildingId, BuildingKind, CityBudget, CreateBuildingRequested,
     DemolishBuildingRequested, DemolitionApproval, LotId, MapResource, RemovalPolicy, RoadGraph,
-    RoadSegmentRequested, RoadType, TileCoord, TileData, ZoneDensity, ZoneKind,
+    RoadSegmentRequested, RoadType, TileCoord, ZoneDensity, ZoneKind,
     build_request_changes_zone,
 };
 use simulation::CommandQueue;
@@ -941,6 +941,7 @@ fn update_placement_preview(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use game_shared::TileData;
 
     #[test]
     fn dialog_activation_suppresses_only_the_world_input_frame_that_closes_it() {
@@ -968,7 +969,7 @@ mod tests {
             density: ZoneDensity::Low,
             ..default()
         };
-        assert!(!preview_zone_change(
+        assert!(!build_request_changes_zone(
             tile,
             BuildKind::Zone(ZoneKind::Residential, ZoneDensity::Low)
         ));

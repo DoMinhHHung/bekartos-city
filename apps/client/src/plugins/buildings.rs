@@ -152,18 +152,26 @@ fn building_visual_style_key(state: &BuildingState) -> BuildingVisualStyleKey {
     }
 }
 
+#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) struct BuildingsUpdateSet;
+
 pub struct BuildingsPlugin;
 
 impl Plugin for BuildingsPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ClientBuildingIndex>()
             .init_resource::<BuildingVisualAssetCache>()
-            .add_systems(Update, sync_building_visuals.after(MapUpdateSet));
+            .add_systems(
+                Update,
+                sync_building_visuals
+                    .after(MapUpdateSet)
+                    .in_set(BuildingsUpdateSet),
+            );
     }
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn sync_building_visuals(
+fn sync_building_visuals(
     mut commands: Commands,
     mut changes: MessageReader<BuildingChanged>,
     mut index: ResMut<ClientBuildingIndex>,

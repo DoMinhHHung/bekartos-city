@@ -887,7 +887,7 @@ mod tests {
         let mut tile = TileData {
             zone: ZoneKind::Residential,
             density: ZoneDensity::High,
-            ..default()
+            ..TileData::default()
         };
         assert!(build_request_changes_zone(
             tile,
