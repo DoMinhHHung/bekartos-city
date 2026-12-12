@@ -1752,10 +1752,26 @@ static BUILTIN_PROFILES: &[RoadProfile] = &[
         access: RoadAccessPolicy::full_access_with_frontage(),
         features: RoadFeatureSet::SIDEWALK.union(RoadFeatureSet::PARKING),
         cross_section: cs(
-            LANE_W, 2, 0, 0, 0, SIDEWALK_STD_MM, SIDEWALK_STD_MM,
-            dimension_ranges::PARKING_MIN_MM, 0, 0, 0, 0, 0, 0, 0, 0,
+            LANE_W,
+            2,
+            0,
+            0,
+            0,
+            SIDEWALK_STD_MM,
+            SIDEWALK_STD_MM,
+            dimension_ranges::PARKING_MIN_MM,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
         ),
-        cost: RoadConstructionCost { cost_per_tile_minor_units: 20_000 },
+        cost: RoadConstructionCost {
+            cost_per_tile_minor_units: 20_000,
+        },
         speed: SpeedClass::Low,
         noise: NoiseClass::Moderate,
         maintenance: MaintenanceClass::Standard,
@@ -1772,10 +1788,26 @@ static BUILTIN_PROFILES: &[RoadProfile] = &[
         access: RoadAccessPolicy::full_access_with_frontage(),
         features: RoadFeatureSet::SIDEWALK.union(RoadFeatureSet::BIKE_LANE),
         cross_section: cs(
-            LANE_W, 2, 0, 0, 0, SIDEWALK_STD_MM, SIDEWALK_STD_MM,
-            0, 0, 1_500, 1_500, 0, 0, 0, 0, 0,
+            LANE_W,
+            2,
+            0,
+            0,
+            0,
+            SIDEWALK_STD_MM,
+            SIDEWALK_STD_MM,
+            0,
+            0,
+            1_500,
+            1_500,
+            0,
+            0,
+            0,
+            0,
+            0,
         ),
-        cost: RoadConstructionCost { cost_per_tile_minor_units: 22_000 },
+        cost: RoadConstructionCost {
+            cost_per_tile_minor_units: 22_000,
+        },
         speed: SpeedClass::Low,
         noise: NoiseClass::Moderate,
         maintenance: MaintenanceClass::Standard,
@@ -1792,10 +1824,26 @@ static BUILTIN_PROFILES: &[RoadProfile] = &[
         access: RoadAccessPolicy::full_access_with_frontage(),
         features: RoadFeatureSet::SIDEWALK.union(RoadFeatureSet::TREE_VERGE),
         cross_section: cs(
-            LANE_W, 2, 0, 0, 0, SIDEWALK_STD_MM, SIDEWALK_STD_MM,
-            0, 0, 0, 0, 0, 0, 0, dimension_ranges::VERGE_MIN_MM, dimension_ranges::VERGE_MIN_MM,
+            LANE_W,
+            2,
+            0,
+            0,
+            0,
+            SIDEWALK_STD_MM,
+            SIDEWALK_STD_MM,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            dimension_ranges::VERGE_MIN_MM,
+            dimension_ranges::VERGE_MIN_MM,
         ),
-        cost: RoadConstructionCost { cost_per_tile_minor_units: 22_000 },
+        cost: RoadConstructionCost {
+            cost_per_tile_minor_units: 22_000,
+        },
         speed: SpeedClass::Low,
         noise: NoiseClass::Quiet,
         maintenance: MaintenanceClass::Standard,
@@ -1812,10 +1860,26 @@ static BUILTIN_PROFILES: &[RoadProfile] = &[
         access: RoadAccessPolicy::full_access_with_frontage(),
         features: RoadFeatureSet::SIDEWALK.union(RoadFeatureSet::GRASS_VERGE),
         cross_section: cs(
-            LANE_W, 2, 0, 0, 0, SIDEWALK_STD_MM, SIDEWALK_STD_MM,
-            0, 0, 0, 0, 0, 0, 0, dimension_ranges::VERGE_MIN_MM, dimension_ranges::VERGE_MIN_MM,
+            LANE_W,
+            2,
+            0,
+            0,
+            0,
+            SIDEWALK_STD_MM,
+            SIDEWALK_STD_MM,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            dimension_ranges::VERGE_MIN_MM,
+            dimension_ranges::VERGE_MIN_MM,
         ),
-        cost: RoadConstructionCost { cost_per_tile_minor_units: 20_000 },
+        cost: RoadConstructionCost {
+            cost_per_tile_minor_units: 20_000,
+        },
         speed: SpeedClass::Low,
         noise: NoiseClass::Quiet,
         maintenance: MaintenanceClass::Low,
@@ -1834,11 +1898,26 @@ static BUILTIN_PROFILES: &[RoadProfile] = &[
             .union(RoadFeatureSet::PARKING)
             .union(RoadFeatureSet::MEDIAN),
         cross_section: cs(
-            LANE_W, 4, 0, 0, 0, SIDEWALK_STD_MM, SIDEWALK_STD_MM,
-            dimension_ranges::PARKING_MIN_MM, dimension_ranges::PARKING_MIN_MM,
-            0, 0, 0, 0, MEDIAN_STD_MM, 0, 0,
+            LANE_W,
+            4,
+            0,
+            0,
+            0,
+            SIDEWALK_STD_MM,
+            SIDEWALK_STD_MM,
+            dimension_ranges::PARKING_MIN_MM,
+            dimension_ranges::PARKING_MIN_MM,
+            0,
+            0,
+            0,
+            0,
+            MEDIAN_STD_MM,
+            0,
+            0,
         ),
-        cost: RoadConstructionCost { cost_per_tile_minor_units: 32_000 },
+        cost: RoadConstructionCost {
+            cost_per_tile_minor_units: 32_000,
+        },
         speed: SpeedClass::Medium,
         noise: NoiseClass::Moderate,
         maintenance: MaintenanceClass::Standard,
@@ -2480,11 +2559,41 @@ mod profile_catalog_tests {
     #[test]
     fn optional_road_features_have_builtin_profiles() {
         let catalog = RoadProfileCatalog::builtin();
-        assert!(catalog.get(SMALL_PARKING_STREET).unwrap().features.contains(RoadFeatureSet::PARKING));
-        assert!(catalog.get(MEDIUM_PARKING_AVENUE).unwrap().features.contains(RoadFeatureSet::PARKING));
-        assert!(catalog.get(SMALL_BIKE_LANE_STREET).unwrap().features.contains(RoadFeatureSet::BIKE_LANE));
-        assert!(catalog.get(SMALL_TREE_VERGE_STREET).unwrap().features.contains(RoadFeatureSet::TREE_VERGE));
-        assert!(catalog.get(SMALL_GRASS_VERGE_STREET).unwrap().features.contains(RoadFeatureSet::GRASS_VERGE));
+        assert!(
+            catalog
+                .get(SMALL_PARKING_STREET)
+                .unwrap()
+                .features
+                .contains(RoadFeatureSet::PARKING)
+        );
+        assert!(
+            catalog
+                .get(MEDIUM_PARKING_AVENUE)
+                .unwrap()
+                .features
+                .contains(RoadFeatureSet::PARKING)
+        );
+        assert!(
+            catalog
+                .get(SMALL_BIKE_LANE_STREET)
+                .unwrap()
+                .features
+                .contains(RoadFeatureSet::BIKE_LANE)
+        );
+        assert!(
+            catalog
+                .get(SMALL_TREE_VERGE_STREET)
+                .unwrap()
+                .features
+                .contains(RoadFeatureSet::TREE_VERGE)
+        );
+        assert!(
+            catalog
+                .get(SMALL_GRASS_VERGE_STREET)
+                .unwrap()
+                .features
+                .contains(RoadFeatureSet::GRASS_VERGE)
+        );
     }
 
     #[test]

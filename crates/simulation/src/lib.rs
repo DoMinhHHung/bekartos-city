@@ -14,9 +14,8 @@ use game_shared::{
     BuildRequested, BuildingChangeKind, BuildingChanged, BuildingIdError, BuildingSnapshot,
     BuildingState, CityBudget, CreateBuildingRequested, DemolishBuildingRequested,
     DemolitionApproval, LotError, LotId, MapResource, RemovalPolicy, RoadGraph, RoadGraphChanged,
-    RoadGraphError, RoadProfileSegmentRequested, RoadSegmentRemovalRequested,
-    RoadSegmentRequested, TileChanged, TileCoord,
-    TimeResource, build_request_changes_zone,
+    RoadGraphError, RoadProfileSegmentRequested, RoadSegmentRemovalRequested, RoadSegmentRequested,
+    TileChanged, TileCoord, TimeResource, build_request_changes_zone,
 };
 
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -210,8 +209,15 @@ fn process_command_queue(
                 );
             }
             SimulationCommand::RoadProfileSegment(request) => {
-                apply_one_road_profile_segment(request, &mut map, &mut roads, &mut budget,
-                    &mut changes, &mut graph_changes, &mut outcomes);
+                apply_one_road_profile_segment(
+                    request,
+                    &mut map,
+                    &mut roads,
+                    &mut budget,
+                    &mut changes,
+                    &mut graph_changes,
+                    &mut outcomes,
+                );
             }
             SimulationCommand::RoadRemoval(request) => {
                 apply_one_road_removal(
@@ -257,45 +263,84 @@ fn process_command_queue(
 }
 
 fn apply_one_road_segment(
-    request: RoadSegmentRequested, map: &mut MapResource, roads: &mut RoadGraph,
-    budget: &mut CityBudget, changes: &mut MessageWriter<TileChanged>,
-    graph_changes: &mut MessageWriter<RoadGraphChanged>, outcomes: &mut MessageWriter<BuildOutcome>,
+    request: RoadSegmentRequested,
+    map: &mut MapResource,
+    roads: &mut RoadGraph,
+    budget: &mut CityBudget,
+    changes: &mut MessageWriter<TileChanged>,
+    graph_changes: &mut MessageWriter<RoadGraphChanged>,
+    outcomes: &mut MessageWriter<BuildOutcome>,
 ) {
     let action = BuildAction::PlaceRoadSegment {
-        start: request.start, end: request.end, road_type: request.road_type,
+        start: request.start,
+        end: request.end,
+        road_type: request.road_type,
     };
     apply_one_road_profile_segment_with_action(
-        RoadProfileSegmentRequested { start: request.start, end: request.end, profile_id: request.road_type.profile_id() },
-        action, map, roads, budget, changes, graph_changes, outcomes,
+        RoadProfileSegmentRequested {
+            start: request.start,
+            end: request.end,
+            profile_id: request.road_type.profile_id(),
+        },
+        action,
+        map,
+        roads,
+        budget,
+        changes,
+        graph_changes,
+        outcomes,
     );
 }
 
 fn apply_one_road_profile_segment(
-    request: RoadProfileSegmentRequested, map: &mut MapResource, roads: &mut RoadGraph,
-    budget: &mut CityBudget, changes: &mut MessageWriter<TileChanged>,
-    graph_changes: &mut MessageWriter<RoadGraphChanged>, outcomes: &mut MessageWriter<BuildOutcome>,
+    request: RoadProfileSegmentRequested,
+    map: &mut MapResource,
+    roads: &mut RoadGraph,
+    budget: &mut CityBudget,
+    changes: &mut MessageWriter<TileChanged>,
+    graph_changes: &mut MessageWriter<RoadGraphChanged>,
+    outcomes: &mut MessageWriter<BuildOutcome>,
 ) {
     let action = BuildAction::PlaceRoadProfileSegment {
-        start: request.start, end: request.end, profile_id: request.profile_id,
+        start: request.start,
+        end: request.end,
+        profile_id: request.profile_id,
     };
     apply_one_road_profile_segment_with_action(
-        request, action, map, roads, budget, changes, graph_changes, outcomes,
+        request,
+        action,
+        map,
+        roads,
+        budget,
+        changes,
+        graph_changes,
+        outcomes,
     );
 }
 
 #[allow(clippy::too_many_arguments)]
 fn apply_one_road_profile_segment_with_action(
-    request: RoadProfileSegmentRequested, action: BuildAction, map: &mut MapResource,
-    roads: &mut RoadGraph, budget: &mut CityBudget, changes: &mut MessageWriter<TileChanged>,
-    graph_changes: &mut MessageWriter<RoadGraphChanged>, outcomes: &mut MessageWriter<BuildOutcome>,
+    request: RoadProfileSegmentRequested,
+    action: BuildAction,
+    map: &mut MapResource,
+    roads: &mut RoadGraph,
+    budget: &mut CityBudget,
+    changes: &mut MessageWriter<TileChanged>,
+    graph_changes: &mut MessageWriter<RoadGraphChanged>,
+    outcomes: &mut MessageWriter<BuildOutcome>,
 ) {
     match apply_road_profile_segment(map, roads, budget, request) {
         Ok((tile_changes, cost_minor_units)) => {
-            for change in tile_changes { changes.write(change); }
+            for change in tile_changes {
+                changes.write(change);
+            }
             for_each_segment_position(request.start, request.end, |position| {
                 graph_changes.write(RoadGraphChanged { position });
             });
-            outcomes.write(BuildOutcome { action, status: BuildOutcomeStatus::Accepted { cost_minor_units } });
+            outcomes.write(BuildOutcome {
+                action,
+                status: BuildOutcomeStatus::Accepted { cost_minor_units },
+            });
         }
         Err(reason) => {
             outcomes.write(BuildOutcome {
@@ -565,20 +610,36 @@ fn apply_one_demolish_building(
 }
 
 pub(crate) fn apply_road_segment(
-    map: &mut MapResource, roads: &mut RoadGraph, budget: &mut CityBudget, request: RoadSegmentRequested,
+    map: &mut MapResource,
+    roads: &mut RoadGraph,
+    budget: &mut CityBudget,
+    request: RoadSegmentRequested,
 ) -> Result<(Vec<TileChanged>, i64), BuildRejectionReason> {
-    apply_road_profile_segment(map, roads, budget, RoadProfileSegmentRequested {
-        start: request.start, end: request.end, profile_id: request.road_type.profile_id(),
-    })
+    apply_road_profile_segment(
+        map,
+        roads,
+        budget,
+        RoadProfileSegmentRequested {
+            start: request.start,
+            end: request.end,
+            profile_id: request.road_type.profile_id(),
+        },
+    )
 }
 
 pub(crate) fn apply_road_profile_segment(
-    map: &mut MapResource, roads: &mut RoadGraph, budget: &mut CityBudget, request: RoadProfileSegmentRequested,
+    map: &mut MapResource,
+    roads: &mut RoadGraph,
+    budget: &mut CityBudget,
+    request: RoadProfileSegmentRequested,
 ) -> Result<(Vec<TileChanged>, i64), BuildRejectionReason> {
-    let plan = roads.plan_profile_segment(map, request.start, request.end, request.profile_id)
+    let plan = roads
+        .plan_profile_segment(map, request.start, request.end, request.profile_id)
         .map_err(BuildRejectionReason::RoadGraph)?;
     let cost = plan.cost_minor_units();
-    if budget.available_minor_units < cost { return Err(BuildRejectionReason::InsufficientFunds); }
+    if budget.available_minor_units < cost {
+        return Err(BuildRejectionReason::InsufficientFunds);
+    }
     let changes = roads.apply_segment(map, plan);
     budget.available_minor_units -= cost;
     Ok((changes, cost))

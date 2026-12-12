@@ -4,12 +4,13 @@ use bevy_ecs::prelude::{Message, Resource};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    BuildingId, LotError, LotId, MapResource, RoadProfileCatalog, RoadProfileError,
-    RoadProfileId, TileChanged, TileCoord, ZoneDensity, ZoneKind,
+    BuildingId, LotError, LotId, MapResource, RoadProfileCatalog, RoadProfileError, RoadProfileId,
+    TileChanged, TileCoord, ZoneDensity, ZoneKind,
 };
 
 /// Backward-compatible alias; new placement costs come from the selected profile.
-pub const ROAD_COST_PER_TILE_MINOR_UNITS: i64 = crate::DEFAULT_LEGACY_ROAD_COST_PER_TILE_MINOR_UNITS;
+pub const ROAD_COST_PER_TILE_MINOR_UNITS: i64 =
+    crate::DEFAULT_LEGACY_ROAD_COST_PER_TILE_MINOR_UNITS;
 pub const DEFAULT_CITY_BUDGET_MINOR_UNITS: i64 = 5_000_000;
 
 #[derive(
@@ -154,19 +155,35 @@ impl RoadGraph {
 
     pub fn has_road_frontage(&self, position: TileCoord) -> bool {
         let neighbors = [
-            position.x.checked_sub(1).map(|x| TileCoord { x, y: position.y }),
-            position.x.checked_add(1).map(|x| TileCoord { x, y: position.y }),
-            position.y.checked_sub(1).map(|y| TileCoord { x: position.x, y }),
-            position.y.checked_add(1).map(|y| TileCoord { x: position.x, y }),
+            position
+                .x
+                .checked_sub(1)
+                .map(|x| TileCoord { x, y: position.y }),
+            position
+                .x
+                .checked_add(1)
+                .map(|x| TileCoord { x, y: position.y }),
+            position
+                .y
+                .checked_sub(1)
+                .map(|y| TileCoord { x: position.x, y }),
+            position
+                .y
+                .checked_add(1)
+                .map(|y| TileCoord { x: position.x, y }),
         ];
-        neighbors.into_iter().flatten().any(|neighbor| self.node_grants_zoning_frontage(RoadNodeId(neighbor)))
+        neighbors
+            .into_iter()
+            .flatten()
+            .any(|neighbor| self.node_grants_zoning_frontage(RoadNodeId(neighbor)))
     }
 
     fn node_grants_zoning_frontage(&self, node_id: RoadNodeId) -> bool {
         let catalog = RoadProfileCatalog::builtin();
         self.nodes.get(&node_id).is_some_and(|node| {
             node.connected_edges.iter().any(|edge_id| {
-                self.edges.get(edge_id)
+                self.edges
+                    .get(edge_id)
                     .and_then(|edge| catalog.get(edge.profile_id))
                     .is_some_and(|profile| profile.access.grants_zoning_frontage)
             })
@@ -175,18 +192,29 @@ impl RoadGraph {
 
     /// Compatibility entry point for the original Local/Collector request contract.
     pub fn plan_segment(
-        &self, map: &MapResource, start: TileCoord, end: TileCoord, road_type: RoadType,
+        &self,
+        map: &MapResource,
+        start: TileCoord,
+        end: TileCoord,
+        road_type: RoadType,
     ) -> Result<RoadSegmentPlan, RoadGraphError> {
         self.plan_profile_segment(map, start, end, road_type.profile_id())
     }
 
     /// Plans a segment against the immutable built-in profile catalog.
     pub fn plan_profile_segment(
-        &self, map: &MapResource, start: TileCoord, end: TileCoord, profile_id: RoadProfileId,
+        &self,
+        map: &MapResource,
+        start: TileCoord,
+        end: TileCoord,
+        profile_id: RoadProfileId,
     ) -> Result<RoadSegmentPlan, RoadGraphError> {
-        let profile = RoadProfileCatalog::builtin().get(profile_id)
+        let profile = RoadProfileCatalog::builtin()
+            .get(profile_id)
             .ok_or(RoadGraphError::UnknownRoadProfile(profile_id))?;
-        profile.validate().map_err(RoadGraphError::InvalidRoadProfile)?;
+        profile
+            .validate()
+            .map_err(RoadGraphError::InvalidRoadProfile)?;
         let path = segment_path(map, start, end)?;
         let mut nodes_to_add = Vec::new();
         for id in &path {
@@ -202,7 +230,9 @@ impl RoadGraph {
         for pair in path.windows(2) {
             let edge_id = RoadEdgeId::new(pair[0], pair[1]);
             match self.edges.get(&edge_id) {
-                Some(existing) if existing.profile_id != profile_id => return Err(RoadGraphError::RoadProfileConflict),
+                Some(existing) if existing.profile_id != profile_id => {
+                    return Err(RoadGraphError::RoadProfileConflict);
+                }
                 Some(_) => {}
                 None => edges_to_add.push(edge_id),
             }
@@ -212,9 +242,16 @@ impl RoadGraph {
         }
         let units = nodes_to_add.len().max(edges_to_add.len());
         let units = i64::try_from(units).map_err(|_| RoadGraphError::CostOverflow)?;
-        let cost_minor_units = units.checked_mul(profile.cost.cost_per_tile_minor_units)
+        let cost_minor_units = units
+            .checked_mul(profile.cost.cost_per_tile_minor_units)
             .ok_or(RoadGraphError::CostOverflow)?;
-        Ok(RoadSegmentPlan { path, nodes_to_add, edges_to_add, profile_id, cost_minor_units })
+        Ok(RoadSegmentPlan {
+            path,
+            nodes_to_add,
+            edges_to_add,
+            profile_id,
+            cost_minor_units,
+        })
     }
 
     pub fn apply_segment(
@@ -435,27 +472,45 @@ impl RoadGraph {
     pub fn is_valid_for_map(&self, map: &MapResource) -> bool {
         let catalog = RoadProfileCatalog::builtin();
         for (id, node) in &self.nodes {
-            if node.id != *id || node.connected_edges.is_empty()
-                || !map.get(id.0).is_some_and(|tile| tile.has_road) {
+            if node.id != *id
+                || node.connected_edges.is_empty()
+                || !map.get(id.0).is_some_and(|tile| tile.has_road)
+            {
                 return false;
             }
             if node.connected_edges.iter().any(|edge_id| {
-                !self.edges.get(edge_id).is_some_and(|edge| edge.id == *edge_id
-                    && (edge_id.start == *id || edge_id.end == *id))
-            }) { return false; }
+                !self.edges.get(edge_id).is_some_and(|edge| {
+                    edge.id == *edge_id && (edge_id.start == *id || edge_id.end == *id)
+                })
+            }) {
+                return false;
+            }
         }
         for (edge_id, edge) in &self.edges {
-            let Some(profile) = catalog.get(edge.profile_id) else { return false; };
-            if profile.validate().is_err() || edge.id != *edge_id
-                || !self.nodes.contains_key(&edge_id.start) || !self.nodes.contains_key(&edge_id.end)
+            let Some(profile) = catalog.get(edge.profile_id) else {
+                return false;
+            };
+            if profile.validate().is_err()
+                || edge.id != *edge_id
+                || !self.nodes.contains_key(&edge_id.start)
+                || !self.nodes.contains_key(&edge_id.end)
                 || !is_adjacent(edge_id.start.0, edge_id.end.0)
-                || !self.nodes.get(&edge_id.start).is_some_and(|node| node.connected_edges.contains(edge_id))
-                || !self.nodes.get(&edge_id.end).is_some_and(|node| node.connected_edges.contains(edge_id)) {
+                || !self
+                    .nodes
+                    .get(&edge_id.start)
+                    .is_some_and(|node| node.connected_edges.contains(edge_id))
+                || !self
+                    .nodes
+                    .get(&edge_id.end)
+                    .is_some_and(|node| node.connected_edges.contains(edge_id))
+            {
                 return false;
             }
         }
         for (position, tile) in map.iter_resident_tiles() {
-            if tile.has_road != self.has_road_tile(position) { return false; }
+            if tile.has_road != self.has_road_tile(position) {
+                return false;
+            }
         }
         true
     }
@@ -1043,26 +1098,39 @@ mod segment_overflow_tests {
     }
 }
 
-
 #[cfg(test)]
 mod road_profile_integration_tests {
     use super::*;
-    use crate::{profile_ids, AppConfig};
+    use crate::{AppConfig, profile_ids};
 
     fn test_map() -> MapResource {
         MapResource::from_config(&AppConfig {
-            infinite_world: false, map_width_tiles: 12, map_height_tiles: 12,
+            infinite_world: false,
+            map_width_tiles: 12,
+            map_height_tiles: 12,
             ..AppConfig::default()
         })
     }
 
     #[test]
     fn legacy_road_types_map_to_stable_profile_ids() {
-        assert_eq!(RoadType::Local.profile_id(), profile_ids::SMALL_TWO_LANE_TWO_WAY);
-        assert_eq!(RoadType::Collector.profile_id(), profile_ids::MEDIUM_FOUR_LANE_TWO_WAY);
+        assert_eq!(
+            RoadType::Local.profile_id(),
+            profile_ids::SMALL_TWO_LANE_TWO_WAY
+        );
+        assert_eq!(
+            RoadType::Collector.profile_id(),
+            profile_ids::MEDIUM_FOUR_LANE_TWO_WAY
+        );
         let map = test_map();
         let graph = RoadGraph::default();
-        let plan = graph.plan_segment(&map, TileCoord { x: 1, y: 1 }, TileCoord { x: 4, y: 1 }, RoadType::Collector)
+        let plan = graph
+            .plan_segment(
+                &map,
+                TileCoord { x: 1, y: 1 },
+                TileCoord { x: 4, y: 1 },
+                RoadType::Collector,
+            )
             .expect("legacy Collector maps to a valid profile");
         assert_eq!(plan.profile_id(), profile_ids::MEDIUM_FOUR_LANE_TWO_WAY);
         assert_eq!(plan.cost_minor_units(), 4 * ROAD_COST_PER_TILE_MINOR_UNITS);
@@ -1072,7 +1140,13 @@ mod road_profile_integration_tests {
     fn profile_cost_is_read_from_catalog_metadata() {
         let map = test_map();
         let graph = RoadGraph::default();
-        let plan = graph.plan_profile_segment(&map, TileCoord { x: 1, y: 1 }, TileCoord { x: 2, y: 1 }, profile_ids::DIRT_LOCAL_TWO_WAY)
+        let plan = graph
+            .plan_profile_segment(
+                &map,
+                TileCoord { x: 1, y: 1 },
+                TileCoord { x: 2, y: 1 },
+                profile_ids::DIRT_LOCAL_TWO_WAY,
+            )
             .expect("built-in dirt profile");
         assert_eq!(plan.cost_minor_units(), 2 * 5_000);
     }
@@ -1081,13 +1155,32 @@ mod road_profile_integration_tests {
     fn mixed_profiles_can_share_an_intersection() {
         let mut map = test_map();
         let mut graph = RoadGraph::default();
-        let local = graph.plan_profile_segment(&map, TileCoord { x: 1, y: 5 }, TileCoord { x: 9, y: 5 }, profile_ids::SMALL_TWO_LANE_TWO_WAY).unwrap();
+        let local = graph
+            .plan_profile_segment(
+                &map,
+                TileCoord { x: 1, y: 5 },
+                TileCoord { x: 9, y: 5 },
+                profile_ids::SMALL_TWO_LANE_TWO_WAY,
+            )
+            .unwrap();
         graph.apply_segment(&mut map, local);
-        let highway = graph.plan_profile_segment(&map, TileCoord { x: 5, y: 1 }, TileCoord { x: 5, y: 9 }, profile_ids::HIGHWAY_TWO_LANE).unwrap();
+        let highway = graph
+            .plan_profile_segment(
+                &map,
+                TileCoord { x: 5, y: 1 },
+                TileCoord { x: 5, y: 9 },
+                profile_ids::HIGHWAY_TWO_LANE,
+            )
+            .unwrap();
         graph.apply_segment(&mut map, highway);
         assert_eq!(graph.node_count(), 17);
         assert_eq!(graph.edge_count(), 16);
-        assert_eq!(graph.node(RoadNodeId(TileCoord { x: 5, y: 5 })).map(RoadNode::degree), Some(4));
+        assert_eq!(
+            graph
+                .node(RoadNodeId(TileCoord { x: 5, y: 5 }))
+                .map(RoadNode::degree),
+            Some(4)
+        );
         assert!(graph.is_valid_for_map(&map));
     }
 
@@ -1095,7 +1188,14 @@ mod road_profile_integration_tests {
     fn highway_edges_do_not_grant_zoning_frontage() {
         let mut map = test_map();
         let mut graph = RoadGraph::default();
-        let plan = graph.plan_profile_segment(&map, TileCoord { x: 5, y: 1 }, TileCoord { x: 5, y: 9 }, profile_ids::HIGHWAY_TWO_LANE).unwrap();
+        let plan = graph
+            .plan_profile_segment(
+                &map,
+                TileCoord { x: 5, y: 1 },
+                TileCoord { x: 5, y: 9 },
+                profile_ids::HIGHWAY_TWO_LANE,
+            )
+            .unwrap();
         graph.apply_segment(&mut map, plan);
         assert!(!graph.has_road_frontage(TileCoord { x: 6, y: 5 }));
     }
@@ -1106,9 +1206,14 @@ mod road_profile_integration_tests {
         let mut graph = RoadGraph::default();
         let start = TileCoord { x: 2, y: 2 };
         let end = TileCoord { x: 6, y: 2 };
-        let first = graph.plan_profile_segment(&map, start, end, profile_ids::SMALL_TWO_LANE_TWO_WAY).unwrap();
+        let first = graph
+            .plan_profile_segment(&map, start, end, profile_ids::SMALL_TWO_LANE_TWO_WAY)
+            .unwrap();
         graph.apply_segment(&mut map, first);
-        assert_eq!(graph.plan_profile_segment(&map, start, end, profile_ids::HIGHWAY_TWO_LANE), Err(RoadGraphError::RoadProfileConflict));
+        assert_eq!(
+            graph.plan_profile_segment(&map, start, end, profile_ids::HIGHWAY_TWO_LANE),
+            Err(RoadGraphError::RoadProfileConflict)
+        );
         assert!(graph.is_valid_for_map(&map));
     }
 
@@ -1117,7 +1222,15 @@ mod road_profile_integration_tests {
         let map = test_map();
         let graph = RoadGraph::default();
         let id = RoadProfileId(u16::MAX);
-        assert_eq!(graph.plan_profile_segment(&map, TileCoord { x: 1, y: 1 }, TileCoord { x: 4, y: 1 }, id), Err(RoadGraphError::UnknownRoadProfile(id)));
+        assert_eq!(
+            graph.plan_profile_segment(
+                &map,
+                TileCoord { x: 1, y: 1 },
+                TileCoord { x: 4, y: 1 },
+                id
+            ),
+            Err(RoadGraphError::UnknownRoadProfile(id))
+        );
         assert_eq!(graph.node_count(), 0);
     }
 }
