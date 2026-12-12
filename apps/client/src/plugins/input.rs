@@ -842,6 +842,7 @@ fn occupied_lot_would_reject_preview(has_building: bool, tile: TileData, kind: B
     has_building && build_request_changes_zone(tile, kind)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn update_placement_preview(
     window: Single<&Window, With<PrimaryWindow>>,
     camera: Single<&Camera, With<CityCamera>>,

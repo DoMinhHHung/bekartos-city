@@ -940,7 +940,6 @@ fn apply_presentation_color<'a>(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn should_sync_remove_hover_visual(
     presentation_changed: bool,
     residency_changed: bool,
@@ -949,6 +948,7 @@ fn should_sync_remove_hover_visual(
     presentation_changed || residency_changed || building_visual_missing
 }
 
+#[allow(clippy::too_many_arguments)]
 fn sync_remove_hover_visual(
     mut commands: Commands,
     presentation: Res<RemovePresentationState>,
