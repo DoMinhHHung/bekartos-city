@@ -317,6 +317,43 @@ mod tests {
     }
 
     #[test]
+    fn create_and_restore_reject_road_graph_occupation_with_a_clear_tile_flag() {
+        let mut map = MapResource::new(10, 10, 16.0);
+        let mut roads = RoadGraph::default();
+        let plan = roads
+            .plan_segment(&map, tile(1, 5), tile(8, 5), RoadType::Local)
+            .expect("road plan");
+        roads.apply_segment(&mut map, plan);
+
+        let target = tile(3, 5);
+        {
+            let mut tile_data = map.get_mut(target).expect("road tile resident");
+            tile_data.has_road = false;
+            tile_data.zone = ZoneKind::Residential;
+        }
+        let target_lot = lot(target.x, target.y);
+
+        let mut registry = BuildingRegistry::default();
+        assert_eq!(
+            registry.insert_new(target_lot, residential(), &map, &roads),
+            Err(BuildingRegistryError::Lot(LotError::RoadOccupied))
+        );
+
+        let id = BuildingId::new(1).expect("non-zero ID");
+        let record = BuildingRecord {
+            id,
+            lot: target_lot,
+            state: residential(),
+            removal_policy: RemovalPolicy::RequireConfirmation,
+        };
+        let allocator = BuildingIdAllocator::from_next_id(2).expect("issued ID");
+        assert_eq!(
+            BuildingRegistry::restore(allocator, [record], &map, &roads),
+            Err(BuildingRegistryError::Lot(LotError::RoadOccupied))
+        );
+    }
+
+    #[test]
     fn building_kind_must_match_the_lot_zone() {
         let mut world = World::new();
         let residential_lot = world.zone(3, 4, ZoneKind::Residential);

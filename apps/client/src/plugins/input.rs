@@ -8,7 +8,8 @@ use bevy::{
 use game_shared::{
     BuildKind, BuildRequested, BuildingId, BuildingKind, CityBudget, CreateBuildingRequested,
     DemolishBuildingRequested, DemolitionApproval, LotId, MapResource, RemovalPolicy, RoadGraph,
-    RoadSegmentRequested, RoadType, TileCoord, ZoneDensity, ZoneKind,
+    RoadSegmentRequested, RoadType, TileCoord, TileData, ZoneDensity, ZoneKind,
+    build_request_changes_zone,
 };
 use simulation::CommandQueue;
 
@@ -839,24 +840,6 @@ fn update_road_preview(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn preview_zone_change(tile: TileData, kind: BuildKind) -> bool {
-    match kind {
-        BuildKind::Zone(kind, density) => {
-            let density = if kind == ZoneKind::None {
-                ZoneDensity::Low
-            } else {
-                density
-            };
-            tile.zone != kind || tile.density != density
-        }
-        BuildKind::Clear | BuildKind::Remove => {
-            !tile.has_road
-                && (tile.zone != ZoneKind::None || tile.density != ZoneDensity::Low)
-        }
-        BuildKind::Road => false,
-    }
-}
-
 fn update_placement_preview(
     window: Single<&Window, With<PrimaryWindow>>,
     camera: Single<&Camera, With<CityCamera>>,
@@ -904,7 +887,7 @@ fn update_placement_preview(
         BuildTool::Zone(kind, density) => {
             let lot = LotId::from_tile(position);
             let occupied_lot_change = buildings.id_at_lot(lot).is_some()
-                && preview_zone_change(tile, BuildKind::Zone(kind, density));
+                && build_request_changes_zone(tile, BuildKind::Zone(kind, density));
             let valid = !tile.has_road
                 && (kind == ZoneKind::None || roads.has_road_frontage(position))
                 && !occupied_lot_change;
@@ -928,7 +911,7 @@ fn update_placement_preview(
         BuildTool::Clear => {
             let lot = LotId::from_tile(position);
             let occupied_lot_change = buildings.id_at_lot(lot).is_some()
-                && preview_zone_change(tile, BuildKind::Clear);
+                && build_request_changes_zone(tile, BuildKind::Clear);
             (
                 (tile.has_road
                     || tile.zone != ZoneKind::None

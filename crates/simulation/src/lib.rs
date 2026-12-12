@@ -11,7 +11,7 @@ use bevy_ecs::{
 use bevy_time::{Fixed, Time};
 use game_shared::{
     AppConfig, BuildAction, BuildKind, BuildOutcome, BuildOutcomeStatus, BuildRejectionReason,
-    BuildRequested, BuildingChangeKind, BuildingChanged, BuildingIdError, BuildingSnapshot,
+    BuildRequested, build_request_changes_zone, BuildingChangeKind, BuildingChanged, BuildingIdError, BuildingSnapshot,
     BuildingState, CityBudget, CreateBuildingRequested, DemolishBuildingRequested,
     DemolitionApproval, LotError, LotId, MapResource, RemovalPolicy, RoadGraph, RoadGraphChanged,
     RoadGraphError, RoadSegmentRemovalRequested, RoadSegmentRequested, TileChanged, TileCoord,
@@ -345,15 +345,9 @@ fn apply_one_build(
         },
     };
 
-    let changes_zone = match (request.kind, map.tile(request.position)) {
-        (BuildKind::Zone(kind, density), Some(tile)) => {
-            tile.zone != kind || tile.density != density
-        }
-        (BuildKind::Clear | BuildKind::Remove, Some(tile)) => {
-            !tile.has_road && tile.zone != game_shared::ZoneKind::None
-        }
-        _ => false,
-    };
+    let changes_zone = map
+        .tile(request.position)
+        .is_some_and(|tile| build_request_changes_zone(tile, request.kind));
     if changes_zone && let Some(existing) = buildings.get(LotId::from_tile(request.position)) {
         outcomes.write(BuildOutcome {
             action,
@@ -585,6 +579,11 @@ pub(crate) fn apply_build_request(
             if kind != Default::default() && !roads.has_road_frontage(request.position) {
                 return Err(BuildRejectionReason::NoRoadAccess);
             }
+            let density = if kind == game_shared::ZoneKind::None {
+                game_shared::ZoneDensity::Low
+            } else {
+                density
+            };
             if before.zone == kind && before.density == density {
                 return Ok(Vec::new());
             }
@@ -605,7 +604,9 @@ pub(crate) fn apply_build_request(
                     .remove_road_tile(map, request.position)
                     .map_err(BuildRejectionReason::RoadGraph);
             }
-            if before.zone == Default::default() {
+            if before.zone == Default::default()
+                && before.density == game_shared::ZoneDensity::Low
+            {
                 return Ok(Vec::new());
             }
             let mut tile = map

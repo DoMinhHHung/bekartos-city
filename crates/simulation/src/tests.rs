@@ -242,6 +242,48 @@ fn explicit_clear_removes_zone_while_road_removal_keeps_it() {
 }
 
 #[test]
+fn zone_none_high_normalizes_density_and_clear_emits_tile_changes_for_stale_density() {
+    let mut map = test_map();
+    let mut roads = RoadGraph::default();
+    let position = TileCoord { x: 4, y: 4 };
+    {
+        let mut tile = map.get_mut(position).expect("tile resident");
+        tile.zone = ZoneKind::Residential;
+        tile.density = game_shared::ZoneDensity::High;
+    }
+
+    let unzone = apply_build_request(
+        &mut map,
+        &mut roads,
+        BuildRequested {
+            position,
+            kind: BuildKind::Zone(ZoneKind::None, game_shared::ZoneDensity::High),
+        },
+    )
+    .expect("unzone should succeed");
+    assert_eq!(unzone.len(), 1, "unzone must publish TileChanged");
+    assert_eq!(unzone[0].after.zone, ZoneKind::None);
+    assert_eq!(unzone[0].after.density, game_shared::ZoneDensity::Low);
+
+    {
+        let mut tile = map.get_mut(position).expect("tile resident");
+        tile.density = game_shared::ZoneDensity::High;
+    }
+    let clear = apply_build_request(
+        &mut map,
+        &mut roads,
+        BuildRequested {
+            position,
+            kind: BuildKind::Clear,
+        },
+    )
+    .expect("clear stale density");
+    assert_eq!(clear.len(), 1, "clearing None/High must emit TileChanged");
+    assert_eq!(clear[0].before.density, game_shared::ZoneDensity::High);
+    assert_eq!(clear[0].after.density, game_shared::ZoneDensity::Low);
+}
+
+#[test]
 fn tick_rate_bounds_reject_sub_min_super_max_and_non_finite() {
     assert!(
         !AppConfig {
@@ -1132,6 +1174,9 @@ fn occupied_building_lot_rejects_rezone_and_clear_commands() {
         BuildKind::Clear,
         BuildKind::Remove,
     ] {
+        app.world_mut()
+            .resource_mut::<OutputMessageCounts>()
+            .last_rejection = None;
         app.world_mut()
             .resource_mut::<CommandQueue>()
             .enqueue_build(BuildRequested {

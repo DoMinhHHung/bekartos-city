@@ -42,6 +42,9 @@ impl LotId {
         map: &MapResource,
         roads: &RoadGraph,
     ) -> Result<ZoneKind, LotError> {
+        if roads.has_road_tile(self.0) {
+            return Err(LotError::RoadOccupied);
+        }
         let zone = self.zone(map)?;
         if !self.has_road_frontage(roads) {
             return Err(LotError::NoRoadFrontage);
@@ -133,6 +136,26 @@ mod tests {
 
         let lot = LotId::from_tile(tile(3, 3));
         assert_eq!(lot.zone(&map), Err(LotError::RoadOccupied));
+        assert_eq!(
+            lot.developable_zone(&map, &roads),
+            Err(LotError::RoadOccupied)
+        );
+    }
+
+    #[test]
+    fn road_graph_occupation_is_rejected_when_tile_flag_is_stale() {
+        let mut map = MapResource::new(8, 8, 16.0);
+        let mut roads = RoadGraph::default();
+        add_road(&mut map, &mut roads, tile(1, 3), tile(5, 3));
+        let target = tile(3, 3);
+        {
+            let mut data = map.get_mut(target).expect("resident road tile");
+            data.has_road = false;
+            data.zone = ZoneKind::Residential;
+        }
+
+        let lot = LotId::from_tile(target);
+        assert_eq!(lot.zone(&map), Ok(ZoneKind::Residential));
         assert_eq!(
             lot.developable_zone(&map, &roads),
             Err(LotError::RoadOccupied)

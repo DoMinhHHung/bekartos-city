@@ -514,20 +514,20 @@ impl MapResource {
 
     pub fn iter_resident_tiles(&self) -> impl Iterator<Item = (TileCoord, &TileData)> {
         let size = normalize_chunk_size(self.chunk_size_tiles) as usize;
-        let size_i32 = size as i32;
+        let size_i64 = i64::try_from(size).ok()?;
         self.chunks.iter().flat_map(move |(chunk_coord, chunk)| {
-            let base_x = chunk_coord.x.saturating_mul(size_i32);
-            let base_y = chunk_coord.y.saturating_mul(size_i32);
+            let base_x = i64::from(chunk_coord.x).checked_mul(size_i64)?;
+            let base_y = i64::from(chunk_coord.y).checked_mul(size_i64)?;
             let bounds = self.bounds;
             chunk
                 .tiles
                 .iter()
                 .enumerate()
                 .filter_map(move |(idx, tile)| {
-                    let lx = (idx % size) as i32;
-                    let ly = (idx / size) as i32;
-                    let x = base_x.checked_add(lx)?;
-                    let y = base_y.checked_add(ly)?;
+                    let lx = i64::try_from(idx % size).ok()?;
+                    let ly = i64::try_from(idx / size).ok()?;
+                    let x = i32::try_from(base_x.checked_add(lx)?).ok()?;
+                    let y = i32::try_from(base_y.checked_add(ly)?).ok()?;
                     let pos = TileCoord { x, y };
                     if let Some(b) = bounds
                         && (pos.x < 0
@@ -829,6 +829,25 @@ pub enum BuildKind {
     Remove,
 }
 
+/// Returns whether a zone/clear command would mutate a tile's zone state.
+pub fn build_request_changes_zone(tile: TileData, kind: BuildKind) -> bool {
+    match kind {
+        BuildKind::Zone(zone, density) => {
+            let density = if zone == ZoneKind::None {
+                ZoneDensity::Low
+            } else {
+                density
+            };
+            tile.zone != zone || tile.density != density
+        }
+        BuildKind::Clear | BuildKind::Remove => {
+            !tile.has_road
+                && (tile.zone != ZoneKind::None || tile.density != ZoneDensity::Low)
+        }
+        BuildKind::Road => false,
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BuildRequested {
     pub position: TileCoord,
@@ -845,6 +864,46 @@ pub struct TileChanged {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn iter_resident_tiles_uses_i64_near_i32_minimum() {
+        let config = AppConfig {
+            chunk_size_tiles: 3,
+            ..AppConfig::default()
+        };
+        let mut map = MapResource::from_config(&config);
+        let minimum = TileCoord { x: i32::MIN, y: 0 };
+        let chunk = map.chunk_of(minimum).expect("tile belongs to a chunk");
+        map.ensure_chunk(chunk).expect("chunk should load");
+
+        let tiles: Vec<_> = map.iter_resident_tiles().collect();
+        assert_eq!(tiles.len(), 2);
+        assert!(tiles.iter().any(|(position, _)| position.x == i32::MIN));
+        assert!(tiles.iter().any(|(position, _)| position.x == i32::MIN + 1));
+    }
+
+    #[test]
+    fn build_request_zone_predicate_normalizes_none_density_and_detects_clear() {
+        let mut tile = TileData {
+            zone: ZoneKind::Residential,
+            density: ZoneDensity::High,
+            ..default()
+        };
+        assert!(build_request_changes_zone(
+            tile,
+            BuildKind::Zone(ZoneKind::None, ZoneDensity::High)
+        ));
+        tile.zone = ZoneKind::None;
+        tile.density = ZoneDensity::Low;
+        assert!(!build_request_changes_zone(
+            tile,
+            BuildKind::Zone(ZoneKind::None, ZoneDensity::High)
+        ));
+        tile.density = ZoneDensity::High;
+        assert!(build_request_changes_zone(tile, BuildKind::Clear));
+        tile.density = ZoneDensity::Low;
+        assert!(!build_request_changes_zone(tile, BuildKind::Clear));
+    }
 
     #[test]
     fn tile_coordinate_round_trips_through_world_center() {
