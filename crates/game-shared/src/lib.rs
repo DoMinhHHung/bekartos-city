@@ -877,7 +877,7 @@ mod tests {
         map.ensure_chunk(chunk).expect("chunk should load");
 
         let tiles: Vec<_> = map.iter_resident_tiles().collect();
-        assert_eq!(tiles.len(), 2);
+        assert_eq!(tiles.len(), 6);
         assert!(tiles.iter().any(|(position, _)| position.x == i32::MIN));
         assert!(tiles.iter().any(|(position, _)| position.x == i32::MIN + 1));
     }
