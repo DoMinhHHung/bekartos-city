@@ -4,9 +4,9 @@ use bevy_ecs::prelude::{Message, Resource};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    BuildingId, BusLaneAllocation, LaneLayout, LotError, LotId, MapResource, RoadProfile,
-    RoadProfileCatalog, RoadProfileError, RoadProfileId, TileChanged, TileCoord, ZoneDensity,
-    ZoneKind,
+    BuildingId, BusLaneAllocation, LaneLayout, LotError, LotId, MapResource, RoadCrossSectionMm,
+    RoadProfile, RoadProfileCatalog, RoadProfileError, RoadProfileId, TileChanged, TileCoord,
+    ZoneDensity, ZoneKind,
 };
 
 /// Backward-compatible alias; new placement costs come from the selected profile.
@@ -118,6 +118,37 @@ impl RoadEdge {
             false => Some(BusLaneAllocation {
                 forward: profile.bus_lanes.reverse,
                 reverse: profile.bus_lanes.forward,
+            }),
+        }
+    }
+
+    pub fn cross_section_from(
+        &self,
+        from: RoadNodeId,
+        profile: &RoadProfile,
+    ) -> Option<RoadCrossSectionMm> {
+        if profile.id != self.profile_id {
+            return None;
+        }
+        let cross_section = profile.cross_section;
+        match self.profile_direction_from(from)? {
+            true => Some(cross_section),
+            false => Some(RoadCrossSectionMm {
+                motor_lane_width_mm: cross_section.motor_lane_width_mm,
+                pedestrian_path_width_mm: cross_section.pedestrian_path_width_mm,
+                tram_track_width_mm: cross_section.tram_track_width_mm,
+                sidewalk_left_mm: cross_section.sidewalk_right_mm,
+                sidewalk_right_mm: cross_section.sidewalk_left_mm,
+                parking_left_mm: cross_section.parking_right_mm,
+                parking_right_mm: cross_section.parking_left_mm,
+                bike_left_mm: cross_section.bike_right_mm,
+                bike_right_mm: cross_section.bike_left_mm,
+                shoulder_left_mm: cross_section.shoulder_right_mm,
+                shoulder_right_mm: cross_section.shoulder_left_mm,
+                median_mm: cross_section.median_mm,
+                verge_left_mm: cross_section.verge_right_mm,
+                verge_right_mm: cross_section.verge_left_mm,
+                total_width_mm: cross_section.total_width_mm,
             }),
         }
     }
@@ -1328,6 +1359,47 @@ mod road_profile_integration_tests {
                 let reverse_layout = edge.lane_layout_from(reverse_from, profile).unwrap();
                 assert_eq!(reverse_layout.forward, profile.lanes.reverse);
                 assert_eq!(reverse_layout.reverse, profile.lanes.forward);
+
+                let forward_cross_section = edge
+                    .cross_section_from(edge.profile_forward_from, profile)
+                    .unwrap();
+                let reverse_cross_section = edge.cross_section_from(reverse_from, profile).unwrap();
+                assert_eq!(
+                    forward_cross_section.sidewalk_left_mm,
+                    profile.cross_section.sidewalk_left_mm
+                );
+                assert_eq!(
+                    reverse_cross_section.sidewalk_left_mm,
+                    profile.cross_section.sidewalk_right_mm
+                );
+                assert_eq!(
+                    reverse_cross_section.sidewalk_right_mm,
+                    profile.cross_section.sidewalk_left_mm
+                );
+                assert_eq!(
+                    reverse_cross_section.parking_left_mm,
+                    profile.cross_section.parking_right_mm
+                );
+                assert_eq!(
+                    reverse_cross_section.parking_right_mm,
+                    profile.cross_section.parking_left_mm
+                );
+                assert_eq!(
+                    reverse_cross_section.bike_left_mm,
+                    profile.cross_section.bike_right_mm
+                );
+                assert_eq!(
+                    reverse_cross_section.bike_right_mm,
+                    profile.cross_section.bike_left_mm
+                );
+                assert_eq!(
+                    reverse_cross_section.shoulder_left_mm,
+                    profile.cross_section.shoulder_right_mm
+                );
+                assert_eq!(
+                    reverse_cross_section.verge_left_mm,
+                    profile.cross_section.verge_right_mm
+                );
             }
 
             if profile_id == profile_ids::GRAVEL_ONE_WAY
