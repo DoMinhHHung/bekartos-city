@@ -39,6 +39,7 @@ RoadGraph is an in-memory Bevy resource and is not serialized. No on-disk graph 
 - The fixed-tick queue applies at most 64 FIFO commands per tick and exposes `command_queue_depth` plus `commands_processed_last_tick`.
 - Catalog IDs and names are pinned by a golden test; IDs are sorted for binary lookup and static catalog validation is cached once.
 - Symmetric placement has direction-independent graph equality; edge accessors reject non-endpoint queries.
+- An ignored manual microbenchmark measures frontage checks for 10,000 lots against a 2,000-edge graph without imposing flaky wall-clock thresholds. Run with `cargo test -p game-shared benchmark_frontage_for_10000_lots_against_2000_edges -- --ignored --nocapture`.
 - RoadNode no longer exposes the legacy public `road_type` field; callers should use edge profile IDs. The Local/Collector request adapter remains available.
 
 ## Deferred behavior and reserved metadata
