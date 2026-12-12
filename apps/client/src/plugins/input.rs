@@ -838,12 +838,7 @@ fn update_road_preview(
     *visibility = Visibility::Visible;
 }
 
-#[allow(clippy::too_many_arguments)]
-fn occupied_lot_would_reject_preview(
-    has_building: bool,
-    tile: TileData,
-    kind: BuildKind,
-) -> bool {
+fn occupied_lot_would_reject_preview(has_building: bool, tile: TileData, kind: BuildKind) -> bool {
     has_building && build_request_changes_zone(tile, kind)
 }
 
@@ -990,7 +985,11 @@ mod tests {
             tile,
             BuildKind::Zone(ZoneKind::Commercial, ZoneDensity::High)
         ));
-        assert!(occupied_lot_would_reject_preview(true, tile, BuildKind::Clear));
+        assert!(occupied_lot_would_reject_preview(
+            true,
+            tile,
+            BuildKind::Clear
+        ));
         assert!(!occupied_lot_would_reject_preview(
             false,
             tile,
