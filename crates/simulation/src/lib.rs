@@ -297,7 +297,12 @@ fn apply_one_road_profile_segment_with_action(
             });
             outcomes.write(BuildOutcome { action, status: BuildOutcomeStatus::Accepted { cost_minor_units } });
         }
-        Err(reason) => outcomes.write(BuildOutcome { action, status: BuildOutcomeStatus::Rejected(reason) }),
+        Err(reason) => {
+            outcomes.write(BuildOutcome {
+                action,
+                status: BuildOutcomeStatus::Rejected(reason),
+            });
+        }
     }
 }
 

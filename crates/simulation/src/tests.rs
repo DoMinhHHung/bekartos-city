@@ -5,8 +5,7 @@ use bevy_time::{Fixed, Time, TimePlugin, TimeUpdateStrategy};
 use game_shared::{
     AppConfig, DEFAULT_CITY_BUDGET_MINOR_UNITS, DEFAULT_SIMULATION_TICK_HZ, MAX_SIMULATION_TICK_HZ,
     MIN_SIMULATION_TICK_HZ, ROAD_COST_PER_TILE_MINOR_UNITS, RoadProfileId,
-    RoadProfileSegmentRequested, RoadType, TileCoord, TimeResource, profile_ids,
-    ZoneKind,
+    RoadProfileSegmentRequested, RoadType, TileCoord, TimeResource, ZoneKind, profile_ids,
 };
 use std::time::Duration;
 
@@ -470,12 +469,22 @@ fn schedule_test_app(tick_hz: f64, frame_ms: u64) -> App {
 
 fn road_cmd(start: TileCoord, end: TileCoord) -> SimulationCommand {
     SimulationCommand::RoadSegment(RoadSegmentRequested {
-        start, end, road_type: RoadType::Local,
+        start,
+        end,
+        road_type: RoadType::Local,
     })
 }
 
-fn profile_road_cmd(start: TileCoord, end: TileCoord, profile_id: RoadProfileId) -> SimulationCommand {
-    SimulationCommand::RoadProfileSegment(RoadProfileSegmentRequested { start, end, profile_id })
+fn profile_road_cmd(
+    start: TileCoord,
+    end: TileCoord,
+    profile_id: RoadProfileId,
+) -> SimulationCommand {
+    SimulationCommand::RoadProfileSegment(RoadProfileSegmentRequested {
+        start,
+        end,
+        profile_id,
+    })
 }
 
 #[test]
@@ -527,19 +536,33 @@ fn profile_command_applies_on_fixed_tick_and_uses_catalog_cost() {
     let mut app = schedule_test_app(10.0, 100);
     let start = TileCoord { x: 2, y: 2 };
     let end = TileCoord { x: 5, y: 2 };
-    app.world_mut().resource_mut::<PendingTestEnqueue>().0 =
-        Some(profile_road_cmd(start, end, profile_ids::DIRT_LOCAL_TWO_WAY));
+    app.world_mut().resource_mut::<PendingTestEnqueue>().0 = Some(profile_road_cmd(
+        start,
+        end,
+        profile_ids::DIRT_LOCAL_TWO_WAY,
+    ));
     app.update();
     assert_eq!(app.world().resource::<CommandQueue>().len(), 1);
     app.update();
     let graph = app.world().resource::<RoadGraph>();
     assert_eq!(graph.node_count(), 4);
     assert_eq!(graph.edge_count(), 3);
-    assert!(graph.edges().all(|edge| edge.profile_id == profile_ids::DIRT_LOCAL_TWO_WAY));
+    assert!(
+        graph
+            .edges()
+            .all(|edge| edge.profile_id == profile_ids::DIRT_LOCAL_TWO_WAY)
+    );
     let expected_cost = 4 * 5_000;
-    assert_eq!(app.world().resource::<CityBudget>().available_minor_units,
-        DEFAULT_CITY_BUDGET_MINOR_UNITS - expected_cost);
-    assert_eq!(app.world().resource::<OutputMessageCounts>().last_accepted_cost, Some(expected_cost));
+    assert_eq!(
+        app.world().resource::<CityBudget>().available_minor_units,
+        DEFAULT_CITY_BUDGET_MINOR_UNITS - expected_cost
+    );
+    assert_eq!(
+        app.world()
+            .resource::<OutputMessageCounts>()
+            .last_accepted_cost,
+        Some(expected_cost)
+    );
 }
 
 #[test]
@@ -550,16 +573,27 @@ fn unknown_profile_command_is_rejected_without_mutating_world_or_budget() {
     let before = map.clone();
     let id = RoadProfileId(u16::MAX);
     assert_eq!(
-        apply_road_profile_segment(&mut map, &mut roads, &mut budget,
+        apply_road_profile_segment(
+            &mut map,
+            &mut roads,
+            &mut budget,
             RoadProfileSegmentRequested {
-                start: TileCoord { x: 2, y: 2 }, end: TileCoord { x: 5, y: 2 }, profile_id: id,
-            }),
-        Err(BuildRejectionReason::RoadGraph(RoadGraphError::UnknownRoadProfile(id)))
+                start: TileCoord { x: 2, y: 2 },
+                end: TileCoord { x: 5, y: 2 },
+                profile_id: id,
+            }
+        ),
+        Err(BuildRejectionReason::RoadGraph(
+            RoadGraphError::UnknownRoadProfile(id)
+        ))
     );
     assert_eq!(map, before);
     assert_eq!(roads.node_count(), 0);
     assert_eq!(roads.edge_count(), 0);
-    assert_eq!(budget.available_minor_units, DEFAULT_CITY_BUDGET_MINOR_UNITS);
+    assert_eq!(
+        budget.available_minor_units,
+        DEFAULT_CITY_BUDGET_MINOR_UNITS
+    );
 }
 
 #[test]
