@@ -3,10 +3,10 @@
 - Repository: `DoMinhHHung/bekartos-city`
 - Branch: `feat/p04-building-foundation`
 - PR: #3, open and unmerged
-- Latest validated source HEAD: `243b211f7ce58feb288ecce552de10e3da1ca4b8`.
-- GitHub Actions [run #217](https://github.com/DoMinhHHung/bekartos-city/actions/runs/48910071123) completed successfully on that exact source SHA; all 8 jobs passed.
+- Latest validated source HEAD: `50eecc95a8aeaa08ccac5680f19a7c06d3f36031`.
+- GitHub Actions [run #227](https://github.com/DoMinhHHung/bekartos-city/actions/runs/48911114524) completed successfully on that exact source SHA; all 8 jobs passed.
 - Earlier GitHub Actions [run #193](https://github.com/DoMinhHHung/bekartos-city/actions/runs/48825203592) validated only source commit `54c84f5863c0b3b8e8cdaa6f5e3dfb14dfc0e717`; it is historical evidence, not validation for the later remediation.
-- The current HEAD after this status-document-only refresh changes no source code or lockfile. CI for the resulting documentation HEAD is still a separate check.
+- The current HEAD after this status-document-only refresh changes no source code or lockfile. CI for the resulting documentation HEAD is checked separately.
 - Native interactive validation and final independent Claude review remain separate gates.
 - PR #3 remains open and unmerged.
 
@@ -45,9 +45,9 @@
 
 ## CI validation on exact source HEAD
 
-<badge color="success">PASS — GitHub Actions run #217</badge>
+<badge color="success">PASS — GitHub Actions run #227</badge>
 
-Validated source HEAD: `243b211f7ce58feb288ecce552de10e3da1ca4b8`
+Validated source HEAD: `50eecc95a8aeaa08ccac5680f19a7c06d3f36031`
 
 - [x] Locked metadata and lockfile validation
 - [x] `cargo fmt --all -- --check`
