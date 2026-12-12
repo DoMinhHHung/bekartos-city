@@ -38,35 +38,65 @@ Acceptance: cargo fmt, locked cargo check, locked cargo test, locked Clippy, and
 - [x] Define coordinate, tile, world, and chunk conversion invariants.
 - [x] Add configurable dimensions, tile size, seed, and procedural terrain generation.
 - [ ] Add a versioned external map-loading format.
-- [x] Add 16x16 tile chunk coordinates, clipped chunk bounds, and dirty-chunk visual refresh.
-- [ ] Add visible-chunk culling/streaming and profile tile sprites versus batched meshes.
+- [x] Add 16x16 tile chunk coordinates and Euclidean negative-coordinate conversion.
+- [x] Refactor canonical world state to sparse `BTreeMap<ChunkCoord, ChunkData>` with deterministic on-demand terrain and per-tile modification tracking.
+- [x] Add visible-chunk streaming with queue/resident budgets, operation pins, unload/reload preservation, and dirty-chunk rebuilds.
+- [x] Add `ChunkStreamingMetrics` counters for residency, modified chunks, queue depth, load/unload, rebuilds, and mesh-entity count.
 - [x] Add elevation coloring, map camera bounds, drag pan, and zoom-to-cursor.
+- [x] Remove map camera bounds to support free navigation beyond initial map.
+- [x] Add Q/E camera rotation around Z-axis.
+- [x] Add Z/C camera pitch with clamped orthographic Camera3d rig.
 - [ ] Add slope visualization and pinch zoom for touch devices.
 - [x] Add boundary and terrain-seed regression tests.
 
-Deliverable: configurable world data independent from visual entities.
+Deliverable: configurable world data independent from visual entities; camera controls for free navigation.
 
-Acceptance: coordinate round-trips; invalid coordinates are rejected; chunk boundaries never lose/duplicate tiles; only dirty/visible chunks are rebuilt. Dependency: Phase 1. Risk: entity/render cost. Mitigation: profile tile sprites vs batched meshes.
+Acceptance: coordinate round-trips; invalid coordinates are rejected; chunk boundaries never lose/duplicate tiles; visible residency stays within the configured budget except for explicitly pinned operations; only dirty chunks rebuild; camera rotates and moves freely. Runtime profiling and extreme-distance floating-origin precision remain open. Dependency: Phase 1. Risk: entity/render cost. Mitigation: profile tile sprites vs batched meshes.
+
+**P04 update:** Sparse `MapResource` and bounded render residency are implemented. Modified chunks are retained in session memory to preserve edits; disk persistence, mesh batching profiling, floating-origin rebasing, and measured runtime profiling remain future work.
 
 ## Phase 3 — Road graph and zoning (L)
 
-- [x] Define stable road node/edge IDs, road types, and graph invariants.
+- [x] Define stable road node/edge IDs, basic Local/Collector road types, and graph invariants.
 - [x] Implement straight road placement validation, insert, remove, and intersection merge.
 - [x] Reject duplicate, invalid, overlapping, conflicting-type, and out-of-bounds segments atomically.
 - [x] Add construction costs and structured accepted/rejected/no-op outcomes.
 - [x] Add R/C/I zones with cardinal road-frontage checks.
+- [x] Add manual density tiers (Low/High) for each zone type.
+- [x] Add Remove tool (R key) for explicit zone/road deletion.
 - [x] Add road surface/center-marking and R/C/I zoning overlays with valid/invalid placement previews.
+- [x] Add distinct colors for low/high density zones (lighter = low, darker = high).
 - [x] Add exhaustive deterministic graph property tests across horizontal and vertical grid segments, edge direction, apply/remove invariants, and isolated-node pruning.
+- [x] Add test for independent density changes.
 
-Deliverable: connected basic roads and valid zoned tiles. The graph uses tile-center nodes and orthogonal edges; curved geometry and developable lots remain out of scope.
+Deliverable: connected basic roads, valid zoned tiles with player-selected density, and explicit remove tool. The graph uses tile-center nodes and orthogonal edges; curved geometry and developable lots remain out of scope. Density does not auto-upgrade.
 
-Acceptance: graph connectivity and invariants hold; repeated commands do not duplicate edges; rejected commands do not mutate state or money; no zone can be placed without valid road access. Dependency: Phase 2. Risk: geometry complexity. Mitigation: grid-aligned straight roads first; curves/elevation later.
+Acceptance: graph connectivity and invariants hold; repeated commands do not duplicate edges; rejected commands do not mutate state or money; no zone can be placed without valid road access; density is stored and can be changed independently; remove tool deletes zones/roads correctly. Dependency: Phase 2. Risk: geometry complexity. Mitigation: grid-aligned straight roads first; curves/elevation later.
+
+## Phase 3 follow-up — Road Network v2 (XL)
+
+The current road graph is intentionally a basic orthogonal Local/Collector prototype. Do not treat it as the complete CS1/CS2-style road system.
+
+- [ ] Add a data-driven Small/Medium/Large/Highway profile catalog with surface, lane count, one-way/asymmetric direction, access rules, zoning policy, and composable road features.
+- [ ] Add pedestrian paths/streets, bus-only roads, bus lanes, tram tracks, bike lanes, parking, sidewalks, medians, verges, and sound-barrier modifiers.
+- [ ] Replace axis-aligned tile-only road paths with stable segment IDs and quantized centerline geometry.
+- [ ] Implement straight, curved, and freeform placement; deterministic curve sampling and intersection splitting.
+- [ ] Implement Grid, Parallel, Replace/Upgrade, snapping, road guides, angle/grade/radius previews.
+- [ ] Add profile-aware road ribbon meshes, lane markings, and chunk-local rebuilds.
+- [ ] Add elevated/bridge/tunnel/cut-fill sections, highway ramps, roundabouts, cul-de-sacs, and intersection controls.
+- [ ] Add migration and regression tests for legacy Local/Collector data and signed chunk boundaries.
+
+Deliverable: a profile-driven, curved road network with a complete initial road catalog and usable road-building tools. Traffic AI, route finding, parking choice, and transit simulation remain separate systems.
+
+Acceptance: profile metadata drives visible geometry and zoning/access behavior; curves render smoothly and remain topologically connected; one-way/asymmetric direction is correct; upgrades and intersections are atomic; chunk streaming preserves road geometry; desktop and WASM builds pass with native runtime evidence. Detailed implementation slices and acceptance tests are in `docs/milestones/P03-T02-road-network-v2.md`.
 
 ## Phase 4 — Simulation tick, growth, and demand (L)
 
 - [x] Formalize ordered simulation system sets and tick input ordering.
-- [ ] Add stable lot/building/household/workplace IDs.
-- [ ] Add building capacity, occupancy, construction progress, residents, and jobs.
+- [x] Add stable LotId and BuildingId and authoritative BuildingRegistry with monotonic allocation and lot/ID indexes.
+- [x] Add typed create/demolish commands, explicit removal policy/approval, BuildingChanged Created/Removed, and client ID-keyed building visuals.
+- [ ] Define and implement a trusted internal building-state transition API. `UpdateBuildingRequested` is not implemented; `BuildingChangeKind::Updated` remains a reserved event variant.
+- [x] Add the building domain model: capacity (Low = 8, High = 24), aggregate residents/jobs, integer construction progress, and invariants (automatic growth/construction progression remain out of scope).
 - [ ] Add aggregate R/C/I demand and growth rules.
 - [ ] Add seeded RNG with explicit seed ownership.
 - [ ] Add local pause/speed controls and replay tests.
@@ -159,6 +189,8 @@ Acceptance: new player completes planning -> growth -> budget/service loop witho
 
 ## Deferred beyond MVP
 
+- [ ] Individual household and workplace identities, deferred until first-class cohorts or agents are genuinely required. The MVP keeps residents and jobs as aggregate values on buildings.
+- [ ] Multi-tile parcels (lot merging/splitting) and the lifecycle of standing buildings when frontage or zoning is removed.
 - [ ] Mixed-use, density tiers, complex district policies.
 - [ ] Full daily schedules and individual citizen needs.
 - [ ] Multi-stage supply chains and external markets.

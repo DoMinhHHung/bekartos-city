@@ -1,40 +1,37 @@
 # Bekartos-City
 
-Bekartos-City is a Rust + Bevy city-building game project for desktop platforms and a browser-based WebAssembly client. The design goal is to combine the approachable planning loop of Cities: Skylines with deeper simulation systems introduced gradually as the project matures.
+Bekartos-City is a Rust + Bevy city-building prototype for desktop platforms and a browser-based WebAssembly client. Its planning loop takes inspiration from Cities: Skylines, while simulation, rendering, persistence, and multiplayer systems are developed incrementally.
 
 Repository: https://github.com/DoMinhHHung/bekartos-city
 
 ## Current project status
 
-The repository contains the initial development foundation, seeded world data, and the first road-network/zoning slice. It is still an early prototype, not a complete playable city-builder.
+The repository contains a working development foundation for a sparse 3D world, roads, zoning, building placement, and explicit demolition. It is still an early prototype, not a complete playable city-builder.
 
 Implemented:
 - Cargo workspace split into shared domain types, simulation, client, and server bootstrap.
-- Bevy 0.20.1 2D client shell.
-- Configurable map dimensions, tile size, 16 x 16 tile chunk size, world seed, and terrain amplitude through AppConfig.
-- Reproducible seeded terrain generation stored as domain tile data.
-- Tile and chunk coordinate conversion, clipped edge-chunk bounds, and boundary/seed tests.
-- Chunk-grouped tile visual creation and dirty-chunk visual refresh.
-- Orthographic camera movement, middle-mouse drag pan, map bounds, and mouse-wheel zoom anchored at the pointer.
-- Stable road node IDs based on tile coordinates and stable edge IDs based on canonical endpoint pairs.
-- Straight, grid-aligned road placement/removal, automatic intersection merging, duplicate/overlap validation, and road-graph consistency tests.
-- A small city construction budget with integer minor units and structured build outcomes.
-- R/C/I zoning that requires a cardinally adjacent road tile, with transparent per-zone overlays.
-- Road surface and center-marking overlays for straight segments and intersections.
-- Desktop drag road placement with a green/red validity preview based on graph rules and available funds; touch placement uses two taps to define a road segment.
-- Green/red tile placement previews for zoning and clear tools.
-- Exhaustive deterministic graph property tests covering axis-aligned segments, direction-independent edge IDs, connectivity, segment removal, and isolated-node pruning.
-- GitHub Actions checks for formatting, Clippy, locked Windows/macOS/Linux compilation, declared-MSRV compilation, workspace tests, locked WebAssembly compilation, and dependency auditing against Cargo.lock.
-- Pinned GitHub Actions dependencies, Dependabot configuration, and a weekly audit schedule (which becomes active when the workflow is present on the default branch).
-- Architecture, product-scope, contribution, roadmap, security, repository-setup, and architecture decision documents.
+- Bevy 0.20.1 client with orthographic 3D camera and chunk-grouped 3D presentation.
+- Sparse signed-coordinate world storage with deterministic seeded terrain. `AppConfig::default().infinite_world` is `true`; the default world is not limited to 64 x 64 tiles.
+- Optional finite map bounds for scenarios and tests. A 64 x 64 map is a finite configuration, not the default world size.
+- 16 x 16 tile chunks by default, clipped finite-map chunk bounds, Euclidean negative-coordinate conversion, and per-tile modification tracking.
+- Visible-chunk selection from the camera frustum's intersection with the ground plane, nearest-first loading, a per-frame load budget, operation pins, render unload/reload, and dirty-chunk rebuilds.
+- Canonical road graph with stable coordinate-based node IDs, stable edge IDs, straight orthogonal road placement/removal, intersection merging, and graph validation.
+- Integer-minor-unit road construction budget and structured accepted/rejected/no-op build outcomes.
+- Residential, commercial, and industrial zoning with manual Low/High density and cardinal road-frontage rules.
+- Stable `LotId`/`BuildingId`, a simulation-owned building registry, client read model, and building visuals.
+- Explicit building creation and demolition. Repainting or clearing a lot that contains a building is rejected; demolish the building explicitly before changing its zoning.
+- Remove Mode, building demolition confirmation UI, and client-only hover/placement previews.
+- Orthographic camera pan, Q/E yaw, Z/C pitch, cursor-anchored wheel zoom, ground-plane picking, and CAPS LOCK double-press orientation reset.
+- Regression tests for coordinates, roads, zoning, building invariants, occupied-lot protection, camera/frustum visibility, chunk selection, input suppression, and snapshot synchronization.
+- GitHub Actions checks for formatting, Clippy, native platform compilation, declared MSRV, workspace tests, WASM compilation, and dependency auditing.
 
 Not implemented yet:
-- Versioned external map loading, visible-chunk culling/streaming, mesh profiling, slope visualization, and pinch zoom.
-- Curved roads, lane geometry, road upgrades, advanced intersection geometry, detailed rejection-reason UI, and complex road editing tools.
-- Developable lots, building growth, full economy, public services, or traffic simulation.
-- Save/load and save migrations.
+- Automatic building growth, RCI demand, occupancy progression, staged construction, or building/economy costs.
+- Save/load, save migrations, and durable persistence of modified chunks/building records.
+- Curved/freeform roads, lane geometry, road upgrades, advanced intersections, and the expanded CS1/CS2 road catalog.
+- Native runtime screenshots, measured CPU/GPU/memory/frame-time benchmarks, and a verified desktop/mobile support matrix.
+- Touch pan/pinch and a verified mobile interaction flow. Two-tap road placement is available, but it does not replace physical-device validation.
 - Network transport, lobby/session management, replication, authentication, or online multiplayer.
-- A tested browser deployment pipeline or verified smartphone performance.
 
 The server executable is currently a headless bootstrap that initializes the same simulation plugin and exits after one update. It is not an online game server.
 
@@ -45,7 +42,7 @@ The server executable is currently a headless bootstrap that initializes the sam
       server/                 Headless simulation bootstrap
     crates/
       game-shared/            Shared domain data, coordinates, terrain, road graph, and messages
-      simulation/              Reusable simulation plugin and command handling
+      simulation/             Reusable simulation plugin and command handling
     docs/
       ARCHITECTURE.md
       CONTRIBUTING.md
@@ -89,36 +86,51 @@ Install the WebAssembly target when needed:
 
     cargo run -p bekartos-client
 
-Controls:
-- WASD or arrow keys: move the camera.
-- Middle-mouse drag: pan the camera.
-- Mouse wheel: zoom toward the pointer.
-- 1: road tool; drag between tile centers to place a straight road.
-- 2: residential zoning.
-- 3: commercial zoning.
-- 4: industrial zoning.
-- 5: clear/demolish a road tile or remove a zone.
-- Left mouse click or a touch tap: apply the selected zoning/clear tool.
-- On touch, use two taps to set the start and end of a road segment.
+### Controls
 
-Roads are centerline graph paths over the tile grid. Segment endpoints must share the same row or column. Intersections merge when paths share a tile. Each new road tile costs 150.00 currency units; the initial prototype budget is 50,000.00. Currency is stored as integer minor units. These balance values are provisional and will be tuned during the economy phase.
+| Input | Action |
+|---|---|
+| WASD or arrow keys | Move the camera relative to its orientation |
+| Middle-mouse drag | Pan the camera |
+| Mouse wheel | Zoom toward the cursor's ground-plane position |
+| Q / E | Rotate camera yaw |
+| Z / C | Adjust camera pitch within its limits |
+| CAPS LOCK twice within 450 ms | Reset yaw and pitch without changing focus or zoom |
+| 1 | Select straight road tool |
+| 2 / 3 | Residential zoning: Low / High |
+| 4 / 5 | Commercial zoning: Low / High |
+| 6 / 7 | Industrial zoning: Low / High |
+| 8 | Select Place Building |
+| 0 | Select Clear |
+| R | Toggle Remove Mode without changing the selected construction tool |
+| Left mouse click / touch tap | Apply the selected non-road tool, or interact with the active Remove Mode target |
 
-Zoning requires an adjacent road tile (four-way/cardinal adjacency). A zone cannot occupy a road tile. R/C/I overlays use distinct translucent tints. Hover previews show green for a valid placement and red when road alignment, road access, tile occupancy, or available funds would reject the command. Build commands return structured accepted/rejected outcomes; a future UI will display detailed rejection reasons. Road removal removes the selected segment and preserves a shared intersection when other edges still use it.
+Road placement uses a mouse drag between tile centers or two touch taps to define the endpoints. Road segments must be horizontal or vertical. Intersections merge when paths share a tile.
 
-The default world is 64 x 64 tiles, with a 16 x 16 tile chunk grid. Terrain elevations are generated from AppConfig.world_seed and AppConfig.terrain_amplitude_meters. The visual prototype still creates one sprite per tile; chunk grouping limits dirty visual refreshes but does not yet cull off-screen chunks.
+Clear removes a road or clears an unoccupied zone; it does **not** demolish a building. A lot containing a building cannot be rezoned or cleared until the building is explicitly demolished through Remove Mode. Building demolition follows its configured policy; the current creation default requires confirmation through the Yes/No UI. Remove Mode target selection prioritizes a building over a road or zone at the same tile.
+
+Each new road tile currently costs 150.00 currency units; the initial prototype budget is 50,000.00. Currency is stored as integer minor units. These balance values are provisional and will be tuned during the economy phase.
+
+Zoning requires a road tile in one of the four cardinally adjacent positions and cannot occupy a road tile. Low/High density is selected manually. Placement previews are client-only feedback; the simulation remains authoritative and may reject requests.
+
+## World and chunk presentation
+
+The default world is sparse and uses signed tile/chunk coordinates with `infinite_world = true`. The configured 64 x 64 tile dimensions apply only when `infinite_world = false`. The default chunk edge is 16 tiles.
+
+The client renders 3D tile, road, zone, and building visuals under chunk roots. Visible chunks are selected from the camera frustum's ground-plane footprint, prioritized near the camera, and loaded within a per-frame budget. A chunk that is no longer selected and is not pinned may lose its render entities even if the resident count is below the budget. This visual unload is separate from authoritative data: modified chunk data remains in session memory so edits survive a later visual reload. Unmodified terrain can be regenerated deterministically. This is not disk persistence, and the current meshes are not merged into batched chunk geometry.
 
 ## Run the headless bootstrap
 
     cargo run -p bekartos-server
 
-The command initializes the headless simulation plugin, reports the sample map dimensions, and exits. Networking and a long-running server loop are intentionally deferred.
+The command initializes the headless simulation plugin and exits. Networking and a long-running server loop are intentionally deferred.
 
 ## Build and test
 
     cargo metadata --locked --format-version 1 --no-deps
     cargo fmt --all -- --check
     cargo check --locked --workspace --all-targets --all-features
-    cargo test --locked --workspace --all-targets --all-features
+    cargo test --locked --workspace
     cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
     cargo build --locked -p bekartos-client --target wasm32-unknown-unknown --release
 

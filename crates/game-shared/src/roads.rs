@@ -3,7 +3,9 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use bevy_ecs::prelude::{Message, Resource};
 use serde::{Deserialize, Serialize};
 
-use crate::{MapResource, TileChanged, TileCoord, ZoneKind};
+use crate::{
+    BuildingId, LotError, LotId, MapResource, TileChanged, TileCoord, ZoneDensity, ZoneKind,
+};
 
 pub const ROAD_COST_PER_TILE_MINOR_UNITS: i64 = 15_000;
 pub const DEFAULT_CITY_BUDGET_MINOR_UNITS: i64 = 5_000_000;
@@ -165,7 +167,7 @@ impl RoadGraph {
         let mut nodes_to_add = Vec::new();
 
         for id in &path {
-            let tile = map.get(id.0).ok_or(RoadGraphError::OutOfBounds)?;
+            let tile = map.tile(id.0).ok_or(RoadGraphError::OutOfBounds)?;
             if tile.zone != ZoneKind::None {
                 return Err(RoadGraphError::ZoneOccupiesRoad);
             }
@@ -220,7 +222,7 @@ impl RoadGraph {
                 connected_edges: BTreeSet::new(),
             });
 
-            if let Some(tile) = map.get_mut(id.0) {
+            if let Some(mut tile) = map.get_mut(id.0) {
                 let before = *tile;
                 if !before.has_road {
                     tile.has_road = true;
@@ -296,7 +298,7 @@ impl RoadGraph {
         for id in orphaned_nodes {
             self.nodes.remove(&id);
 
-            if let Some(tile) = map.get_mut(id.0) {
+            if let Some(mut tile) = map.get_mut(id.0) {
                 let before = *tile;
                 if before.has_road {
                     tile.has_road = false;
@@ -317,7 +319,7 @@ impl RoadGraph {
         map: &mut MapResource,
         position: TileCoord,
     ) -> Result<Vec<TileChanged>, RoadGraphError> {
-        if map.get(position).is_none() {
+        if !map.is_in_bounds(position) {
             return Err(RoadGraphError::OutOfBounds);
         }
 
@@ -332,7 +334,7 @@ impl RoadGraph {
             } else {
                 edge_id.start
             };
-            if map.get(neighbor.0).is_none() {
+            if !map.is_in_bounds(neighbor.0) {
                 return Err(RoadGraphError::OutOfBounds);
             }
             affected_nodes.insert(neighbor);
@@ -371,7 +373,7 @@ impl RoadGraph {
                 self.nodes.remove(&RoadNodeId(removed_position));
             }
 
-            let tile = map
+            let mut tile = map
                 .get_mut(removed_position)
                 .ok_or(RoadGraphError::OutOfBounds)?;
             let before = *tile;
@@ -461,19 +463,10 @@ impl RoadGraph {
             }
         }
 
-        for y in 0..map.height_tiles {
-            for x in 0..map.width_tiles {
-                let Ok(x) = i32::try_from(x) else {
-                    return false;
-                };
-                let Ok(y) = i32::try_from(y) else {
-                    return false;
-                };
-                let position = TileCoord { x, y };
-                let has_graph_node = self.has_road_tile(position);
-                if map.get(position).is_some_and(|tile| tile.has_road) != has_graph_node {
-                    return false;
-                }
+        for (position, tile) in map.iter_resident_tiles() {
+            let has_graph_node = self.has_road_tile(position);
+            if tile.has_road != has_graph_node {
+                return false;
             }
         }
 
@@ -492,25 +485,36 @@ fn segment_path(
     if start.x != end.x && start.y != end.y {
         return Err(RoadGraphError::NonOrthogonalSegment);
     }
-    if map.index_of(start).is_none() || map.index_of(end).is_none() {
+    if !map.is_in_bounds(start) || !map.is_in_bounds(end) {
         return Err(RoadGraphError::OutOfBounds);
     }
+    let dx = i64::from(end.x) - i64::from(start.x);
+    let dy = i64::from(end.y) - i64::from(start.y);
+    if dx.abs() + dy.abs() > 1024 {
+        return Err(RoadGraphError::CostOverflow);
+    }
 
-    let step_x = (end.x - start.x).signum();
-    let step_y = (end.y - start.y).signum();
+    let step_x = dx.signum() as i32;
+    let step_y = dy.signum() as i32;
     let mut current = start;
     let mut path = Vec::new();
 
     loop {
-        if map.index_of(current).is_none() {
+        if !map.is_in_bounds(current) {
             return Err(RoadGraphError::OutOfBounds);
         }
         path.push(RoadNodeId(current));
         if current == end {
             break;
         }
-        current.x += step_x;
-        current.y += step_y;
+        current.x = current
+            .x
+            .checked_add(step_x)
+            .ok_or(RoadGraphError::CostOverflow)?;
+        current.y = current
+            .y
+            .checked_add(step_y)
+            .ok_or(RoadGraphError::CostOverflow)?;
     }
 
     Ok(path)
@@ -540,6 +544,13 @@ pub enum BuildRejectionReason {
     OccupiedByRoad,
     InsufficientFunds,
     RoadGraph(RoadGraphError),
+    Lot(LotError),
+    InvalidLot,
+    LotOccupied(BuildingId),
+    BuildingNotFound(BuildingId),
+    InvalidBuildingState,
+    BuildingIdExhausted,
+    ConfirmationRequired,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -556,9 +567,16 @@ pub enum BuildAction {
     PaintZone {
         position: TileCoord,
         kind: ZoneKind,
+        density: ZoneDensity,
     },
     ClearTile {
         position: TileCoord,
+    },
+    CreateBuilding {
+        lot: LotId,
+    },
+    DemolishBuilding {
+        id: BuildingId,
     },
 }
 
@@ -600,6 +618,7 @@ mod tests {
 
     fn test_map() -> MapResource {
         MapResource::from_config(&AppConfig {
+            infinite_world: false,
             map_width_tiles: 12,
             map_height_tiles: 12,
             ..AppConfig::default()
@@ -639,7 +658,7 @@ mod tests {
     fn invalid_segments_are_rejected_without_mutating_graph_or_map() {
         let map = test_map();
         let graph = RoadGraph::default();
-        let before = map.tiles.clone();
+        let before = map.clone();
 
         assert_eq!(
             graph.plan_segment(
@@ -668,7 +687,7 @@ mod tests {
             ),
             Err(RoadGraphError::OutOfBounds)
         );
-        assert_eq!(map.tiles, before);
+        assert_eq!(map, before);
         assert_eq!(graph.node_count(), 0);
         assert_eq!(graph.edge_count(), 0);
     }
@@ -906,7 +925,7 @@ mod tests {
         assert_eq!(graph.node_count(), 0);
         assert_eq!(graph.edge_count(), 0);
         assert_eq!(graph.connected_component_count(), 0);
-        assert!(map.tiles.iter().all(|tile| !tile.has_road));
+        assert!(map.iter_resident_tiles().all(|(_, tile)| !tile.has_road));
         assert!(graph.is_valid_for_map(&map));
     }
 
@@ -959,5 +978,67 @@ mod tests {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod segment_overflow_tests {
+    use super::*;
+    use crate::AppConfig;
+
+    #[test]
+    fn road_segment_crosses_chunk_boundary_without_duplicate_nodes_or_lost_edges() {
+        let mut map = MapResource::from_config(&AppConfig::default());
+        let mut graph = RoadGraph::default();
+        let start = TileCoord { x: 14, y: -2 };
+        let end = TileCoord { x: 18, y: -2 };
+
+        assert_eq!(map.chunk_of(start), Some(crate::ChunkCoord { x: 0, y: -1 }));
+        assert_eq!(map.chunk_of(end), Some(crate::ChunkCoord { x: 1, y: -1 }));
+
+        let plan = graph
+            .plan_segment(&map, start, end, RoadType::Local)
+            .expect("the road path is valid across a chunk boundary");
+        assert_eq!(plan.tile_count(), 5);
+        assert_eq!(plan.edge_count(), 4);
+
+        let changed = graph.apply_segment(&mut map, plan);
+        assert_eq!(changed.len(), 5);
+        assert_eq!(graph.node_count(), 5);
+        assert_eq!(graph.edge_count(), 4);
+        assert!(graph.is_valid_for_map(&map));
+
+        let removed = graph
+            .remove_segment(&mut map, start, end)
+            .expect("the cross-chunk road remains removable");
+        assert_eq!(removed.len(), 5);
+        assert_eq!(graph.node_count(), 0);
+        assert_eq!(graph.edge_count(), 0);
+        assert!(graph.is_valid_for_map(&map));
+    }
+
+    #[test]
+    fn extreme_road_coordinates_are_rejected_without_overflow() {
+        let map = MapResource::default();
+        let result = segment_path(
+            &map,
+            TileCoord { x: i32::MIN, y: 0 },
+            TileCoord { x: i32::MAX, y: 0 },
+        );
+        assert_eq!(result, Err(RoadGraphError::CostOverflow));
+    }
+
+    #[test]
+    fn bounded_segment_at_negative_coordinate_extreme_remains_valid() {
+        let map = MapResource::default();
+        let start = TileCoord { x: i32::MIN, y: 4 };
+        let end = TileCoord {
+            x: i32::MIN + 1024,
+            y: 4,
+        };
+        let path = segment_path(&map, start, end).unwrap();
+        assert_eq!(path.len(), 1025);
+        assert_eq!(path.first(), Some(&RoadNodeId(start)));
+        assert_eq!(path.last(), Some(&RoadNodeId(end)));
     }
 }

@@ -1,38 +1,23 @@
 use std::collections::VecDeque;
 
+mod buildings;
+use buildings::{BuildingRegistry, BuildingRegistryError};
+
 use bevy_app::{App, FixedUpdate, Plugin, Startup};
 use bevy_ecs::{
-    prelude::{MessageWriter, Res, ResMut, Resource, SystemSet},
+    prelude::{MessageReader, MessageWriter, Res, ResMut, Resource, SystemSet},
     schedule::IntoScheduleConfigs,
 };
 use bevy_time::{Fixed, Time};
 use game_shared::{
     AppConfig, BuildAction, BuildKind, BuildOutcome, BuildOutcomeStatus, BuildRejectionReason,
-    BuildRequested, CityBudget, MapResource, RoadGraph, RoadGraphChanged, RoadGraphError,
-    RoadSegmentRemovalRequested, RoadSegmentRequested, TileChanged, TileCoord, TimeResource,
+    BuildRequested, BuildingChangeKind, BuildingChanged, BuildingIdError, BuildingSnapshot,
+    BuildingState, CityBudget, CreateBuildingRequested, DemolishBuildingRequested,
+    DemolitionApproval, LotError, LotId, MapResource, RemovalPolicy, RoadGraph, RoadGraphChanged,
+    RoadGraphError, RoadSegmentRemovalRequested, RoadSegmentRequested, TileChanged, TileCoord,
+    TimeResource, build_request_changes_zone,
 };
 
-/// Ordered FixedUpdate stages for the simulation tick.
-///
-/// Contract (stable for future demand/growth systems):
-/// 1. [`SimulationFixedSet::ApplyCommands`] — drain the persistent FIFO command queue
-///    and apply each command exactly once. Mutates authoritative world state and emits
-///    output messages (`TileChanged`, `RoadGraphChanged`, `BuildOutcome`).
-/// 2. [`SimulationFixedSet::AdvanceClock`] — advance `TimeResource` by one fixed step
-///    when the clock is not paused and was configured with a valid tick rate.
-///
-/// Commands are never applied in Update. Client input enqueues into [`CommandQueue`]
-/// during Update; the queue survives frames with zero FixedUpdate runs and is drained
-/// only at the ApplyCommands boundary.
-///
-/// Bevy runs `RunFixedMainLoop` (FixedUpdate) **before** Update each frame. Input
-/// collected in Update is therefore eligible for the **next** frame's fixed ticks,
-/// not a FixedUpdate that already ran earlier in the same frame. If a frame runs N
-/// fixed ticks, ApplyCommands drains once per tick with a length snapshot so
-/// commands enqueued after the snapshot wait for a later tick.
-///
-/// Future demand/growth systems should be scheduled after AdvanceClock (or in a new
-/// set ordered after it) so they observe the post-command world and the updated clock.
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SimulationFixedSet {
     ApplyCommands,
@@ -44,28 +29,15 @@ pub enum SimulationStartupSet {
     InitializeWorld,
 }
 
-/// Typed authoritative construction command. Client input enqueues these; FixedUpdate applies them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SimulationCommand {
     RoadSegment(RoadSegmentRequested),
     RoadRemoval(RoadSegmentRemovalRequested),
     Build(BuildRequested),
+    CreateBuilding(CreateBuildingRequested),
+    DemolishBuilding(DemolishBuildingRequested),
 }
 
-/// Persistent FIFO queue of construction commands owned by the simulation layer.
-///
-/// Commands survive Update frames that do not run FixedUpdate. Each command is applied
-/// exactly once when drained in [`SimulationFixedSet::ApplyCommands`]. Order is strict
-/// FIFO enqueue order.
-///
-/// ApplyCommands snapshots `len()` at the start of the tick and processes exactly that
-/// many commands via `pop_front`, preserving the `VecDeque` allocation and capacity.
-/// Commands enqueued during or after the snapshot wait for a later tick.
-///
-/// No capacity cap is enforced at this milestone: the only producers are local input
-/// systems that enqueue a small number of construction intents per frame. A bound
-/// would require an explicit `try_enqueue` / overflow policy; that is deferred until
-/// multiplayer or automated producers exist.
 #[derive(Resource, Debug, Default)]
 pub struct CommandQueue {
     pending: VecDeque<SimulationCommand>,
@@ -88,6 +60,14 @@ impl CommandQueue {
         self.enqueue(SimulationCommand::Build(request));
     }
 
+    pub fn enqueue_create_building(&mut self, request: CreateBuildingRequested) {
+        self.enqueue(SimulationCommand::CreateBuilding(request));
+    }
+
+    pub fn enqueue_demolish_building(&mut self, request: DemolishBuildingRequested) {
+        self.enqueue(SimulationCommand::DemolishBuilding(request));
+    }
+
     pub fn len(&self) -> usize {
         self.pending.len()
     }
@@ -96,13 +76,11 @@ impl CommandQueue {
         self.pending.is_empty()
     }
 
-    /// Pop the next pending command without discarding queue capacity.
     fn pop_front(&mut self) -> Option<SimulationCommand> {
         self.pending.pop_front()
     }
 }
 
-/// Locked simulation clock policy after Startup.
 #[derive(Resource, Clone, Copy, Debug)]
 struct SimulationClockState {
     advances_game_time: bool,
@@ -115,17 +93,18 @@ impl Plugin for SimulationPlugin {
         app.init_resource::<AppConfig>()
             .init_resource::<MapResource>()
             .init_resource::<RoadGraph>()
+            .init_resource::<BuildingRegistry>()
+            .init_resource::<BuildingSnapshot>()
             .init_resource::<CityBudget>()
             .init_resource::<TimeResource>()
             .init_resource::<CommandQueue>()
             .insert_resource(SimulationClockState {
                 advances_game_time: true,
             })
-            // Output messages for presentation. Request DTOs are enqueued into
-            // CommandQueue directly; they are not registered as buffered messages.
             .add_message::<RoadGraphChanged>()
             .add_message::<BuildOutcome>()
             .add_message::<TileChanged>()
+            .add_message::<BuildingChanged>()
             .insert_resource(Time::<Fixed>::from_hz(
                 AppConfig::default().simulation_tick_hz,
             ))
@@ -148,6 +127,10 @@ impl Plugin for SimulationPlugin {
             .add_systems(
                 FixedUpdate,
                 process_command_queue.in_set(SimulationFixedSet::ApplyCommands),
+            )
+            .add_systems(
+                FixedUpdate,
+                publish_building_snapshot.after(SimulationFixedSet::ApplyCommands),
             )
             .add_systems(
                 FixedUpdate,
@@ -174,22 +157,35 @@ fn configure_fixed_timestep(
 }
 
 fn initialize_map(mut map: ResMut<MapResource>, config: Res<AppConfig>) {
-    if map.tiles.is_empty() {
+    let map_has_no_resident_chunks = map.chunks.is_empty();
+    let preserve_preconfigured_finite_map = config.infinite_world && !map.is_infinite();
+
+    if map_has_no_resident_chunks && !preserve_preconfigured_finite_map {
         *map = MapResource::from_config(&config);
     }
 }
 
+fn publish_building_snapshot(
+    mut changes: MessageReader<BuildingChanged>,
+    mut snapshot: ResMut<BuildingSnapshot>,
+) {
+    for change in changes.read().copied() {
+        snapshot.apply_change(change);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn process_command_queue(
     mut queue: ResMut<CommandQueue>,
     mut map: ResMut<MapResource>,
     mut roads: ResMut<RoadGraph>,
+    mut buildings: ResMut<BuildingRegistry>,
     mut budget: ResMut<CityBudget>,
     mut changes: MessageWriter<TileChanged>,
     mut graph_changes: MessageWriter<RoadGraphChanged>,
+    mut building_changes: MessageWriter<BuildingChanged>,
     mut outcomes: MessageWriter<BuildOutcome>,
 ) {
-    // Snapshot length so commands enqueued during this drain wait for a later tick.
-    // pop_front preserves VecDeque capacity (unlike mem::take).
     let batch_len = queue.len();
     for _ in 0..batch_len {
         let Some(command) = queue.pop_front() else {
@@ -222,8 +218,27 @@ fn process_command_queue(
                     request,
                     &mut map,
                     &mut roads,
+                    &buildings,
                     &mut changes,
                     &mut graph_changes,
+                    &mut outcomes,
+                );
+            }
+            SimulationCommand::CreateBuilding(request) => {
+                apply_one_create_building(
+                    request,
+                    &map,
+                    &roads,
+                    &mut buildings,
+                    &mut building_changes,
+                    &mut outcomes,
+                );
+            }
+            SimulationCommand::DemolishBuilding(request) => {
+                apply_one_demolish_building(
+                    request,
+                    &mut buildings,
+                    &mut building_changes,
                     &mut outcomes,
                 );
             }
@@ -307,26 +322,39 @@ fn apply_one_build(
     request: BuildRequested,
     map: &mut MapResource,
     roads: &mut RoadGraph,
+    buildings: &BuildingRegistry,
     changes: &mut MessageWriter<TileChanged>,
     graph_changes: &mut MessageWriter<RoadGraphChanged>,
     outcomes: &mut MessageWriter<BuildOutcome>,
 ) {
-    let clearing_road = request.kind == BuildKind::Clear
-        && map.get(request.position).is_some_and(|tile| tile.has_road);
+    let clearing_road = matches!(request.kind, BuildKind::Clear | BuildKind::Remove)
+        && map.tile(request.position).is_some_and(|tile| tile.has_road);
     let action = match request.kind {
         BuildKind::Road => BuildAction::PlaceRoadSegment {
             start: request.position,
             end: request.position,
             road_type: Default::default(),
         },
-        BuildKind::Zone(kind) => BuildAction::PaintZone {
+        BuildKind::Zone(kind, density) => BuildAction::PaintZone {
             position: request.position,
             kind,
+            density,
         },
-        BuildKind::Clear => BuildAction::ClearTile {
+        BuildKind::Clear | BuildKind::Remove => BuildAction::ClearTile {
             position: request.position,
         },
     };
+
+    let changes_zone = map
+        .tile(request.position)
+        .is_some_and(|tile| build_request_changes_zone(tile, request.kind));
+    if changes_zone && let Some(existing) = buildings.get(LotId::from_tile(request.position)) {
+        outcomes.write(BuildOutcome {
+            action,
+            status: BuildOutcomeStatus::Rejected(BuildRejectionReason::LotOccupied(existing.id)),
+        });
+        return;
+    }
 
     match apply_build_request(map, roads, request) {
         Ok(tile_changes) if tile_changes.is_empty() => {
@@ -361,7 +389,7 @@ fn apply_one_build(
                     Some(position),
                 ];
                 for neighbor in neighbors.into_iter().flatten() {
-                    if map.get(neighbor).is_some() {
+                    if map.is_in_bounds(neighbor) {
                         graph_changes.write(RoadGraphChanged { position: neighbor });
                     }
                 }
@@ -382,7 +410,137 @@ fn apply_one_build(
     }
 }
 
-pub fn apply_road_segment(
+fn apply_one_create_building(
+    request: CreateBuildingRequested,
+    map: &MapResource,
+    roads: &RoadGraph,
+    buildings: &mut BuildingRegistry,
+    building_changes: &mut MessageWriter<BuildingChanged>,
+    outcomes: &mut MessageWriter<BuildOutcome>,
+) {
+    let action = BuildAction::CreateBuilding { lot: request.lot };
+    let Some(tile) = map.tile(request.lot.tile()) else {
+        outcomes.write(BuildOutcome {
+            action,
+            status: BuildOutcomeStatus::Rejected(BuildRejectionReason::Lot(LotError::OutOfBounds)),
+        });
+        return;
+    };
+
+    let zone = match request.lot.zone(map) {
+        Ok(zone) => zone,
+        Err(reason) => {
+            outcomes.write(BuildOutcome {
+                action,
+                status: BuildOutcomeStatus::Rejected(BuildRejectionReason::Lot(reason)),
+            });
+            return;
+        }
+    };
+    let Some(state) = BuildingState::for_zone(zone, tile.density) else {
+        outcomes.write(BuildOutcome {
+            action,
+            status: BuildOutcomeStatus::Rejected(BuildRejectionReason::Lot(LotError::NotZoned)),
+        });
+        return;
+    };
+
+    match buildings.insert_new_with_policy(request.lot, state, RemovalPolicy::default(), map, roads)
+    {
+        Ok(id) => {
+            building_changes.write(BuildingChanged {
+                id,
+                lot: request.lot,
+                state,
+                removal_policy: RemovalPolicy::default(),
+                kind: BuildingChangeKind::Created,
+            });
+            outcomes.write(BuildOutcome {
+                action,
+                status: BuildOutcomeStatus::Accepted {
+                    cost_minor_units: 0,
+                },
+            });
+        }
+        Err(err) => {
+            let reason = match err {
+                BuildingRegistryError::Lot(error) => BuildRejectionReason::Lot(error),
+                BuildingRegistryError::ZoneMismatch { .. } => BuildRejectionReason::InvalidLot,
+                BuildingRegistryError::InvalidState(_) => {
+                    BuildRejectionReason::InvalidBuildingState
+                }
+                BuildingRegistryError::LotOccupied(existing) => {
+                    BuildRejectionReason::LotOccupied(existing)
+                }
+                BuildingRegistryError::Id(BuildingIdError::Exhausted) => {
+                    BuildRejectionReason::BuildingIdExhausted
+                }
+                #[cfg(test)]
+                BuildingRegistryError::DuplicateLot(_)
+                | BuildingRegistryError::DuplicateBuildingId(_)
+                | BuildingRegistryError::IdNotIssued(_) => {
+                    BuildRejectionReason::InvalidBuildingState
+                }
+            };
+            outcomes.write(BuildOutcome {
+                action,
+                status: BuildOutcomeStatus::Rejected(reason),
+            });
+        }
+    }
+}
+
+fn apply_one_demolish_building(
+    request: DemolishBuildingRequested,
+    buildings: &mut BuildingRegistry,
+    building_changes: &mut MessageWriter<BuildingChanged>,
+    outcomes: &mut MessageWriter<BuildOutcome>,
+) {
+    let action = BuildAction::DemolishBuilding { id: request.id };
+    let Some(existing) = buildings.find(request.id).copied() else {
+        outcomes.write(BuildOutcome {
+            action,
+            status: BuildOutcomeStatus::Rejected(BuildRejectionReason::BuildingNotFound(
+                request.id,
+            )),
+        });
+        return;
+    };
+    if existing.removal_policy == game_shared::RemovalPolicy::RequireConfirmation
+        && request.approval != DemolitionApproval::Confirmed
+    {
+        outcomes.write(BuildOutcome {
+            action,
+            status: BuildOutcomeStatus::Rejected(BuildRejectionReason::ConfirmationRequired),
+        });
+        return;
+    }
+    let Some(record) = buildings.remove_by_id(request.id) else {
+        outcomes.write(BuildOutcome {
+            action,
+            status: BuildOutcomeStatus::Rejected(BuildRejectionReason::BuildingNotFound(
+                request.id,
+            )),
+        });
+        return;
+    };
+
+    building_changes.write(BuildingChanged {
+        id: record.id,
+        lot: record.lot,
+        state: record.state,
+        removal_policy: record.removal_policy,
+        kind: BuildingChangeKind::Removed,
+    });
+    outcomes.write(BuildOutcome {
+        action,
+        status: BuildOutcomeStatus::Accepted {
+            cost_minor_units: 0,
+        },
+    });
+}
+
+pub(crate) fn apply_road_segment(
     map: &mut MapResource,
     roads: &mut RoadGraph,
     budget: &mut CityBudget,
@@ -400,49 +558,61 @@ pub fn apply_road_segment(
     Ok((changes, cost))
 }
 
-pub fn apply_build_request(
+/// Applies a tile-level build request without consulting `BuildingRegistry`.
+///
+/// Crate-private on purpose: the occupied-lot guard for rezone/clear lives in
+/// `apply_one_build`, so callers outside the command queue would bypass it.
+pub(crate) fn apply_build_request(
     map: &mut MapResource,
     roads: &mut RoadGraph,
     request: BuildRequested,
 ) -> Result<Vec<TileChanged>, BuildRejectionReason> {
-    let before = *map
-        .get(request.position)
+    let before = map
+        .tile(request.position)
         .ok_or(BuildRejectionReason::RoadGraph(RoadGraphError::OutOfBounds))?;
     match request.kind {
         BuildKind::Road => Err(BuildRejectionReason::InvalidRoadCommand),
-        BuildKind::Zone(kind) => {
+        BuildKind::Zone(kind, density) => {
             if before.has_road {
                 return Err(BuildRejectionReason::OccupiedByRoad);
             }
             if kind != Default::default() && !roads.has_road_frontage(request.position) {
                 return Err(BuildRejectionReason::NoRoadAccess);
             }
-            if before.zone == kind {
+            let density = if kind == game_shared::ZoneKind::None {
+                game_shared::ZoneDensity::Low
+            } else {
+                density
+            };
+            if before.zone == kind && before.density == density {
                 return Ok(Vec::new());
             }
-            let tile = map
+            let mut tile = map
                 .get_mut(request.position)
                 .ok_or(BuildRejectionReason::RoadGraph(RoadGraphError::OutOfBounds))?;
             tile.zone = kind;
+            tile.density = density;
             Ok(vec![TileChanged {
                 position: request.position,
                 before,
                 after: *tile,
             }])
         }
-        BuildKind::Clear => {
+        BuildKind::Clear | BuildKind::Remove => {
             if before.has_road {
                 return roads
                     .remove_road_tile(map, request.position)
                     .map_err(BuildRejectionReason::RoadGraph);
             }
-            if before.zone == Default::default() {
+            if before.zone == Default::default() && before.density == game_shared::ZoneDensity::Low
+            {
                 return Ok(Vec::new());
             }
-            let tile = map
+            let mut tile = map
                 .get_mut(request.position)
                 .ok_or(BuildRejectionReason::RoadGraph(RoadGraphError::OutOfBounds))?;
             tile.zone = Default::default();
+            tile.density = Default::default();
             Ok(vec![TileChanged {
                 position: request.position,
                 before,

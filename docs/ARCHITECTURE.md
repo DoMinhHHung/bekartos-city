@@ -48,21 +48,22 @@ Bevy 0.20 provides buffered Messages for pull-based system communication. BuildR
 - TilePosition: integer tile coordinate for an entity.
 - Road: road metadata placeholder.
 - Zone: residential/commercial/industrial zone kind.
-- Building: building kind and level.
-- Population: aggregate resident and job counts.
+- Building, Population: legacy placeholder components. They are not authoritative; building state lives in `BuildingRegistry` (section 6.1).
 
 The client-only TileVisual and RoadPreviewVisual markers are presentation data. Never persist them or treat them as authoritative world state.
 
 ### Resources
 
 - AppConfig: configurable map dimensions, tile size, chunk size, world seed, terrain amplitude, and simulation tick frequency.
-- MapResource: canonical tile data plus coordinate/chunk conversion rules and generated elevation.
+- MapResource: canonical sparse `BTreeMap<ChunkCoord, ChunkData>`, optional bounded-map bounds for tests, integer coordinate conversion, deterministic generated terrain, and per-tile player-modification tracking. `ChunkRenderCache` and ECS entities are client presentation state, never authoritative world storage.
 - RoadGraph: canonical centerline road nodes and edges. Node IDs are tile coordinates; edge IDs are canonical ordered endpoint pairs. BTreeMap/BTreeSet provide stable iteration.
 - CityBudget: available funds in integer minor units; current road construction values are provisional and will be tuned with the economy.
 - TimeResource: simulation tick, game time, pause state, speed multiplier.
 - CommandQueue: simulation-owned persistent FIFO of typed construction commands (`VecDeque<SimulationCommand>`).
+- BuildingRegistry: simulation-owned authoritative buildings keyed by LotId, plus the BuildingId allocator (section 6.1).
+- BuildingSnapshot: shared, read-only presentation snapshot published by simulation after accepted building changes. Client consumes this boundary instead of reading BuildingRegistry directly.
 
-Simulation owns mutation of MapResource, RoadGraph, CityBudget, TimeResource, and CommandQueue. Client input enqueues commands; server will own the authoritative instance in multiplayer.
+Simulation owns mutation of MapResource, RoadGraph, CityBudget, TimeResource, CommandQueue, and BuildingRegistry. It publishes BuildingSnapshot and BuildingChanged as client-facing read contracts. Client input enqueues commands; server will own the authoritative instance in multiplayer.
 
 ## 4. Current command flow
 
@@ -94,9 +95,10 @@ Each frame Bevy runs `RunFixedMainLoop` (which may execute zero or more `FixedUp
       2. SimulationFixedSet::AdvanceClock
            advance TimeResource when not paused and tick rate is valid
 
-    Client presentation (Update, same frame as the FixedUpdate that emitted)
-      -> MapPlugin reads TileChanged / RoadGraphChanged
-      -> refreshes terrain, road surfaces/markings, zone overlays
+    Client presentation (Update, after camera/input ordering)
+      -> BuildingsPlugin bootstraps/reconciles its ID-keyed read model from BuildingSnapshot and applies BuildingChanged updates; it never reads BuildingRegistry
+      -> MapPlugin reads TileChanged / RoadGraphChanged and streams/rebuilds dirty chunks
+      -> Remove Mode changes render materials and a separate target overlay only
 
 Input collection stays in Update because pointer/touch state is frame-timed. The durable queue is a simulation-owned resource, not a short-lived Bevy Message buffer, so pending commands are not lost when a frame does not run FixedUpdate and are not re-applied when a frame runs multiple fixed ticks. Commands enqueued during an ApplyCommands drain wait for a later tick.
 
@@ -116,11 +118,11 @@ ChunkCoord is also zero-based. The default chunk edge is 16 tiles. A tile belong
 
 AppConfig is the configuration seam for width, height, tile pitch, chunk edge, world seed, and terrain amplitude. MapResource::from_config creates the canonical tile grid and generates elevation with deterministic seeded value noise. The generator has no external RNG dependency and produces identical tile data for the same config and seed in the same implementation. This is not a cross-platform floating-point determinism guarantee.
 
-The initial 64 x 64 map therefore contains 4 x 4 chunks. Chunk grouping is used for presentation invalidation: changing a tile refreshes the visuals in its containing chunk. The client still creates one sprite per tile; off-screen chunk culling/streaming is not implemented yet. Elevation currently affects base terrain coloring; slope shading remains future work.
+A bounded 64 x 64 scenario contains 4 x 4 logical chunks. The default infinite-world configuration starts with no allocated chunks; terrain and tile state are materialized on demand within the current signed 32-bit TileCoord range. The client renders resident chunks through chunk-scoped ECS roots containing per-tile terrain, road, marking, and zone mesh entities. Mesh assets/materials are reused within each chunk; geometry is not yet merged into a single batched mesh. Camera viewport rays determine visible chunks; a padded, nearest-first queue enforces per-frame loading and resident budgets. Dirty resident chunks rebuild locally, and distant chunk render roots are despawned. Building visuals are separate BuildingId-keyed roots and are despawned/recreated with chunk residency. Elevation affects base terrain coloring; slope shading and mesh batching optimization remain future work.
 
 ## 6. Road graph and zoning
 
-Road nodes occupy tile centers and have IDs derived directly from TileCoord. Road edges join orthogonally adjacent nodes and use a canonical ordered endpoint pair as their stable ID. A straight segment expands to an inclusive sequence of tile nodes and one edge between each adjacent pair. Segment endpoints must share the same row or column. Crossing paths reuse the shared node, which merges intersections without duplicate edges.
+Road nodes occupy tile centers and have IDs derived directly from TileCoord. Road edges join orthogonally adjacent nodes and use a canonical ordered endpoint pair as their stable ID. The current catalog contains only `Local` and `Collector`; the current graph accepts axis-aligned segments only. Curved/freeform geometry, lane profiles, one-way/asymmetric layouts, elevation structures, and advanced road tools are explicitly deferred to P03-T02 Road Network v2. A straight segment expands to an inclusive sequence of tile nodes and one edge between each adjacent pair. Segment endpoints must share the same row or column. Crossing paths reuse the shared node, which merges intersections without duplicate edges.
 
 RoadGraph plans a complete segment before mutation. Out-of-bounds, zero-length, diagonal, zone-overlap, road-type-conflict, and duplicate requests are rejected. The simulation checks available funds before applying the plan, so rejected commands do not mutate graph, tile data, or balance. Removing a segment deletes only its edges and prunes nodes that no longer have a connection; a crossing road retains the shared intersection. Removing one road tile removes that node and its incident edges, then also prunes adjacent nodes that become isolated. The graph invariant rejects zero-degree nodes and verifies reciprocal edge references and matching road types.
 
@@ -128,7 +130,21 @@ The client renders road surfaces and center markings from the graph, so intersec
 
 Zones may be placed only on non-road tiles with a road node in one of the four cardinally adjacent tiles. Diagonal adjacency does not count. After placement, if that frontage is removed, the zone remains on the tile in an unserved state; it is not automatically cleared. Explicit Clear on the zone tile removes it. The first construction budget is intentionally small and provisional; money is represented as integer minor units rather than floating point.
 
-Road geometry is currently an abstract centerline graph. Curves, lanes, geometric intersections, grade separation, road upgrades, parcels/lots, and sophisticated invalid-placement visuals are not implemented.
+Road geometry is currently an abstract centerline graph. Curves, lanes, geometric intersections, grade separation, road upgrades, multi-tile parcels, and sophisticated invalid-placement visuals are not implemented.
+
+### 6.1 Lots, buildings, and identity
+
+**Lot identity.** In MVP v1 one valid zoned tile is one lot, and `LotId` wraps its `TileCoord` (see `game-shared/src/lots.rs`, the only place that encodes this rule). It is not a row-major index, so map width changes do not redefine it, and it is not a Bevy `Entity`. `ZoneKind::None` is not a lot, a road-occupied tile is not a lot, and a lot is eligible for *new* development only when `RoadGraph` reports cardinal frontage. There is no lot registry: zone and road occupancy are read from `MapResource` and frontage from `RoadGraph` on demand, so there is no second copy to drift. Lot merging, splitting, and multi-tile parcels are not implemented.
+
+**Building ownership.** `BuildingRegistry` (simulation) is the only authoritative store of buildings: a `BTreeMap<LotId, BuildingRecord>` plus the `BuildingIdAllocator`. At most one building exists per lot. Each record carries an explicit `RemovalPolicy`; the safe default is `RequireConfirmation`. The registry is created by `SimulationPlugin`, and only typed `CreateBuilding` and `DemolishBuilding` commands are currently exposed through the FIFO queue. There is no client-facing `BuildingState` update request; a future state-transition path must be simulation-internal and define allowed transitions before it is introduced. Validation precedes allocation; rejected commands do not consume an ID. `BuildingChanged` currently reports accepted creates and removals. Simulation applies those events incrementally to a versioned `BuildingSnapshot`. Client presentation maintains an ID-keyed read model from that shared snapshot and subsequent change messages; client code never reads `BuildingRegistry`.
+
+**Building identity.** `BuildingId` is a monotonic `u64` issued only by `BuildingIdAllocator`, starting at 1, never reused, using checked arithmetic. When the counter cannot advance without wrapping, allocation returns `BuildingIdError::Exhausted` and changes nothing, so `u64::MAX` is never issued. Identities are independent of ECS entities, randomness, time, and pointers. Allocation order follows the order in which simulation code calls the registry; callers that process several lots must iterate in `LotId` order. Both the allocator and the records derive `Serialize`/`Deserialize` and `BuildingRegistry::restore` validates them together, but persistence is not implemented.
+
+**Invariants** (`BuildingState::validate`, enforced on insert and restore, rejected rather than normalized): residents and jobs do not exceed capacity; residential buildings carry residents and no jobs; commercial and industrial buildings carry jobs and no residents; the building kind matches the lot's zone; construction progress is an integer strictly below its required bound (a finished building is `Complete`); a building under construction has no occupants; level is at least 1. `BuildingKind::Civic` is reserved for a future service system and is rejected.
+
+**Aggregate population.** Residents and jobs are aggregate counters on a building. There are no household, citizen, or workplace identities or entities in the MVP; they are deferred until first-class cohorts or agents are required.
+
+**Current lifecycle boundary.** Removing a road or losing road frontage does not delete an established building; frontage is required for new development, not for continued existence. A zone/density mutation or zone clear on an occupied lot is rejected with `LotOccupied`; the building must be explicitly demolished before its lot can be rezoned or cleared. Painting the exact same zone and density is a no-op, subject to validation order. Explicit demolition is the only building-removal path and is revalidated by simulation against `BuildingId` and the record's `RemovalPolicy` (ADR-0007). Automatic growth, occupancy progression, demolition animation, and save/load are not implemented.
 
 ## 7. Simulation time and determinism
 
@@ -173,3 +189,29 @@ For mobile web, keep input actions device-independent, avoid assumptions about b
 Treat all client commands as untrusted. Validate coordinates, payload sizes, command rates, permissions, ownership, and funds at the authority boundary. Version network messages before deserialization into domain state. Keep server secrets/dependencies out of WASM.
 
 Use structured tracing for session lifecycle, command accept/reject, tick duration, state version, and save failures.
+
+## 13. P04 Building Runtime, Demolition, Sparse Chunks, and Camera3D (Updated 2026-12-10)
+
+- **Building runtime**: `CreateBuildingRequested` and `DemolishBuildingRequested` flow through `CommandQueue` and execute in `SimulationFixedSet::ApplyCommands`, updating `BuildingRegistry` and emitting `BuildingChanged` (`Created`/`Removed`; `Updated` is reserved for future trusted internal transitions). Client `BuildingsPlugin` bootstraps/reconciles `ClientBuildingIndex` from `BuildingSnapshot`, applies `BuildingChanged` messages, and spawns multi-part 3D `BuildingVisual` / `BuildingVisualPart` meshes keyed by `BuildingId` without accessing the simulation registry (ADR-0006, ADR-0007).
+- **Remove Mode & Demolition**: `SelectedTool` is decoupled from `RemovePresentationState`. Toggling `R` preserves `SelectedTool`, switches world materials to presentation-only grayscale, highlights hovered targets in red (`BuildingId > Road > Zone`), and deletes only on explicit left-click (`Immediate` vs `RequireConfirmation` Yes/No modal). Clearing a zone or removing a road never deletes a standing `BuildingRecord` (ADR-0007).
+- **Sparse World & Streaming**: `MapResource` uses `BTreeMap<ChunkCoord, ChunkData>` with `div_euclid`/`rem_euclid` supporting negative and positive coordinates and preserving `modified_tiles`. `ChunkRenderCache` calculates visible chunks from `Camera3d` ground-plane ray intersections, streams within per-frame/resident budgets, and rebuilds only dirty chunks (ADR-0008).
+- **Camera3D**: `CityCamera` uses `Camera3d` with orthographic projection (`WASD`/Arrows & middle-drag pan, `Q/E` yaw, `Z/C` clamped pitch, cursor-anchored wheel zoom, ground-plane ray picking, and `CapsLock` double-press orientation reset within 450 ms) (ADR-0009).
+
+
+## 14. P04 runtime contracts
+
+- `CreateBuildingRequested` and `DemolishBuildingRequested` are the building commands in the simulation-owned FIFO `CommandQueue`. They are not Bevy renderer events and never use an ECS `Entity` as domain identity.
+- Create resolves the one-tile `LotId`, validates current zone/density/frontage and state, then allocates a monotonic `BuildingId`. Default capacity is 8 for Low density and 24 for High density. The simulation assigns `RequireConfirmation` by default; only trusted simulation-side definition/catalog code can explicitly set `Immediate` through the registry API. Client creation requests cannot set policy.
+- Demolition includes `BuildingId` plus `DemolitionApproval`. Simulation rechecks record existence and policy at fixed-tick apply time. A confirmation-required record rejects `NotRequired`, and rejection emits no Removed message.
+- `TileChanged` and `RoadGraphChanged` feed the single client `ChunkRenderCache.dirty` set. `BuildingChanged` updates the shared snapshot and independently drives ID-keyed building visual synchronization, so a building-only lifecycle change does not rebuild terrain/road/zone chunk meshes.
+- The client read model is keyed by `BuildingId` and `LotId`; it bootstraps from the shared snapshot on initial load or full snapshot replacement, then applies incremental change messages. One logical root is kept per building ID; child parts carry the same ID.
+- Remove Mode keeps `SelectedTool` independent from the mode flag. `R` toggles only the mode and clears pending confirmation/hover when exiting. World grayscale is presentation-only; red targeting is a separate overlay, not a domain mutation.
+- `RemovalPolicy` is explicit metadata stored on each `BuildingRecord`. Clearing zone/road state does not remove buildings; only the explicit demolition command does.
+
+## 15. Sparse world and streaming limits
+
+- Authoritative world state is sparse and chunk-keyed. Chunk coordinates use Euclidean division for negative coordinates. Terrain is deterministic per world seed and integer tile coordinate; player-modified tile indices are not overwritten by terrain generation.
+- Unmodified chunks may be removed from authoritative memory after unload and regenerate deterministically. Chunks containing player modifications are retained in memory so edits survive unload/reload within the session. This is not disk persistence; a future persistence layer must serialize chunk modifications.
+- Render residency is a separate bounded cache. Visible chunks are calculated from orthographic camera viewport rays against the ground plane, padded, prioritized nearest-first, and loaded incrementally. Modal and active road-drag operations pin their target chunks.
+- `ChunkStreamingMetrics` exposes resident/stored/modified chunks, load queue depth, per-frame loads/unloads, dirty rebuild count, and rendered mesh entity count. These are telemetry counters; no cross-platform performance benchmark or memory-growth result is claimed until native runtime profiling is performed.
+- The world currently uses absolute `f32` render transforms derived from integer `i32` tile coordinates. Floating-origin rebasing is not implemented, so visual precision at extreme distances remains a known large-world limitation.
