@@ -8,8 +8,7 @@ use bevy::{
 use game_shared::{
     BuildKind, BuildRequested, BuildingId, BuildingKind, CityBudget, CreateBuildingRequested,
     DemolishBuildingRequested, DemolitionApproval, LotId, MapResource, RemovalPolicy, RoadGraph,
-    RoadSegmentRequested, RoadType, TileCoord, ZoneDensity, ZoneKind,
-    build_request_changes_zone,
+    RoadSegmentRequested, RoadType, TileCoord, ZoneDensity, ZoneKind, build_request_changes_zone,
 };
 use simulation::CommandQueue;
 
@@ -975,7 +974,10 @@ mod tests {
             BuildKind::Zone(ZoneKind::Commercial, ZoneDensity::High)
         ));
         assert!(build_request_changes_zone(tile, BuildKind::Clear));
-        assert!(!build_request_changes_zone(TileData::default(), BuildKind::Clear));
+        assert!(!build_request_changes_zone(
+            TileData::default(),
+            BuildKind::Clear
+        ));
     }
 
     #[test]

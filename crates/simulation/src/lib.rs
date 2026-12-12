@@ -604,7 +604,8 @@ pub(crate) fn apply_build_request(
                     .remove_road_tile(map, request.position)
                     .map_err(BuildRejectionReason::RoadGraph);
             }
-            if before.zone == Default::default() && before.density == game_shared::ZoneDensity::Low {
+            if before.zone == Default::default() && before.density == game_shared::ZoneDensity::Low
+            {
                 return Ok(Vec::new());
             }
             let mut tile = map
