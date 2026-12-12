@@ -163,7 +163,7 @@ impl Plugin for BuildingsPlugin {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn sync_building_visuals(
+pub(super) fn sync_building_visuals(
     mut commands: Commands,
     mut changes: MessageReader<BuildingChanged>,
     mut index: ResMut<ClientBuildingIndex>,

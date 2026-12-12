@@ -14,6 +14,8 @@ pub const MIN_CAMERA_PITCH_RAD: f32 = -1.48;
 pub const MAX_CAMERA_PITCH_RAD: f32 = -0.35;
 pub const MIN_CAMERA_ZOOM_SCALE: f32 = 0.35;
 pub const MAX_CAMERA_ZOOM_SCALE: f32 = 4.0;
+pub const CAMERA_NEAR: f32 = -2000.0;
+pub const CAMERA_FAR: f32 = 4000.0;
 pub const CAMERA_ORBIT_DISTANCE: f32 = 500.0;
 pub const CAPS_LOCK_DOUBLE_PRESS_WINDOW_SECS: f64 = 0.45;
 
@@ -67,6 +69,11 @@ impl CameraRigState {
 }
 
 #[derive(Resource, Default, Clone, Copy, Debug)]
+pub struct CameraZoomFrameSuppression {
+    pub suppress_world_actions: bool,
+}
+
+#[derive(Resource, Default, Clone, Copy, Debug)]
 pub struct CapsLockResetTracker {
     pub last_press_secs: Option<f64>,
 }
@@ -99,6 +106,7 @@ pub struct CameraPlugin;
 impl Plugin for CameraPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<CameraRigState>()
+            .init_resource::<CameraZoomFrameSuppression>()
             .init_resource::<CapsLockResetTracker>()
             .configure_sets(Update, CameraUpdateSet)
             .add_systems(Startup, spawn_camera)
@@ -122,8 +130,8 @@ fn spawn_camera(mut commands: Commands, rig: Res<CameraRigState>) {
         Projection::Orthographic(OrthographicProjection {
             scaling_mode: ScalingMode::WindowSize,
             scale: rig.zoom_scale,
-            near: -2000.0,
-            far: 4000.0,
+            near: CAMERA_NEAR,
+            far: CAMERA_FAR,
             ..OrthographicProjection::default_3d()
         }),
         rig.compute_transform(),
@@ -205,6 +213,7 @@ fn zoom_camera(
     scroll_conversion: Res<MouseScrollPixelsPerLine>,
     window: Single<&Window, With<PrimaryWindow>>,
     mut rig: ResMut<CameraRigState>,
+    mut zoom_suppression: ResMut<CameraZoomFrameSuppression>,
     camera: Single<(&Camera, &mut Projection), With<CityCamera>>,
 ) {
     let scroll = mouse_scroll.to_lines(&scroll_conversion).delta.y;
@@ -221,6 +230,9 @@ fn zoom_camera(
     let previous_scale = rig.zoom_scale;
     let next_scale = (previous_scale * (-scroll * 0.12).exp())
         .clamp(MIN_CAMERA_ZOOM_SCALE, MAX_CAMERA_ZOOM_SCALE);
+    if (next_scale - previous_scale).abs() > f32::EPSILON {
+        zoom_suppression.suppress_world_actions = true;
+    }
 
     if let Some(cursor_position) = window.cursor_position()
         && let Some(hit_before) = screen_to_ground_xz(camera_ref, &current_global, cursor_position)
@@ -261,7 +273,7 @@ pub fn ray_to_ground_xz(ray: Ray3d) -> Option<Vec2> {
         return None;
     }
     let t = -ray.origin.y / denom;
-    if t < 0.0 || !t.is_finite() {
+    if t < 0.0 || t > CAMERA_FAR - CAMERA_NEAR || !t.is_finite() {
         return None;
     }
     let hit = ray.origin + ray.direction.as_vec3() * t;
@@ -316,6 +328,15 @@ mod tests {
         assert_eq!(rig.pitch, DEFAULT_CAMERA_PITCH_RAD);
         assert_eq!(rig.focus, Vec2::new(120.0, -85.0));
         assert_eq!(rig.zoom_scale, 1.75);
+    }
+
+    #[test]
+    fn ground_picking_rejects_hits_beyond_the_far_plane() {
+        let ray = Ray3d::new(
+            Vec3::new(0.0, 1.0, 0.0),
+            Dir3::new(Vec3::new(1.0, -0.0001, 0.0)).expect("direction"),
+        );
+        assert!(ray_to_ground_xz(ray).is_none());
     }
 
     #[test]

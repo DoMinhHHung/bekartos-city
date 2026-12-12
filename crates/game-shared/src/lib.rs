@@ -598,6 +598,48 @@ impl MapResource {
         Some(position)
     }
 
+    /// Converts world coordinates to a chunk without applying finite map bounds.
+    ///
+    /// This is intended for viewport footprints that may straddle or surround a
+    /// finite map. The caller can clip candidate chunks with `chunk_bounds`.
+    pub fn world_to_chunk_unclamped(&self, world_position: Vec2) -> Option<ChunkCoord> {
+        if !world_position.is_finite()
+            || !self.tile_size_meters.is_finite()
+            || self.tile_size_meters <= 0.0
+        {
+            return None;
+        }
+
+        let tile_size = f64::from(self.tile_size_meters);
+        let (half_width, half_height) = match self.bounds {
+            Some(bounds) => (
+                bounds.width_tiles as f64 * tile_size * 0.5,
+                bounds.height_tiles as f64 * tile_size * 0.5,
+            ),
+            None => (0.0, 0.0),
+        };
+        let tile_x = ((f64::from(world_position.x) + half_width) / tile_size).floor();
+        let tile_y = ((f64::from(world_position.y) + half_height) / tile_size).floor();
+        const I64_UPPER_EXCLUSIVE: f64 = 9_223_372_036_854_775_808.0;
+        if !tile_x.is_finite()
+            || !tile_y.is_finite()
+            || tile_x < i64::MIN as f64
+            || tile_x >= I64_UPPER_EXCLUSIVE
+            || tile_y < i64::MIN as f64
+            || tile_y >= I64_UPPER_EXCLUSIVE
+        {
+            return None;
+        }
+
+        let chunk_size = i64::from(normalize_chunk_size(self.chunk_size_tiles));
+        let chunk_x = (tile_x as i64).div_euclid(chunk_size);
+        let chunk_y = (tile_y as i64).div_euclid(chunk_size);
+        Some(ChunkCoord {
+            x: i32::try_from(chunk_x).ok()?,
+            y: i32::try_from(chunk_y).ok()?,
+        })
+    }
+
     pub fn chunk_of(&self, position: TileCoord) -> Option<ChunkCoord> {
         let (chunk, _, _) = self.chunk_and_local_of(position)?;
         Some(chunk)
@@ -841,6 +883,25 @@ mod tests {
         }
 
         assert!(visits.iter().all(|visits| *visits == 1));
+    }
+
+    #[test]
+    fn unclamped_world_to_chunk_keeps_chunks_outside_finite_bounds() {
+        let map = MapResource::new(64, 64, 16.0);
+        let outside = map
+            .world_to_chunk_unclamped(Vec2::new(640.0, 0.0))
+            .expect("coordinate is representable");
+        assert_eq!(outside, ChunkCoord { x: 4, y: 2 });
+        assert_eq!(map.chunk_bounds(outside), None);
+    }
+
+    #[test]
+    fn unclamped_world_to_chunk_uses_euclidean_division_for_negative_edges() {
+        let map = MapResource::from_config(&AppConfig::default());
+        let left_of_origin = map
+            .world_to_chunk_unclamped(Vec2::new(-0.01, -0.01))
+            .expect("finite negative coordinate");
+        assert_eq!(left_of_origin, ChunkCoord { x: -1, y: -1 });
     }
 
     #[test]

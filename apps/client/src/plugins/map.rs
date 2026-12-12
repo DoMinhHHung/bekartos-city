@@ -8,8 +8,14 @@ use game_shared::{
 use simulation::SimulationStartupSet;
 
 use super::{
-    buildings::{BasePresentationColor, BuildingVisual, BuildingVisualPart},
-    camera::{CameraUpdateSet, CityCamera, ray_to_ground_xz, tile_to_ground_xz},
+    buildings::{
+        BasePresentationColor, BuildingVisual, BuildingVisualPart, ClientBuildingIndex,
+        sync_building_visuals,
+    },
+    camera::{
+        CAMERA_FAR, CAMERA_NEAR, CameraUpdateSet, CityCamera, ray_to_ground_xz,
+        tile_to_ground_xz,
+    },
     input::InputUpdateSet,
 };
 
@@ -126,12 +132,17 @@ impl Plugin for MapPlugin {
                     collect_dirty_chunks,
                     stream_chunks,
                     apply_remove_mode_presentation,
-                    sync_remove_hover_visual,
                 )
                     .chain()
                     .in_set(MapUpdateSet)
                     .after(InputUpdateSet)
                     .after(CameraUpdateSet),
+            )
+            .add_systems(
+                Update,
+                sync_remove_hover_visual
+                    .after(MapUpdateSet)
+                    .after(sync_building_visuals),
             );
     }
 }
@@ -203,8 +214,8 @@ fn stream_chunks(
         .viewport_to_world(&camera_global, center_screen)
         .ok()
         .and_then(ray_to_ground_xz)
-        .and_then(|xz| map.world_to_tile(Vec2::new(xz.x, -xz.y)))
-        .and_then(|tile| map.chunk_of(tile))
+        .and_then(|xz| map.world_to_chunk_unclamped(Vec2::new(xz.x, -xz.y)))
+        .or_else(|| visible.first().copied())
         .unwrap_or(ChunkCoord { x: 0, y: 0 });
 
     let protected = effective_protected_chunks(&cache);
@@ -213,15 +224,7 @@ fn stream_chunks(
     let visible_set: HashSet<ChunkCoord> = selected_visible.iter().copied().collect();
 
     let mut resident_chunks: HashSet<ChunkCoord> = cache.resident.keys().copied().collect();
-    cache
-        .load_queue
-        .retain(|chunk| visible_set.contains(chunk) && !resident_chunks.contains(chunk));
-    let queued: HashSet<ChunkCoord> = cache.load_queue.iter().copied().collect();
-    for chunk in selected_visible.iter().copied() {
-        if !cache.resident.contains_key(&chunk) && !queued.contains(&chunk) {
-            cache.load_queue.push_back(chunk);
-        }
-    }
+    cache.load_queue = prioritized_load_queue(&selected_visible, &resident_chunks);
 
     let mut residency_changed = false;
     let mut unloaded_this_frame = 0;
@@ -353,6 +356,17 @@ fn select_resident_chunks(
     selected
 }
 
+fn prioritized_load_queue(
+    selected_visible: &[ChunkCoord],
+    resident_chunks: &HashSet<ChunkCoord>,
+) -> VecDeque<ChunkCoord> {
+    selected_visible
+        .iter()
+        .copied()
+        .filter(|chunk| !resident_chunks.contains(chunk))
+        .collect()
+}
+
 #[cfg(test)]
 mod chunk_budget_tests {
     use super::*;
@@ -387,6 +401,16 @@ mod chunk_budget_tests {
     }
 
     #[test]
+    fn load_queue_is_rebuilt_in_current_nearest_first_order() {
+        let nearest = ChunkCoord { x: 0, y: 0 };
+        let next = ChunkCoord { x: 1, y: 0 };
+        let stale = ChunkCoord { x: 8, y: 8 };
+        let resident = HashSet::from([next]);
+        let queue = prioritized_load_queue(&[nearest, next, stale], &resident);
+        assert_eq!(queue.into_iter().collect::<Vec<_>>(), vec![nearest, stale]);
+    }
+
+    #[test]
     fn protected_chunks_are_retained_even_when_they_exceed_the_budget() {
         let center = ChunkCoord { x: 0, y: 0 };
         let mut protected = HashSet::new();
@@ -395,6 +419,106 @@ mod chunk_budget_tests {
         let selected = select_resident_chunks(Vec::new(), center, 1, &protected);
         assert_eq!(selected.len(), 2);
         assert!(protected.iter().all(|chunk| selected.contains(chunk)));
+    }
+}
+
+#[cfg(test)]
+mod visible_chunk_tests {
+    use super::*;
+    use super::super::camera::{
+        CAMERA_ORBIT_DISTANCE, CAMERA_NEAR, CameraRigState, DEFAULT_CAMERA_YAW_RAD,
+    };
+
+    fn vertical_frustum(
+        minimum_x: f32,
+        maximum_x: f32,
+        minimum_map_y: f32,
+        maximum_map_y: f32,
+    ) -> ([Vec3; 4], [Vec3; 4]) {
+        let near = [
+            Vec3::new(minimum_x, 1.0, -minimum_map_y),
+            Vec3::new(maximum_x, 1.0, -minimum_map_y),
+            Vec3::new(minimum_x, 1.0, -maximum_map_y),
+            Vec3::new(maximum_x, 1.0, -maximum_map_y),
+        ];
+        let far = near.map(|point| Vec3::new(point.x, -1.0, point.z));
+        (near, far)
+    }
+
+    fn camera_frustum(
+        rig: CameraRigState,
+        viewport_width: f32,
+        viewport_height: f32,
+    ) -> ([Vec3; 4], [Vec3; 4]) {
+        let transform = rig.compute_transform();
+        let forward = transform.rotation * -Vec3::Z;
+        let right = transform.rotation * Vec3::X;
+        let up = transform.rotation * Vec3::Y;
+        let corners = [
+            Vec2::new(0.0, 0.0),
+            Vec2::new(viewport_width, 0.0),
+            Vec2::new(0.0, viewport_height),
+            Vec2::new(viewport_width, viewport_height),
+        ];
+        let near = corners.map(|corner| {
+            transform.translation
+                + forward * CAMERA_NEAR
+                + right * ((corner.x - viewport_width * 0.5) * rig.zoom_scale)
+                + up * ((viewport_height * 0.5 - corner.y) * rig.zoom_scale)
+        });
+        let far_distance = CAMERA_FAR - CAMERA_NEAR;
+        let far = near.map(|point| point + forward * far_distance);
+        (near, far)
+    }
+
+    #[test]
+    fn shallow_pitch_max_zoom_keeps_the_center_chunk_visible() {
+        let map = MapResource::from_config(&game_shared::AppConfig::default());
+        let rig = CameraRigState {
+            focus: Vec2::ZERO,
+            yaw: DEFAULT_CAMERA_YAW_RAD,
+            pitch: -0.35,
+            zoom_scale: 4.0,
+        };
+        assert_eq!(CAMERA_ORBIT_DISTANCE, 500.0);
+        let (near, far) = camera_frustum(rig, 1280.0, 720.0);
+        let visible = visible_chunks_from_frustum(near, far, &map, 1);
+        assert!(
+            visible.contains(&ChunkCoord { x: 0, y: 0 }),
+            "the ground footprint must contain the center chunk: {visible:?}"
+        );
+    }
+
+    #[test]
+    fn finite_map_is_clipped_as_a_region_not_by_its_viewport_corners() {
+        let map = MapResource::new(64, 64, 16.0);
+        let (near, far) = vertical_frustum(-640.0, 640.0, -640.0, 640.0);
+        for (x, y) in [(-640.0, -640.0), (640.0, -640.0), (-640.0, 640.0), (640.0, 640.0)] {
+            assert_eq!(map.world_to_tile(Vec2::new(x, y)), None);
+        }
+        let visible = visible_chunks_from_frustum(near, far, &map, 0);
+        assert_eq!(visible.len(), 16);
+        assert!(map.chunk_coords().iter().all(|chunk| visible.contains(chunk)));
+    }
+
+    #[test]
+    fn infinite_map_keeps_visible_chunks_outside_the_initial_origin_region() {
+        let map = MapResource::from_config(&game_shared::AppConfig::default());
+        let (near, far) = vertical_frustum(15_500.0, 16_500.0, 15_500.0, 16_500.0);
+        let visible = visible_chunks_from_frustum(near, far, &map, 0);
+        let target = map
+            .world_to_chunk_unclamped(Vec2::new(16_000.0, 16_000.0))
+            .expect("distant chunk is representable");
+        assert!(visible.contains(&target));
+    }
+
+    #[test]
+    fn frustum_without_a_ground_intersection_returns_no_chunks() {
+        let map = MapResource::from_config(&game_shared::AppConfig::default());
+        let near = [Vec3::new(-2.0, 10.0, -2.0), Vec3::new(2.0, 10.0, -2.0),
+            Vec3::new(-2.0, 10.0, 2.0), Vec3::new(2.0, 10.0, 2.0)];
+        let far = near.map(|point| point + Vec3::Y * 100.0);
+        assert!(visible_chunks_from_frustum(near, far, &map, 1).is_empty());
     }
 }
 
@@ -544,49 +668,71 @@ fn cached_material(
         .clone()
 }
 
-pub fn calculate_visible_chunks(
-    camera: &Camera,
-    camera_transform: &GlobalTransform,
-    viewport_width: f32,
-    viewport_height: f32,
+fn ground_plane_frustum_intersections(
+    near: [Vec3; 4],
+    far: [Vec3; 4],
+) -> Vec<Vec3> {
+    const EDGES: [(usize, usize); 12] = [
+        (0, 1), (1, 3), (3, 2), (2, 0),
+        (4, 5), (5, 7), (7, 6), (6, 4),
+        (0, 4), (1, 5), (2, 6), (3, 7),
+    ];
+    const PLANE_EPSILON: f32 = 1e-4;
+
+    let vertices = [
+        near[0], near[1], near[2], near[3],
+        far[0], far[1], far[2], far[3],
+    ];
+    let mut intersections = Vec::with_capacity(8);
+    for (start, end) in EDGES {
+        let a = vertices[start];
+        let b = vertices[end];
+        let a_on_plane = a.y.abs() <= PLANE_EPSILON;
+        let b_on_plane = b.y.abs() <= PLANE_EPSILON;
+
+        if a_on_plane {
+            intersections.push(Vec3::new(a.x, 0.0, a.z));
+        }
+        if b_on_plane {
+            intersections.push(Vec3::new(b.x, 0.0, b.z));
+        }
+        if (a.y < -PLANE_EPSILON && b.y > PLANE_EPSILON)
+            || (a.y > PLANE_EPSILON && b.y < -PLANE_EPSILON)
+        {
+            let amount = a.y / (a.y - b.y);
+            let point = a.lerp(b, amount);
+            intersections.push(Vec3::new(point.x, 0.0, point.z));
+        }
+    }
+    intersections
+}
+
+fn visible_chunks_from_frustum(
+    near: [Vec3; 4],
+    far: [Vec3; 4],
     map: &MapResource,
     padding: i32,
 ) -> Vec<ChunkCoord> {
-    let corners = [
-        Vec2::new(0.0, 0.0),
-        Vec2::new(viewport_width, 0.0),
-        Vec2::new(0.0, viewport_height),
-        Vec2::new(viewport_width, viewport_height),
-    ];
+    let intersections = ground_plane_frustum_intersections(near, far);
+    if intersections.is_empty() {
+        return Vec::new();
+    }
 
     let mut min_x = i32::MAX;
     let mut max_x = i32::MIN;
     let mut min_y = i32::MAX;
     let mut max_y = i32::MIN;
-    let mut any_hit = false;
-
-    for corner in corners {
-        let Ok(ray) = camera.viewport_to_world(camera_transform, corner) else {
-            continue;
-        };
-        let Some(xz) = ray_to_ground_xz(ray) else {
-            continue;
-        };
-        let Some(tile) = map.world_to_tile(Vec2::new(xz.x, -xz.y)) else {
-            continue;
-        };
-        let Some(chunk) = map.chunk_of(tile) else {
+    for point in intersections {
+        let Some(chunk) = map.world_to_chunk_unclamped(Vec2::new(point.x, -point.z)) else {
             continue;
         };
         min_x = min_x.min(chunk.x);
         max_x = max_x.max(chunk.x);
         min_y = min_y.min(chunk.y);
         max_y = max_y.max(chunk.y);
-        any_hit = true;
     }
-
-    if !any_hit {
-        return vec![ChunkCoord { x: 0, y: 0 }];
+    if min_x == i32::MAX {
+        return Vec::new();
     }
 
     let pad = padding.max(0);
@@ -600,6 +746,40 @@ pub fn calculate_visible_chunks(
         }
     }
     result
+}
+
+pub fn calculate_visible_chunks(
+    camera: &Camera,
+    camera_transform: &GlobalTransform,
+    viewport_width: f32,
+    viewport_height: f32,
+    map: &MapResource,
+    padding: i32,
+) -> Vec<ChunkCoord> {
+    if !viewport_width.is_finite()
+        || !viewport_height.is_finite()
+        || viewport_width <= 0.0
+        || viewport_height <= 0.0
+    {
+        return Vec::new();
+    }
+    let corners = [
+        Vec2::new(0.0, 0.0),
+        Vec2::new(viewport_width, 0.0),
+        Vec2::new(0.0, viewport_height),
+        Vec2::new(viewport_width, viewport_height),
+    ];
+    let mut near = [Vec3::ZERO; 4];
+    let mut far = [Vec3::ZERO; 4];
+    for (index, corner) in corners.into_iter().enumerate() {
+        let Ok(ray) = camera.viewport_to_world(camera_transform, corner) else {
+            return Vec::new();
+        };
+        near[index] = ray.origin;
+        far[index] = ray.origin
+            + ray.direction.as_vec3() * (CAMERA_FAR - CAMERA_NEAR);
+    }
+    visible_chunks_from_frustum(near, far, map, padding)
 }
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
@@ -735,12 +915,25 @@ fn sync_remove_hover_visual(
     mut commands: Commands,
     presentation: Res<RemovePresentationState>,
     map: Res<MapResource>,
+    cache: Res<ChunkRenderCache>,
+    building_index: Res<ClientBuildingIndex>,
     buildings: Query<&BuildingVisual>,
     existing: Query<Entity, With<RemoveHoverVisual>>,
+    mut last_residency_generation: Local<Option<u64>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    if !presentation.is_changed() {
+    let residency_changed = *last_residency_generation != Some(cache.residency_generation);
+    *last_residency_generation = Some(cache.residency_generation);
+    let building_visual_missing = match presentation.hover_target {
+        Some(RemoveTarget::Building(id)) if presentation.active => building_index
+            .get(id)
+            .and_then(|entry| map.chunk_of(entry.lot.tile()))
+            .is_some_and(|chunk| cache.resident.contains_key(&chunk))
+            && !buildings.iter().any(|visual| visual.id == id),
+        _ => false,
+    };
+    if !presentation.is_changed() && !residency_changed && !building_visual_missing {
         return;
     }
 
