@@ -556,89 +556,102 @@ impl RoadProfile {
             return Err(RoadProfileError::MotorLaneDimensionMismatch);
         }
 
+        // Checked component sum. Done before the range checks so that absurd widths
+        // report `CrossSectionOverflow` instead of being masked by `DimensionOutOfRange`.
+        // The sum is compared with `total_width_mm` further below.
+        let component_sum = self
+            .cross_section
+            .component_sum(self.lanes, self.transit)
+            .ok_or(RoadProfileError::CrossSectionOverflow)?;
+
         // Physical dimension ranges (zero = absent, unless required above).
-        if motor_count > 0 {
-            let w = self.cross_section.motor_lane_width_mm;
-            if w < dimension_ranges::MOTOR_LANE_MIN_MM || w > dimension_ranges::MOTOR_LANE_MAX_MM {
-                return Err(RoadProfileError::DimensionOutOfRange);
-            }
-        }
+        let x = &self.cross_section;
+        check_optional_range(
+            x.motor_lane_width_mm,
+            dimension_ranges::MOTOR_LANE_MIN_MM,
+            dimension_ranges::MOTOR_LANE_MAX_MM,
+        )?;
         if self.transit.has_tram() {
-            let w = self.cross_section.tram_track_width_mm;
-            if w < dimension_ranges::TRAM_TRACK_MIN_MM || w > dimension_ranges::TRAM_TRACK_MAX_MM {
-                return Err(RoadProfileError::DimensionOutOfRange);
+            // Missing width is a mismatch with the transit config, not an out-of-range value.
+            if x.tram_track_width_mm == 0 {
+                return Err(RoadProfileError::TramTrackDimensionMismatch);
             }
+            check_optional_range(
+                x.tram_track_width_mm,
+                dimension_ranges::TRAM_TRACK_MIN_MM,
+                dimension_ranges::TRAM_TRACK_MAX_MM,
+            )?;
         }
         // pedestrian_path_width_mm is only meaningful on Pedestrian class.
-        if !is_pedestrian && self.cross_section.pedestrian_path_width_mm > 0 {
+        if !is_pedestrian && x.pedestrian_path_width_mm > 0 {
             return Err(RoadProfileError::PedestrianPathWidthInvalid);
         }
-        if is_pedestrian && self.cross_section.pedestrian_path_width_mm > 0 {
-            let w = self.cross_section.pedestrian_path_width_mm;
-            if w < dimension_ranges::PEDESTRIAN_PATH_MIN_MM
-                || w > dimension_ranges::PEDESTRIAN_PATH_MAX_MM
-            {
-                return Err(RoadProfileError::DimensionOutOfRange);
-            }
+        if is_pedestrian {
+            check_optional_range(
+                x.pedestrian_path_width_mm,
+                dimension_ranges::PEDESTRIAN_PATH_MIN_MM,
+                dimension_ranges::PEDESTRIAN_PATH_MAX_MM,
+            )?;
         }
-        for side in [
-            self.cross_section.sidewalk_left_mm,
-            self.cross_section.sidewalk_right_mm,
-        ] {
-            if side > 0
-                && (side < dimension_ranges::SIDEWALK_MIN_MM
-                    || side > dimension_ranges::SIDEWALK_MAX_MM)
-            {
-                return Err(RoadProfileError::DimensionOutOfRange);
-            }
-        }
-        for side in [
-            self.cross_section.parking_left_mm,
-            self.cross_section.parking_right_mm,
-        ] {
-            if side > 0
-                && (side < dimension_ranges::PARKING_MIN_MM
-                    || side > dimension_ranges::PARKING_MAX_MM)
-            {
-                return Err(RoadProfileError::DimensionOutOfRange);
-            }
-        }
-        for side in [
-            self.cross_section.bike_left_mm,
-            self.cross_section.bike_right_mm,
-        ] {
-            if side > 0
-                && (side < dimension_ranges::BIKE_MIN_MM || side > dimension_ranges::BIKE_MAX_MM)
-            {
-                return Err(RoadProfileError::DimensionOutOfRange);
-            }
-        }
-        for side in [
-            self.cross_section.shoulder_left_mm,
-            self.cross_section.shoulder_right_mm,
-        ] {
-            if side > 0
-                && (side < dimension_ranges::SHOULDER_MIN_MM
-                    || side > dimension_ranges::SHOULDER_MAX_MM)
-            {
-                return Err(RoadProfileError::DimensionOutOfRange);
-            }
-        }
-        if self.cross_section.median_mm > 0
-            && (self.cross_section.median_mm < dimension_ranges::MEDIAN_MIN_MM
-                || self.cross_section.median_mm > dimension_ranges::MEDIAN_MAX_MM)
-        {
-            return Err(RoadProfileError::DimensionOutOfRange);
-        }
-        for side in [
-            self.cross_section.verge_left_mm,
-            self.cross_section.verge_right_mm,
-        ] {
-            if side > 0
-                && (side < dimension_ranges::VERGE_MIN_MM || side > dimension_ranges::VERGE_MAX_MM)
-            {
-                return Err(RoadProfileError::DimensionOutOfRange);
-            }
+        let optional_widths: [(u32, u32, u32); 11] = [
+            (
+                x.sidewalk_left_mm,
+                dimension_ranges::SIDEWALK_MIN_MM,
+                dimension_ranges::SIDEWALK_MAX_MM,
+            ),
+            (
+                x.sidewalk_right_mm,
+                dimension_ranges::SIDEWALK_MIN_MM,
+                dimension_ranges::SIDEWALK_MAX_MM,
+            ),
+            (
+                x.parking_left_mm,
+                dimension_ranges::PARKING_MIN_MM,
+                dimension_ranges::PARKING_MAX_MM,
+            ),
+            (
+                x.parking_right_mm,
+                dimension_ranges::PARKING_MIN_MM,
+                dimension_ranges::PARKING_MAX_MM,
+            ),
+            (
+                x.bike_left_mm,
+                dimension_ranges::BIKE_MIN_MM,
+                dimension_ranges::BIKE_MAX_MM,
+            ),
+            (
+                x.bike_right_mm,
+                dimension_ranges::BIKE_MIN_MM,
+                dimension_ranges::BIKE_MAX_MM,
+            ),
+            (
+                x.shoulder_left_mm,
+                dimension_ranges::SHOULDER_MIN_MM,
+                dimension_ranges::SHOULDER_MAX_MM,
+            ),
+            (
+                x.shoulder_right_mm,
+                dimension_ranges::SHOULDER_MIN_MM,
+                dimension_ranges::SHOULDER_MAX_MM,
+            ),
+            (
+                x.median_mm,
+                dimension_ranges::MEDIAN_MIN_MM,
+                dimension_ranges::MEDIAN_MAX_MM,
+            ),
+            (
+                x.verge_left_mm,
+                dimension_ranges::VERGE_MIN_MM,
+                dimension_ranges::VERGE_MAX_MM,
+            ),
+            (
+                x.verge_right_mm,
+                dimension_ranges::VERGE_MIN_MM,
+                dimension_ranges::VERGE_MAX_MM,
+            ),
+        ];
+        for (width, min, max) in optional_widths {
+            check_optional_range(width, min, max)?;
         }
 
         // Transit
@@ -715,12 +728,8 @@ impl RoadProfile {
             return Err(RoadProfileError::IncompatibleFeatures);
         }
 
-        // Cross-section sum
-        let sum = self
-            .cross_section
-            .component_sum(self.lanes, self.transit)
-            .ok_or(RoadProfileError::CrossSectionOverflow)?;
-        if sum != self.cross_section.total_width_mm {
+        // Cross-section sum (overflow already ruled out by the early checked sum).
+        if component_sum != self.cross_section.total_width_mm {
             return Err(RoadProfileError::CrossSectionSumMismatch);
         }
         if self.cross_section.total_width_mm == 0 {
@@ -787,31 +796,37 @@ impl RoadProfile {
     }
 }
 
-#[derive(Clone, Debug)]
+/// Immutable view over a `'static` profile table.
+///
+/// The catalog is just a handle (a shared slice), so it is `Copy`. Lookups return
+/// `&'static RoadProfile`: the data lives in static storage, not in the catalog
+/// value, so results stay valid even if the catalog handle is a temporary, e.g.
+/// `RoadProfileCatalog::builtin().get(id)`.
+#[derive(Clone, Copy, Debug)]
 pub struct RoadProfileCatalog {
     profiles: &'static [RoadProfile],
 }
 
 impl RoadProfileCatalog {
-    pub fn builtin() -> Self {
+    pub const fn builtin() -> Self {
         Self {
             profiles: BUILTIN_PROFILES,
         }
     }
 
-    pub fn len(&self) -> usize {
+    pub const fn len(&self) -> usize {
         self.profiles.len()
     }
 
-    pub fn is_empty(&self) -> bool {
+    pub const fn is_empty(&self) -> bool {
         self.profiles.is_empty()
     }
 
-    pub fn get(&self, id: RoadProfileId) -> Option<&RoadProfile> {
+    pub fn get(&self, id: RoadProfileId) -> Option<&'static RoadProfile> {
         self.profiles.iter().find(|p| p.id == id)
     }
 
-    pub fn iter(&self) -> impl Iterator<Item = &RoadProfile> {
+    pub fn iter(&self) -> std::slice::Iter<'static, RoadProfile> {
         self.profiles.iter()
     }
 
@@ -839,6 +854,8 @@ const MEDIAN_STD_MM: u32 = 2_000;
 const MEDIAN_WIDE_MM: u32 = 3_000;
 const SHOULDER_MM: u32 = 2_000;
 const TRAM_TRACK_W: u32 = 2_900;
+/// No built-in profile has a bike lane yet; only the tests use this reference width.
+#[cfg(test)]
 const BIKE_LANE_MM: u32 = 1_500;
 
 /// Supported physical dimension ranges (mm). Zero means “absent” except where noted.
@@ -867,6 +884,16 @@ pub mod dimension_ranges {
     pub const VERGE_MAX_MM: u32 = 6_000;
 }
 
+/// Zero means "absent" and is accepted here; callers that *require* a component reject
+/// zero beforehand. Any non-zero width must lie in `min..=max`.
+fn check_optional_range(width: u32, min: u32, max: u32) -> Result<(), RoadProfileError> {
+    if width != 0 && !(min..=max).contains(&width) {
+        Err(RoadProfileError::DimensionOutOfRange)
+    } else {
+        Ok(())
+    }
+}
+
 const fn checked_mul_u32(a: u32, b: u32) -> u32 {
     match a.checked_mul(b) {
         Some(v) => v,
@@ -882,6 +909,9 @@ const fn checked_add_u32(a: u32, b: u32) -> u32 {
 }
 
 /// Build a cross-section; total is the checked component sum (same formula as `component_sum`).
+///
+/// Positional arguments keep the 24-row built-in table compact and const-evaluable.
+#[allow(clippy::too_many_arguments)]
 const fn cs(
     motor_lane_w: u32,
     motor_lane_count: u16,
@@ -1770,6 +1800,20 @@ mod profile_catalog_tests {
         assert!(small.access.grants_zoning_frontage);
         let hwy = catalog.get(HIGHWAY_FOUR_LANE).unwrap();
         assert!(!hwy.access.grants_zoning_frontage);
+    }
+
+    #[test]
+    fn lookup_result_outlives_temporary_catalog() {
+        // Profiles live in static storage, so a lookup must not borrow the catalog handle.
+        let tram: &'static RoadProfile = RoadProfileCatalog::builtin().get(TRAM_ONLY).unwrap();
+        let first: &'static RoadProfile = RoadProfileCatalog::builtin().iter().next().unwrap();
+        assert_eq!(tram.id, TRAM_ONLY);
+        assert_eq!(first.id, DIRT_LOCAL_TWO_WAY);
+        assert!(
+            RoadProfileCatalog::builtin()
+                .get(RoadProfileId::INVALID)
+                .is_none()
+        );
     }
 
     #[test]
