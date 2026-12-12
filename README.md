@@ -18,18 +18,18 @@ Implemented:
 - Canonical orthogonal road graph with stable coordinate-based node IDs, profile IDs stored per edge, profile-aware construction costs/frontage, legacy Local/Collector compatibility, straight placement/removal, intersection merging, and graph validation.
 - Immutable validated road-profile catalog with 29 built-ins, including asymmetric roads, pedestrian/transit profiles, parking, bicycle lanes, and verge variants.
 - Integer-minor-unit road construction budget and structured accepted/rejected/no-op build outcomes.
-- Residential, commercial, and industrial zoning with manual Low/High density and cardinal road-frontage rules.
+- Residential, commercial, and industrial zoning with manual Low/High density and zone-specific road-profile frontage rules; road segment end caps do not grant frontage.
 - Stable `LotId`/`BuildingId`, a simulation-owned building registry, client read model, and building visuals.
 - Explicit building creation and demolition. Repainting or clearing a lot that contains a building is rejected; demolish the building explicitly before changing its zoning.
 - Remove Mode, building demolition confirmation UI, and client-only hover/placement previews.
 - Orthographic camera pan, Q/E yaw, Z/C pitch, cursor-anchored wheel zoom, ground-plane picking, and CAPS LOCK double-press orientation reset.
-- Regression tests for coordinates, roads, zoning, building invariants, occupied-lot protection, camera/frustum visibility, chunk selection, input suppression, and snapshot synchronization.
+- Regression tests for coordinates, roads, zone-specific frontage/end caps, catalog ID/name stability, directional graph semantics, bounded FIFO command processing, building invariants, occupied-lot protection, camera/frustum visibility, chunk selection, input suppression, and snapshot synchronization.
 - GitHub Actions checks for formatting, Clippy, native platform compilation, declared MSRV, workspace tests, WASM compilation, and dependency auditing.
 
 Not implemented yet:
 - Automatic building growth, RCI demand, occupancy progression, staged construction, or building/economy costs.
 - Save/load, save migrations, and durable persistence of modified chunks/building records.
-- Curved/freeform geometry, lane meshes/markings, profile selection UI, road upgrades, advanced intersections, and the complete CS1/CS2 road-building toolset.
+- Curved/freeform geometry, lane meshes/markings, profile selection UI (client still submits legacy Local requests), road upgrades, class-compatible advanced intersections, and the complete CS1/CS2 road-building toolset.
 - Native runtime screenshots, measured CPU/GPU/memory/frame-time benchmarks, and a verified desktop/mobile support matrix.
 - Touch pan/pinch and a verified mobile interaction flow. Two-tap road placement is available, but it does not replace physical-device validation.
 - Network transport, lobby/session management, replication, authentication, or online multiplayer.
@@ -112,7 +112,7 @@ Clear removes a road or clears an unoccupied zone; it does **not** demolish a bu
 
 Each new road tile currently costs 150.00 currency units; the initial prototype budget is 50,000.00. Currency is stored as integer minor units. These balance values are provisional and will be tuned during the economy phase.
 
-Zoning requires a road tile in one of the four cardinally adjacent positions and cannot occupy a road tile. Low/High density is selected manually. Placement previews are client-only feedback; the simulation remains authoritative and may reject requests.
+Zoning requires a side-adjacent road edge aligned with the lot-facing side; a segment endpoint alone does not grant frontage. Residential requires a frontage-granting profile, Commercial additionally requires delivery or private-vehicle access, and Industrial requires both delivery and service access. Low/High density is selected manually. Placement previews are client-only feedback; the simulation remains authoritative and may reject requests.
 
 ## World and chunk presentation
 
