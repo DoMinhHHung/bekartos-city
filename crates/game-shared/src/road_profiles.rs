@@ -1970,7 +1970,10 @@ mod profile_catalog_tests {
 
     #[test]
     fn road_profile_id_try_from_rejects_reserved_zero() {
-        assert_eq!(RoadProfileId::try_from(0), Err("road profile ID zero is reserved"));
+        assert_eq!(
+            RoadProfileId::try_from(0),
+            Err("road profile ID zero is reserved")
+        );
         assert_eq!(RoadProfileId::try_from(1), Ok(RoadProfileId(1)));
     }
 
@@ -1990,8 +1993,7 @@ mod profile_catalog_tests {
         RoadProfileCatalog::builtin()
             .validate_all()
             .expect("built-in catalog must validate");
-        RoadProfileCatalog::ensure_builtin_valid()
-            .expect("cached validation must pass");
+        RoadProfileCatalog::ensure_builtin_valid().expect("cached validation must pass");
     }
 
     #[test]

@@ -1028,7 +1028,9 @@ fn command_queue_processes_at_most_64_commands_per_tick_in_fifo_order() {
     app.update();
     assert_eq!(app.world().resource::<CommandQueue>().len(), 8);
     assert_eq!(
-        app.world().resource::<CommandQueueMetrics>().command_queue_depth,
+        app.world()
+            .resource::<CommandQueueMetrics>()
+            .command_queue_depth,
         8
     );
     app.update();
@@ -1038,7 +1040,10 @@ fn command_queue_processes_at_most_64_commands_per_tick_in_fifo_order() {
     assert!(queue.is_empty());
     assert_eq!(metrics.command_queue_depth, 0);
     assert_eq!(metrics.commands_processed_last_tick, 8);
-    assert_eq!(app.world().resource::<OutputMessageCounts>().build_outcome, 200);
+    assert_eq!(
+        app.world().resource::<OutputMessageCounts>().build_outcome,
+        200
+    );
 }
 
 #[test]

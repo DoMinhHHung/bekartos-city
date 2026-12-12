@@ -339,8 +339,7 @@ impl RoadGraph {
         end: TileCoord,
         profile_id: RoadProfileId,
     ) -> Result<RoadSegmentPlan, RoadGraphError> {
-        RoadProfileCatalog::ensure_builtin_valid()
-            .map_err(RoadGraphError::InvalidRoadProfile)?;
+        RoadProfileCatalog::ensure_builtin_valid().map_err(RoadGraphError::InvalidRoadProfile)?;
         let profile = RoadProfileCatalog::builtin()
             .get(profile_id)
             .ok_or(RoadGraphError::UnknownRoadProfile(profile_id))?;
