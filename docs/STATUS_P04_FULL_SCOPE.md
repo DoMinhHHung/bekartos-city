@@ -3,10 +3,11 @@
 - Repository: `DoMinhHHung/bekartos-city`
 - Branch: `feat/p04-building-foundation`
 - PR: #3, open and unmerged
-- Latest confirmed passing source HEAD from the earlier CI record: `54c84f5863c0b3b8e8cdaa6f5e3dfb14dfc0e717`.
-- GitHub Actions [run #193](https://github.com/DoMinhHHung/bekartos-city/actions/runs/48825203592) passed all 8 jobs on that exact SHA only. It does **not** validate subsequent source commits `190641c` or the remediation commits in this review cycle.
-- Source HEAD for the current remediation cycle: `a34d3efb489a6ad89280dc16d21d93f411b09b25`. Its current GitHub Actions result is pending; do not treat run #193 as validation for it.
-- This file records confirmed evidence only. Native interactive validation and final independent Claude review remain separate gates.
+- Latest validated source HEAD: `243b211f7ce58feb288ecce552de10e3da1ca4b8`.
+- GitHub Actions [run #217](https://github.com/DoMinhHHung/bekartos-city/actions/runs/48910071123) completed successfully on that exact source SHA; all 8 jobs passed.
+- Earlier GitHub Actions [run #193](https://github.com/DoMinhHHung/bekartos-city/actions/runs/48825203592) validated only source commit `54c84f5863c0b3b8e8cdaa6f5e3dfb14dfc0e717`; it is historical evidence, not validation for the later remediation.
+- The current HEAD after this status-document-only refresh changes no source code or lockfile. CI for the resulting documentation HEAD is still a separate check.
+- Native interactive validation and final independent Claude review remain separate gates.
 - PR #3 remains open and unmerged.
 
 ## Implemented
@@ -42,11 +43,11 @@
 - Placement, hover, and command paths use 3D ray-to-ground picking.
 - CAPS LOCK double-press resets yaw/pitch only; position, zoom, selected tool, and Remove Mode are retained.
 
-## CI validation on exact HEAD
+## CI validation on exact source HEAD
 
-<badge>PASS — GitHub Actions run #193</badge>
+<badge color="success">PASS — GitHub Actions run #217</badge>
 
-Validated source HEAD: `54c84f5863c0b3b8e8cdaa6f5e3dfb14dfc0e717`
+Validated source HEAD: `243b211f7ce58feb288ecce552de10e3da1ca4b8`
 
 - [x] Locked metadata and lockfile validation
 - [x] `cargo fmt --all -- --check`
@@ -58,6 +59,8 @@ Validated source HEAD: `54c84f5863c0b3b8e8cdaa6f5e3dfb14dfc0e717`
 - [x] Workspace tests
 - [x] WebAssembly build
 - [x] Dependency security audit
+
+The following telemetry-only issue was intentionally not changed: `render_mesh_entities` can lag by one frame because the metric is sampled before deferred visual commands are fully applied. It does not affect world state, chunk selection, or presentation behavior.
 
 ## Known limitations / not yet proven
 
