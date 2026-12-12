@@ -79,6 +79,12 @@ pub struct RoadEdge {
     pub profile_id: RoadProfileId,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RoadAxis {
+    Horizontal,
+    Vertical,
+}
+
 #[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
 pub struct RoadGraph {
     nodes: BTreeMap<RoadNodeId, RoadNode>,
@@ -155,37 +161,62 @@ impl RoadGraph {
 
     pub fn has_road_frontage(&self, position: TileCoord) -> bool {
         let neighbors = [
-            position
-                .x
-                .checked_sub(1)
-                .map(|x| TileCoord { x, y: position.y }),
-            position
-                .x
-                .checked_add(1)
-                .map(|x| TileCoord { x, y: position.y }),
-            position
-                .y
-                .checked_sub(1)
-                .map(|y| TileCoord { x: position.x, y }),
-            position
-                .y
-                .checked_add(1)
-                .map(|y| TileCoord { x: position.x, y }),
+            (
+                position
+                    .x
+                    .checked_sub(1)
+                    .map(|x| TileCoord { x, y: position.y }),
+                RoadAxis::Vertical,
+            ),
+            (
+                position
+                    .x
+                    .checked_add(1)
+                    .map(|x| TileCoord { x, y: position.y }),
+                RoadAxis::Vertical,
+            ),
+            (
+                position
+                    .y
+                    .checked_sub(1)
+                    .map(|y| TileCoord { x: position.x, y }),
+                RoadAxis::Horizontal,
+            ),
+            (
+                position
+                    .y
+                    .checked_add(1)
+                    .map(|y| TileCoord { x: position.x, y }),
+                RoadAxis::Horizontal,
+            ),
         ];
-        neighbors
-            .into_iter()
-            .flatten()
-            .any(|neighbor| self.node_grants_zoning_frontage(RoadNodeId(neighbor)))
+
+        neighbors.into_iter().any(|(neighbor, frontage_axis)| {
+            neighbor.is_some_and(|position| {
+                self.node_grants_zoning_frontage(RoadNodeId(position), frontage_axis)
+            })
+        })
     }
 
-    fn node_grants_zoning_frontage(&self, node_id: RoadNodeId) -> bool {
+    fn node_grants_zoning_frontage(
+        &self,
+        node_id: RoadNodeId,
+        frontage_axis: RoadAxis,
+    ) -> bool {
         let catalog = RoadProfileCatalog::builtin();
         self.nodes.get(&node_id).is_some_and(|node| {
             node.connected_edges.iter().any(|edge_id| {
-                self.edges
-                    .get(edge_id)
-                    .and_then(|edge| catalog.get(edge.profile_id))
-                    .is_some_and(|profile| profile.access.grants_zoning_frontage)
+                let edge_axis = if edge_id.start.0.x == edge_id.end.0.x {
+                    RoadAxis::Vertical
+                } else {
+                    RoadAxis::Horizontal
+                };
+                edge_axis == frontage_axis
+                    && self
+                        .edges
+                        .get(edge_id)
+                        .and_then(|edge| catalog.get(edge.profile_id))
+                        .is_some_and(|profile| profile.access.grants_zoning_frontage)
             })
         })
     }
@@ -1182,6 +1213,14 @@ mod road_profile_integration_tests {
             Some(4)
         );
         assert!(graph.is_valid_for_map(&map));
+        assert!(
+            !graph.has_road_frontage(TileCoord { x: 6, y: 5 }),
+            "the vertical highway must not borrow the horizontal local road's frontage policy"
+        );
+        assert!(
+            graph.has_road_frontage(TileCoord { x: 5, y: 6 }),
+            "the horizontal local road grants frontage on its north side"
+        );
     }
 
     #[test]
