@@ -95,7 +95,7 @@ Optional road features must be composable modifiers where possible, not duplicat
 1. **[x] P03-T02A — Road profile catalog and migration**
    - Define stable profile IDs, categories, cross-section and access metadata.
    - Add built-in parking, bike-lane, tree-verge, and grass-verge presets.
-   - Store profile identity on authoritative road edges; keep graph nodes topology-only so different profiles share intersections.
+   - Store profile identity and the drawn forward endpoint on authoritative road edges; keep graph nodes topology-only so different profiles share intersections. Directional lane and bus-lane allocations remain correct when traversing either endpoint.
    - Map legacy Local/Collector requests to stable profile IDs 6/8 with unchanged 15,000 minor-unit per-tile costs.
    - Apply construction cost and zoning-frontage eligibility from profile metadata.
    - Add a profile-ID fixed-tick command path while preserving legacy request compatibility.

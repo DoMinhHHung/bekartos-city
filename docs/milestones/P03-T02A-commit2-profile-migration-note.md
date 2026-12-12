@@ -5,11 +5,12 @@ Status: implementation on feat/p03-t02a-profile-migration; merge target is feat/
 ## Contract
 
 - RoadProfileId is the authoritative profile identity stored on each RoadEdge.
+- Each edge stores its drawn forward endpoint. `lane_layout_from` and `bus_lane_allocation_from` expose direction-adjusted lane allocations from either endpoint.
 - RoadNode stores topology/connectivity only; intersections can join edges with different profiles.
 - Legacy RoadType maps Local to profile ID 6 and Collector to profile ID 8.
 - Legacy RoadSegmentRequested remains supported. New callers use RoadProfileSegmentRequested and the fixed-tick enqueue_road_profile_segment path.
 - Validation, construction cost, and zoning-frontage eligibility are read from RoadProfileCatalog.
-- Profile conflicts on occupied edges and unknown IDs are rejected before graph, map, or budget mutation.
+- Profile conflicts, implicit direction reversals on one-way/asymmetric edges, and unknown IDs are rejected before graph, map, or budget mutation.
 - The catalog contains 29 built-ins, including parking-road, bike-lane, tree-verge, and grass-verge presets.
 
 ## Compatibility
