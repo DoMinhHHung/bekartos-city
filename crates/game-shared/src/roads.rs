@@ -299,8 +299,15 @@ impl RoadGraph {
                 nodes_to_add.push(*id);
             }
         }
+        let cross_section = profile.cross_section;
+        let directional_cross_section = cross_section.sidewalk_left_mm != cross_section.sidewalk_right_mm
+            || cross_section.parking_left_mm != cross_section.parking_right_mm
+            || cross_section.bike_left_mm != cross_section.bike_right_mm
+            || cross_section.shoulder_left_mm != cross_section.shoulder_right_mm
+            || cross_section.verge_left_mm != cross_section.verge_right_mm;
         let directional_profile = profile.lanes.forward != profile.lanes.reverse
-            || profile.bus_lanes.forward != profile.bus_lanes.reverse;
+            || profile.bus_lanes.forward != profile.bus_lanes.reverse
+            || directional_cross_section;
         let mut edges_to_add = Vec::new();
         let mut edge_forward_from = BTreeMap::new();
         for pair in path.windows(2) {
@@ -1291,6 +1298,7 @@ mod road_profile_integration_tests {
 
         for (profile_id, y) in [
             (profile_ids::GRAVEL_ONE_WAY, 3),
+            (profile_ids::SMALL_PARKING_STREET, 5),
             (profile_ids::MEDIUM_ASYMMETRIC_3_1, 7),
         ] {
             let start = TileCoord { x: 9, y };
@@ -1321,7 +1329,9 @@ mod road_profile_integration_tests {
                 assert_eq!(reverse_layout.reverse, profile.lanes.forward);
             }
 
-            if profile_id == profile_ids::GRAVEL_ONE_WAY {
+            if profile_id == profile_ids::GRAVEL_ONE_WAY
+                || profile_id == profile_ids::SMALL_PARKING_STREET
+            {
                 assert_eq!(
                     graph.plan_profile_segment(&map, end, start, profile_id),
                     Err(RoadGraphError::RoadProfileDirectionConflict)
