@@ -1,6 +1,6 @@
 # P03-T02 — Road Network v2: Catalog, Curves, Tools, and Intersections
 
-Status: Planned follow-up to the basic P03 orthogonal road graph. Do not mark this milestone complete until domain, simulation, client preview/rendering, and regression tests are implemented together.
+Status: P03-T02A (profile catalog and migration) complete on feat/p03-t02a-road-profile-catalog; P03-T02B (curved geometry and graph) is next. The full P03-T02 milestone remains in progress until slices A–E and end-to-end acceptance gates are complete.
 
 ## Goal
 
@@ -92,10 +92,14 @@ Optional road features must be composable modifiers where possible, not duplicat
 
 ## Implementation slices
 
-1. **P03-T02A — Road profile catalog and migration**
+1. **[x] P03-T02A — Road profile catalog and migration**
    - Define stable profile IDs, categories, cross-section and access metadata.
-   - Map legacy Local/Collector records to explicit default profiles.
-   - Add catalog completeness, validation, and compatibility tests.
+   - Add built-in parking, bike-lane, tree-verge, and grass-verge presets.
+   - Store profile identity on authoritative road edges; keep graph nodes topology-only so different profiles share intersections.
+   - Map legacy Local/Collector requests to stable profile IDs 6/8 with unchanged 15,000 minor-unit per-tile costs.
+   - Apply construction cost and zoning-frontage eligibility from profile metadata.
+   - Add a profile-ID fixed-tick command path while preserving legacy request compatibility.
+   - Add graph, frontage, cost, migration, fixed-tick, and workspace regression tests.
 
 2. **P03-T02B — Curved geometry and road graph**
    - Add quantized geometry, stable segment IDs, curve sampling, intersection splitting, and atomic path validation.
@@ -112,6 +116,10 @@ Optional road features must be composable modifiers where possible, not duplicat
 5. **P03-T02E — Structures and intersections**
    - Add elevation, bridges/tunnels/cut-fill, ramps, roundabouts, cul-de-sacs, and intersection controls.
    - Add topology and clearance regression tests.
+
+## P03-T02A completion record
+
+P03-T02A is complete for the current non-persistent orthogonal graph foundation: road edges store RoadProfileId; legacy RoadType requests map to profiles 6/8; profile requests apply only through the fixed-tick simulation queue; cost and zoning-frontage rules come from the selected profile; unknown/invalid profiles fail before mutation. RoadGraph is not serialized today, so there is no persisted graph-save migration yet. A future versioned save DTO must persist profile IDs and migrate legacy RoadType values before save/load ships.
 
 ## Acceptance criteria
 

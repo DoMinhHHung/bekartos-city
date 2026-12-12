@@ -1,6 +1,6 @@
 # P03-T02A Commit 1 — Road Profile Catalog (domain only)
 
-Status: Domain + validation tests. Graph/simulation integration is a subsequent commit.
+Status: Commit 1 delivered the domain catalog and validation. Commit 2 integration and migration are recorded in P03-T02A-commit2-profile-migration-note.md.
 
 ## Domain contract
 

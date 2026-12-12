@@ -56,7 +56,7 @@ The client-only TileVisual and RoadPreviewVisual markers are presentation data. 
 
 - AppConfig: configurable map dimensions, tile size, chunk size, world seed, terrain amplitude, and simulation tick frequency.
 - MapResource: canonical sparse `BTreeMap<ChunkCoord, ChunkData>`, optional bounded-map bounds for tests, integer coordinate conversion, deterministic generated terrain, and per-tile player-modification tracking. `ChunkRenderCache` and ECS entities are client presentation state, never authoritative world storage.
-- RoadGraph: canonical centerline road nodes and edges. Node IDs are tile coordinates; edge IDs are canonical ordered endpoint pairs. BTreeMap/BTreeSet provide stable iteration.
+- RoadGraph: canonical orthogonal topology. Node IDs are tile coordinates and carry connectivity only; each edge stores a validated RoadProfileId. Profile metadata (cross-section, access/frontage policy, and construction cost) is read from the immutable RoadProfileCatalog. Legacy RoadType::Local/Collector requests adapt to profile IDs 6/8 at the command boundary; new requests carry a profile ID directly.
 - CityBudget: available funds in integer minor units; current road construction values are provisional and will be tuned with the economy.
 - TimeResource: simulation tick, game time, pause state, speed multiplier.
 - CommandQueue: simulation-owned persistent FIFO of typed construction commands (`VecDeque<SimulationCommand>`).

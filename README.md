@@ -15,7 +15,8 @@ Implemented:
 - Optional finite map bounds for scenarios and tests. A 64 x 64 map is a finite configuration, not the default world size.
 - 16 x 16 tile chunks by default, clipped finite-map chunk bounds, Euclidean negative-coordinate conversion, and per-tile modification tracking.
 - Visible-chunk selection from the camera frustum's intersection with the ground plane, nearest-first loading, a per-frame load budget, operation pins, render unload/reload, and dirty-chunk rebuilds.
-- Canonical road graph with stable coordinate-based node IDs, stable edge IDs, straight orthogonal road placement/removal, intersection merging, and graph validation.
+- Canonical orthogonal road graph with stable coordinate-based node IDs, profile IDs stored per edge, profile-aware construction costs/frontage, legacy Local/Collector compatibility, straight placement/removal, intersection merging, and graph validation.
+- Immutable validated road-profile catalog with 29 built-ins, including asymmetric roads, pedestrian/transit profiles, parking, bicycle lanes, and verge variants.
 - Integer-minor-unit road construction budget and structured accepted/rejected/no-op build outcomes.
 - Residential, commercial, and industrial zoning with manual Low/High density and cardinal road-frontage rules.
 - Stable `LotId`/`BuildingId`, a simulation-owned building registry, client read model, and building visuals.
@@ -28,7 +29,7 @@ Implemented:
 Not implemented yet:
 - Automatic building growth, RCI demand, occupancy progression, staged construction, or building/economy costs.
 - Save/load, save migrations, and durable persistence of modified chunks/building records.
-- Curved/freeform roads, lane geometry, road upgrades, advanced intersections, and the expanded CS1/CS2 road catalog.
+- Curved/freeform geometry, lane meshes/markings, profile selection UI, road upgrades, advanced intersections, and the complete CS1/CS2 road-building toolset.
 - Native runtime screenshots, measured CPU/GPU/memory/frame-time benchmarks, and a verified desktop/mobile support matrix.
 - Touch pan/pinch and a verified mobile interaction flow. Two-tap road placement is available, but it does not replace physical-device validation.
 - Network transport, lobby/session management, replication, authentication, or online multiplayer.

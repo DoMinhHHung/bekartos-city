@@ -77,7 +77,7 @@ Acceptance: graph connectivity and invariants hold; repeated commands do not dup
 
 The current road graph is intentionally a basic orthogonal Local/Collector prototype. Do not treat it as the complete CS1/CS2-style road system.
 
-- [ ] Add a data-driven Small/Medium/Large/Highway profile catalog with surface, lane count, one-way/asymmetric direction, access rules, zoning policy, and composable road features.
+- [x] Add a data-driven Small/Medium/Large/Highway profile catalog with surface, lane count, one-way/asymmetric direction, access rules, zoning policy, composable road features, and stable IDs. P03-T02A integrates profiles into authoritative road edges and fixed-tick placement; geometry/rendering remain later slices.
 - [ ] Add pedestrian paths/streets, bus-only roads, bus lanes, tram tracks, bike lanes, parking, sidewalks, medians, verges, and sound-barrier modifiers.
 - [ ] Replace axis-aligned tile-only road paths with stable segment IDs and quantized centerline geometry.
 - [ ] Implement straight, curved, and freeform placement; deterministic curve sampling and intersection splitting.
