@@ -5,7 +5,7 @@ Status: implementation on feat/p03-t02a-profile-migration; merge target is feat/
 ## Contract
 
 - RoadProfileId is the authoritative profile identity stored on each RoadEdge.
-- Each edge stores its drawn forward endpoint. `lane_layout_from` and `bus_lane_allocation_from` expose direction-adjusted lane allocations from either endpoint.
+- Each edge stores its drawn forward endpoint. `lane_layout_from`, `bus_lane_allocation_from`, and `cross_section_from` expose direction-adjusted lane, transit, and left/right cross-section data from either endpoint.
 - RoadNode stores topology/connectivity only; intersections can join edges with different profiles.
 - Legacy RoadType maps Local to profile ID 6 and Collector to profile ID 8.
 - Legacy RoadSegmentRequested remains supported. New callers use RoadProfileSegmentRequested and the fixed-tick enqueue_road_profile_segment path.

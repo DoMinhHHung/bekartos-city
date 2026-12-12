@@ -95,7 +95,7 @@ Optional road features must be composable modifiers where possible, not duplicat
 1. **[x] P03-T02A — Road profile catalog and migration**
    - Define stable profile IDs, categories, cross-section and access metadata.
    - Add built-in parking, bike-lane, tree-verge, and grass-verge presets.
-   - Store profile identity and the drawn forward endpoint on authoritative road edges; keep graph nodes topology-only so different profiles share intersections. Directional lane and bus-lane allocations remain correct when traversing either endpoint.
+   - Store profile identity and the drawn forward endpoint on authoritative road edges; keep graph nodes topology-only so different profiles share intersections. Directional lane, bus-lane, and left/right cross-section allocations remain correct when traversing either endpoint.
    - Map legacy Local/Collector requests to stable profile IDs 6/8 with unchanged 15,000 minor-unit per-tile costs.
    - Apply construction cost and zoning-frontage eligibility from profile metadata.
    - Add a profile-ID fixed-tick command path while preserving legacy request compatibility.
@@ -119,7 +119,7 @@ Optional road features must be composable modifiers where possible, not duplicat
 
 ## P03-T02A completion record
 
-P03-T02A is complete for the current non-persistent orthogonal graph foundation: road edges store RoadProfileId; legacy RoadType requests map to profiles 6/8; profile requests apply only through the fixed-tick simulation queue; cost and zoning-frontage rules come from the selected profile; unknown/invalid profiles fail before mutation. RoadGraph is not serialized today, so there is no persisted graph-save migration yet. A future versioned save DTO must persist profile IDs and migrate legacy RoadType values before save/load ships.
+P03-T02A is complete for the current non-persistent orthogonal graph foundation: road edges store RoadProfileId; legacy RoadType requests map to profiles 6/8; profile requests apply only through the fixed-tick simulation queue; cost and zoning-frontage rules come from the selected profile; lane, bus-lane, and cross-section orientation is exposed relative to either edge endpoint; unknown/invalid profiles fail before mutation. RoadGraph is not serialized today, so there is no persisted graph-save migration yet. A future versioned save DTO must persist profile IDs and migrate legacy RoadType values before save/load ships.
 
 ## Acceptance criteria
 
