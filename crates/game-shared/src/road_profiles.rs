@@ -4,6 +4,7 @@
 //! Existing `RoadType` / `RoadGraph` behaviour is unchanged.
 
 use std::collections::BTreeSet;
+use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
 
@@ -17,7 +18,21 @@ pub const DEFAULT_LEGACY_ROAD_COST_PER_TILE_MINOR_UNITS: i64 = 15_000;
 
 /// Stable road profile identity. Zero is reserved and invalid.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "u16")]
 pub struct RoadProfileId(pub u16);
+
+impl TryFrom<u16> for RoadProfileId {
+    type Error = &'static str;
+
+    fn try_from(value: u16) -> Result<Self, Self::Error> {
+        let id = Self(value);
+        if id.is_valid() {
+            Ok(id)
+        } else {
+            Err("road profile ID zero is reserved")
+        }
+    }
+}
 
 impl RoadProfileId {
     pub const INVALID: Self = Self(0);
@@ -462,7 +477,7 @@ pub struct RoadConstructionCost {
     pub cost_per_tile_minor_units: i64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct RoadProfile {
     pub id: RoadProfileId,
     pub name: &'static str,
@@ -831,7 +846,16 @@ impl RoadProfileCatalog {
     }
 
     pub fn get(&self, id: RoadProfileId) -> Option<&'static RoadProfile> {
-        self.profiles.iter().find(|p| p.id == id)
+        self.profiles
+            .binary_search_by_key(&id, |profile| profile.id)
+            .ok()
+            .map(|index| &self.profiles[index])
+    }
+
+    /// Validates the immutable built-in table once per process.
+    pub fn ensure_builtin_valid() -> Result<(), RoadProfileError> {
+        static VALIDATION: OnceLock<Result<(), RoadProfileError>> = OnceLock::new();
+        *VALIDATION.get_or_init(|| Self::builtin().validate_all())
     }
 
     pub fn iter(&self) -> std::slice::Iter<'static, RoadProfile> {
@@ -1936,6 +1960,21 @@ mod profile_catalog_tests {
     }
 
     #[test]
+    fn builtin_profiles_are_sorted_by_id() {
+        let ids: Vec<_> = RoadProfileCatalog::builtin()
+            .iter()
+            .map(|profile| profile.id)
+            .collect();
+        assert!(ids.windows(2).all(|pair| pair[0] < pair[1]));
+    }
+
+    #[test]
+    fn road_profile_id_try_from_rejects_reserved_zero() {
+        assert_eq!(RoadProfileId::try_from(0), Err("road profile ID zero is reserved"));
+        assert_eq!(RoadProfileId::try_from(1), Ok(RoadProfileId(1)));
+    }
+
+    #[test]
     fn every_builtin_id_is_unique_and_non_zero() {
         let catalog = RoadProfileCatalog::builtin();
         let mut seen = BTreeSet::new();
@@ -1951,6 +1990,8 @@ mod profile_catalog_tests {
         RoadProfileCatalog::builtin()
             .validate_all()
             .expect("built-in catalog must validate");
+        RoadProfileCatalog::ensure_builtin_valid()
+            .expect("cached validation must pass");
     }
 
     #[test]
@@ -2594,6 +2635,46 @@ mod profile_catalog_tests {
                 .features
                 .contains(RoadFeatureSet::GRASS_VERGE)
         );
+    }
+
+    #[test]
+    fn builtin_profile_ids_and_names_are_a_stable_golden_contract() {
+        let expected: [(u16, &str); 29] = [
+            (1, "Dirt Local Two-Way"),
+            (2, "Gravel Local Two-Way"),
+            (3, "Gravel One-Way"),
+            (4, "Alley Two-Way"),
+            (5, "One-Way Alley"),
+            (6, "Small Two-Lane Two-Way"),
+            (7, "Small Two-Lane One-Way"),
+            (8, "Medium Four-Lane Two-Way"),
+            (9, "Medium Asymmetric 3+1"),
+            (10, "Medium Asymmetric 3+2"),
+            (11, "Large Six-Lane Two-Way"),
+            (12, "Large Asymmetric 4+2"),
+            (13, "Large Asymmetric 5+2"),
+            (14, "Highway Two-Lane"),
+            (15, "Highway Three-Lane"),
+            (16, "Highway Four-Lane"),
+            (17, "Highway Six-Lane"),
+            (18, "Highway Asymmetric 3+2"),
+            (19, "Highway Asymmetric 4+2"),
+            (20, "Highway Asymmetric 5+2"),
+            (21, "Pedestrian Path"),
+            (22, "Pedestrian Street"),
+            (23, "Bus/Service-Only"),
+            (24, "Tram-Only Alignment"),
+            (25, "Small Parking Street"),
+            (26, "Small Bike-Lane Street"),
+            (27, "Small Tree-Verge Street"),
+            (28, "Small Grass-Verge Street"),
+            (29, "Medium Parking Avenue"),
+        ];
+        let actual: Vec<_> = RoadProfileCatalog::builtin()
+            .iter()
+            .map(|profile| (profile.id.0, profile.name))
+            .collect();
+        assert_eq!(actual, expected);
     }
 
     #[test]
