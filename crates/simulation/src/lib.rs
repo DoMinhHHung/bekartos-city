@@ -18,6 +18,14 @@ use game_shared::{
     TileChanged, TileCoord, TimeResource, build_request_changes_zone,
 };
 
+pub const MAX_COMMANDS_PER_TICK: usize = 64;
+
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CommandQueueMetrics {
+    pub command_queue_depth: usize,
+    pub commands_processed_last_tick: usize,
+}
+
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SimulationFixedSet {
     ApplyCommands,
@@ -103,6 +111,7 @@ impl Plugin for SimulationPlugin {
             .init_resource::<CityBudget>()
             .init_resource::<TimeResource>()
             .init_resource::<CommandQueue>()
+            .init_resource::<CommandQueueMetrics>()
             .insert_resource(SimulationClockState {
                 advances_game_time: true,
             })
@@ -182,6 +191,7 @@ fn publish_building_snapshot(
 #[allow(clippy::too_many_arguments)]
 fn process_command_queue(
     mut queue: ResMut<CommandQueue>,
+    mut queue_metrics: ResMut<CommandQueueMetrics>,
     mut map: ResMut<MapResource>,
     mut roads: ResMut<RoadGraph>,
     mut buildings: ResMut<BuildingRegistry>,
@@ -191,11 +201,13 @@ fn process_command_queue(
     mut building_changes: MessageWriter<BuildingChanged>,
     mut outcomes: MessageWriter<BuildOutcome>,
 ) {
-    let batch_len = queue.len();
+    let batch_len = queue.len().min(MAX_COMMANDS_PER_TICK);
+    let mut processed_commands = 0;
     for _ in 0..batch_len {
         let Some(command) = queue.pop_front() else {
             break;
         };
+        processed_commands += 1;
         match command {
             SimulationCommand::RoadSegment(request) => {
                 apply_one_road_segment(
@@ -260,6 +272,8 @@ fn process_command_queue(
             }
         }
     }
+    queue_metrics.command_queue_depth = queue.len();
+    queue_metrics.commands_processed_last_tick = processed_commands;
 }
 
 fn apply_one_road_segment(

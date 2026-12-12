@@ -532,6 +532,32 @@ fn command_applies_on_next_eligible_fixed_tick() {
 }
 
 #[test]
+fn profile_road_rejection_for_insufficient_budget_is_atomic() {
+    let mut map = test_map();
+    let mut roads = RoadGraph::default();
+    let mut budget = CityBudget {
+        available_minor_units: 1,
+    };
+    let before_map = map.clone();
+    let before_roads = roads.clone();
+    let result = apply_road_profile_segment(
+        &mut map,
+        &mut roads,
+        &mut budget,
+        RoadProfileSegmentRequested {
+            start: TileCoord { x: 2, y: 3 },
+            end: TileCoord { x: 7, y: 3 },
+            profile_id: profile_ids::SMALL_TWO_LANE_TWO_WAY,
+        },
+    );
+
+    assert_eq!(result, Err(BuildRejectionReason::InsufficientFunds));
+    assert_eq!(map, before_map);
+    assert_eq!(roads, before_roads);
+    assert_eq!(budget.available_minor_units, 1);
+}
+
+#[test]
 fn profile_command_applies_on_fixed_tick_and_uses_catalog_cost() {
     let mut app = schedule_test_app(10.0, 100);
     let start = TileCoord { x: 2, y: 2 };
@@ -948,6 +974,71 @@ fn queue_capacity_is_preserved_across_drains() {
         app.world().resource::<OutputMessageCounts>().build_outcome,
         9
     );
+}
+
+#[test]
+fn command_queue_processes_at_most_64_commands_per_tick_in_fifo_order() {
+    use game_shared::{BuildKind, BuildRequested, ZoneDensity};
+
+    let mut app = schedule_test_app(10.0, 100);
+    for index in 0..200 {
+        app.world_mut()
+            .resource_mut::<CommandQueue>()
+            .enqueue_build(BuildRequested {
+                position: TileCoord {
+                    x: 1_000 + index,
+                    y: 0,
+                },
+                kind: BuildKind::Zone(ZoneKind::Residential, ZoneDensity::Low),
+            });
+    }
+
+    app.update();
+    {
+        let queue = app.world().resource::<CommandQueue>();
+        let metrics = app.world().resource::<CommandQueueMetrics>();
+        assert_eq!(queue.len(), 136);
+        assert_eq!(metrics.command_queue_depth, 136);
+        assert_eq!(metrics.commands_processed_last_tick, 64);
+        assert_eq!(
+            queue.pending.front(),
+            Some(&SimulationCommand::Build(BuildRequested {
+                position: TileCoord { x: 1_064, y: 0 },
+                kind: BuildKind::Zone(ZoneKind::Residential, ZoneDensity::Low),
+            }))
+        );
+    }
+
+    app.update();
+    {
+        let queue = app.world().resource::<CommandQueue>();
+        let metrics = app.world().resource::<CommandQueueMetrics>();
+        assert_eq!(queue.len(), 72);
+        assert_eq!(metrics.command_queue_depth, 72);
+        assert_eq!(metrics.commands_processed_last_tick, 64);
+        assert_eq!(
+            queue.pending.front(),
+            Some(&SimulationCommand::Build(BuildRequested {
+                position: TileCoord { x: 1_128, y: 0 },
+                kind: BuildKind::Zone(ZoneKind::Residential, ZoneDensity::Low),
+            }))
+        );
+    }
+
+    app.update();
+    assert_eq!(app.world().resource::<CommandQueue>().len(), 8);
+    assert_eq!(
+        app.world().resource::<CommandQueueMetrics>().command_queue_depth,
+        8
+    );
+    app.update();
+
+    let queue = app.world().resource::<CommandQueue>();
+    let metrics = app.world().resource::<CommandQueueMetrics>();
+    assert!(queue.is_empty());
+    assert_eq!(metrics.command_queue_depth, 0);
+    assert_eq!(metrics.commands_processed_last_tick, 8);
+    assert_eq!(app.world().resource::<OutputMessageCounts>().build_outcome, 200);
 }
 
 #[test]
