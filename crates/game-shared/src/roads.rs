@@ -300,7 +300,8 @@ impl RoadGraph {
             }
         }
         let cross_section = profile.cross_section;
-        let directional_cross_section = cross_section.sidewalk_left_mm != cross_section.sidewalk_right_mm
+        let directional_cross_section = cross_section.sidewalk_left_mm
+            != cross_section.sidewalk_right_mm
             || cross_section.parking_left_mm != cross_section.parking_right_mm
             || cross_section.bike_left_mm != cross_section.bike_right_mm
             || cross_section.shoulder_left_mm != cross_section.shoulder_right_mm
