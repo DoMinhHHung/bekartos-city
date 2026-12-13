@@ -23,7 +23,7 @@ Implemented:
 - Explicit building creation and demolition. Repainting or clearing a lot that contains a building is rejected; demolish the building explicitly before changing its zoning.
 - Remove Mode, building demolition confirmation UI, and client-only hover/placement previews.
 - Orthographic camera pan, Q/E yaw, Z/C pitch, cursor-anchored wheel zoom, ground-plane picking, and CAPS LOCK double-press orientation reset.
-- Regression tests for coordinates, roads, zone-specific frontage/end caps, catalog ID/name stability, directional graph semantics, bounded FIFO command processing, building invariants, occupied-lot protection, camera/frustum visibility, chunk selection, input suppression, and snapshot synchronization.
+- Regression tests for coordinates, roads, the pinned 29-by-3 profile frontage matrix and end-cap behavior, catalog ID/name stability, directional graph semantics, stale-plan atomicity, bounded FIFO command/work processing and queue capacity, building invariants, occupied-lot protection, camera/frustum visibility, chunk selection, input suppression, and snapshot synchronization.
 - GitHub Actions checks for formatting, Clippy, native platform compilation, declared MSRV, workspace tests, WASM compilation, and dependency auditing.
 
 Not implemented yet:
@@ -112,7 +112,7 @@ Clear removes a road or clears an unoccupied zone; it does **not** demolish a bu
 
 Each new road tile currently costs 150.00 currency units; the initial prototype budget is 50,000.00. Currency is stored as integer minor units. These balance values are provisional and will be tuned during the economy phase.
 
-Zoning requires a side-adjacent road edge aligned with the lot-facing side; a segment endpoint alone does not grant frontage. Residential requires a frontage-granting profile, Commercial additionally requires delivery or private-vehicle access, and Industrial requires both delivery and service access. Low/High density is selected manually. Placement previews are client-only feedback; the simulation remains authoritative and may reject requests.
+Zoning requires a side-adjacent road edge aligned with the lot-facing side; a segment endpoint alone does not grant frontage. Zone eligibility is explicit per road profile: dirt/gravel and Small+ local roads allow Residential/Commercial/Industrial, alleys and pedestrian paths allow Residential, pedestrian streets allow Residential/Commercial, and Highway, Bus-Service-Only, and Tram-Only profiles grant no zoning frontage. Industrial frontage requires delivery and service access. Low/High density is selected manually. Placement previews are client-only feedback; the simulation remains authoritative and may reject requests.
 
 ## World and chunk presentation
 
