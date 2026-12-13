@@ -13,6 +13,7 @@ pub mod road_footprint;
 pub mod road_geometry;
 pub mod road_profiles;
 pub mod road_topology;
+pub mod road_network;
 pub mod roads;
 
 pub use buildings::*;
@@ -21,6 +22,7 @@ pub use road_footprint::*;
 pub use road_geometry::*;
 pub use road_profiles::*;
 pub use road_topology::*;
+pub use road_network::*;
 pub use roads::*;
 
 pub const DEFAULT_MAP_WIDTH_TILES: usize = 64;

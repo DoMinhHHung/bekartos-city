@@ -353,6 +353,15 @@ impl RoadGraph {
         self.segments.len()
     }
 
+    pub fn reserve_segment_id(&mut self) -> Result<RoadSegmentId, RoadGraphError> {
+        let next = self
+            .next_segment_id
+            .checked_add(1)
+            .ok_or(RoadGraphError::SegmentIdExhausted)?;
+        self.next_segment_id = next;
+        RoadSegmentId::new(next).ok_or(RoadGraphError::SegmentIdExhausted)
+    }
+
     pub fn edge_owners(
         &self,
         id: RoadEdgeId,

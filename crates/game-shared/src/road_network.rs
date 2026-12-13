@@ -1,0 +1,474 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use bevy_ecs::prelude::Resource;
+
+use crate::{
+    MapResource, RoadCurve, RoadFlattenOptions, RoadFootprint, RoadFootprintError,
+    RoadGeometryError, RoadGraph, RoadPoint, RoadPolyline, RoadProfileCatalog, RoadProfileId,
+    RoadSegmentId, RoadTopologyError, RoadTopologyPlan, RoadTopologySegment, TileCoord,
+    TileSizeMillimeters, ZoneKind, DEFAULT_ROAD_FLATNESS_TOLERANCE_QUANTA,
+    DEFAULT_ROAD_MAX_CHORD_LENGTH_QUANTA,
+};
+
+pub const MAX_ROAD_GEOMETRY_NETWORK_SEGMENTS: usize = 64;
+pub const MAX_CURVED_ROAD_COMMAND_WORK_UNITS: usize = 4_096;
+
+const MAX_CURVED_ROAD_TOPOLOGY_WORK_UNITS: usize = 2_048;
+const MAX_CURVED_ROAD_FOOTPRINT_CANDIDATES: usize = 1_024;
+const MAX_CURVED_ROAD_INDEX_TILES: usize = 1_024;
+const CURVED_ROAD_MAX_SUBDIVISION_DEPTH: u8 = 7;
+const CURVED_ROAD_MAX_POLYLINE_POINTS: usize = (1 << CURVED_ROAD_MAX_SUBDIVISION_DEPTH) + 1;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RoadGeometryNetworkError {
+    TooManySegments,
+    WorkLimitExceeded,
+    DuplicateSegmentId,
+    SegmentNotFound,
+    StalePlan,
+    TileSizeChanged,
+    CostOverflow,
+    Geometry(RoadGeometryError),
+    Footprint(RoadFootprintError),
+    Topology(RoadTopologyError),
+}
+
+impl std::fmt::Display for RoadGeometryNetworkError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{self:?}")
+    }
+}
+
+impl std::error::Error for RoadGeometryNetworkError {}
+
+impl From<RoadGeometryError> for RoadGeometryNetworkError {
+    fn from(value: RoadGeometryError) -> Self {
+        Self::Geometry(value)
+    }
+}
+
+impl From<RoadFootprintError> for RoadGeometryNetworkError {
+    fn from(value: RoadFootprintError) -> Self {
+        Self::Footprint(value)
+    }
+}
+
+impl From<RoadTopologyError> for RoadGeometryNetworkError {
+    fn from(value: RoadTopologyError) -> Self {
+        Self::Topology(value)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RoadGeometrySegmentRecord {
+    id: RoadSegmentId,
+    profile_id: RoadProfileId,
+    curve: RoadCurve,
+    centerline: RoadPolyline,
+    footprint: RoadFootprint,
+}
+
+impl RoadGeometrySegmentRecord {
+    pub const fn id(&self) -> RoadSegmentId {
+        self.id
+    }
+
+    pub const fn profile_id(&self) -> RoadProfileId {
+        self.profile_id
+    }
+
+    pub fn curve(&self) -> &RoadCurve {
+        &self.curve
+    }
+
+    pub fn centerline(&self) -> &RoadPolyline {
+        &self.centerline
+    }
+
+    pub fn footprint(&self) -> &RoadFootprint {
+        &self.footprint
+    }
+}
+
+#[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
+pub struct RoadGeometryNetwork {
+    segments: BTreeMap<RoadSegmentId, RoadGeometrySegmentRecord>,
+    topology: Option<RoadTopologyPlan>,
+    occupied_by_tile: BTreeMap<TileCoord, BTreeSet<RoadSegmentId>>,
+    frontage_by_tile: BTreeMap<TileCoord, Vec<crate::RoadFootprintFrontage>>,
+    tile_size_mm: Option<TileSizeMillimeters>,
+    revision: u64,
+}
+
+#[derive(Clone, Debug)]
+pub struct RoadGeometryAddPlan {
+    base_revision: u64,
+    next: RoadGeometryNetwork,
+    segment_id: RoadSegmentId,
+    cost_minor_units: i64,
+    work_units: usize,
+    changed_tiles: Vec<TileCoord>,
+}
+
+#[derive(Clone, Debug)]
+pub struct RoadGeometryRemovePlan {
+    base_revision: u64,
+    next: RoadGeometryNetwork,
+    segment_id: RoadSegmentId,
+    work_units: usize,
+    changed_tiles: Vec<TileCoord>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RoadGeometryChange {
+    segment_id: RoadSegmentId,
+    cost_minor_units: i64,
+    work_units: usize,
+    changed_tiles: Vec<TileCoord>,
+}
+
+impl RoadGeometryChange {
+    pub const fn segment_id(&self) -> RoadSegmentId {
+        self.segment_id
+    }
+
+    pub const fn cost_minor_units(&self) -> i64 {
+        self.cost_minor_units
+    }
+
+    pub const fn work_units(&self) -> usize {
+        self.work_units
+    }
+
+    pub fn changed_tiles(&self) -> &[TileCoord] {
+        &self.changed_tiles
+    }
+}
+
+impl RoadGeometryNetwork {
+    pub fn segment_count(&self) -> usize {
+        self.segments.len()
+    }
+
+    pub const fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.segments.is_empty()
+    }
+
+    pub fn segment(&self, id: RoadSegmentId) -> Option<&RoadGeometrySegmentRecord> {
+        self.segments.get(&id)
+    }
+
+    pub fn segments(&self) -> impl Iterator<Item = &RoadGeometrySegmentRecord> {
+        self.segments.values()
+    }
+
+    pub fn topology(&self) -> Option<&RoadTopologyPlan> {
+        self.topology.as_ref()
+    }
+
+    pub fn occupied_tiles(&self) -> impl Iterator<Item = (&TileCoord, &BTreeSet<RoadSegmentId>)> {
+        self.occupied_by_tile.iter()
+    }
+
+    pub fn frontage_tiles(
+        &self,
+    ) -> impl Iterator<Item = (&TileCoord, &[crate::RoadFootprintFrontage])> {
+        self.frontage_by_tile
+            .iter()
+            .map(|(tile, frontage)| (tile, frontage.as_slice()))
+    }
+
+    pub fn has_road_tile(&self, position: TileCoord) -> bool {
+        self.occupied_by_tile.contains_key(&position)
+    }
+
+    pub fn has_frontage_for(&self, position: TileCoord, zone: ZoneKind) -> bool {
+        zone != ZoneKind::None
+            && self
+                .frontage_by_tile
+                .get(&position)
+                .is_some_and(|contacts| contacts.iter().any(|contact| contact.allows(zone)))
+    }
+
+    pub fn prepare_add(
+        &self,
+        map: &MapResource,
+        roads: &RoadGraph,
+        segment_id: RoadSegmentId,
+        curve: RoadCurve,
+        profile_id: RoadProfileId,
+    ) -> Result<RoadGeometryAddPlan, RoadGeometryNetworkError> {
+        if self.segments.contains_key(&segment_id)
+            || roads.segment(segment_id).is_some()
+        {
+            return Err(RoadGeometryNetworkError::DuplicateSegmentId);
+        }
+
+        let resulting_count = roads
+            .segment_count()
+            .checked_add(self.segments.len())
+            .and_then(|count| count.checked_add(1))
+            .ok_or(RoadGeometryNetworkError::TooManySegments)?;
+        if resulting_count > MAX_ROAD_GEOMETRY_NETWORK_SEGMENTS {
+            return Err(RoadGeometryNetworkError::TooManySegments);
+        }
+
+        RoadProfileCatalog::ensure_builtin_valid()
+            .map_err(|_| RoadGeometryNetworkError::CostOverflow)?;
+        let profile = RoadProfileCatalog::builtin()
+            .get(profile_id)
+            .ok_or(RoadGeometryNetworkError::CostOverflow)?;
+        let options = RoadFlattenOptions::new(
+            DEFAULT_ROAD_FLATNESS_TOLERANCE_QUANTA,
+            DEFAULT_ROAD_MAX_CHORD_LENGTH_QUANTA,
+            CURVED_ROAD_MAX_SUBDIVISION_DEPTH,
+            CURVED_ROAD_MAX_POLYLINE_POINTS,
+        )
+        .map_err(RoadGeometryNetworkError::Geometry)?;
+        let centerline = curve.flatten(options)?;
+        let tile_size_mm = TileSizeMillimeters::from_meters_f32(map.tile_size_meters)?;
+        if self.tile_size_mm.is_some_and(|existing| existing != tile_size_mm) {
+            return Err(RoadGeometryNetworkError::TileSizeChanged);
+        }
+
+        let footprint = RoadFootprint::build(segment_id, profile, &centerline, tile_size_mm)?;
+        if footprint.candidate_tiles_tested() > MAX_CURVED_ROAD_FOOTPRINT_CANDIDATES {
+            return Err(RoadGeometryNetworkError::WorkLimitExceeded);
+        }
+
+        let record = RoadGeometrySegmentRecord {
+            id: segment_id,
+            profile_id,
+            curve,
+            centerline,
+            footprint,
+        };
+        let mut next = self.clone();
+        next.segments.insert(segment_id, record);
+        next.tile_size_mm = Some(tile_size_mm);
+        let topology_work = next.rebuild_topology(roads)?;
+        next.rebuild_indexes()?;
+        let index_work = next
+            .occupied_by_tile
+            .len()
+            .checked_add(next.frontage_by_tile.len())
+            .ok_or(RoadGeometryNetworkError::WorkLimitExceeded)?;
+        let sample_work = next
+            .segments
+            .get(&segment_id)
+            .map(|record| record.centerline.points().len().saturating_mul(2))
+            .unwrap_or_default();
+        let footprint_work = next.segments[&segment_id]
+            .footprint
+            .candidate_tiles_tested()
+            .checked_mul(2)
+            .ok_or(RoadGeometryNetworkError::WorkLimitExceeded)?;
+        let work_units = topology_work
+            .checked_add(index_work)
+            .and_then(|work| work.checked_add(sample_work))
+            .and_then(|work| work.checked_add(footprint_work))
+            .and_then(|work| work.checked_add(next.segments.len()))
+            .ok_or(RoadGeometryNetworkError::WorkLimitExceeded)?;
+        if work_units > MAX_CURVED_ROAD_COMMAND_WORK_UNITS {
+            return Err(RoadGeometryNetworkError::WorkLimitExceeded);
+        }
+
+        next.revision = self
+            .revision
+            .checked_add(1)
+            .ok_or(RoadGeometryNetworkError::WorkLimitExceeded)?;
+        let changed_tiles = union_index_tiles(self, &next);
+        if changed_tiles.len() > MAX_CURVED_ROAD_INDEX_TILES {
+            return Err(RoadGeometryNetworkError::WorkLimitExceeded);
+        }
+        let length = next.segments[&segment_id].centerline.length_quanta_ceil()?;
+        let tile_count = length
+            .checked_add(255)
+            .ok_or(RoadGeometryNetworkError::CostOverflow)?
+            / 256
+            + 1;
+        let tile_count =
+            i64::try_from(tile_count).map_err(|_| RoadGeometryNetworkError::CostOverflow)?;
+        let cost_minor_units = profile
+            .cost
+            .cost_per_tile_minor_units
+            .checked_mul(tile_count)
+            .ok_or(RoadGeometryNetworkError::CostOverflow)?;
+
+        Ok(RoadGeometryAddPlan {
+            base_revision: self.revision,
+            next,
+            segment_id,
+            cost_minor_units,
+            work_units,
+            changed_tiles,
+        })
+    }
+
+    pub fn commit_add(
+        &mut self,
+        plan: RoadGeometryAddPlan,
+    ) -> Result<RoadGeometryChange, RoadGeometryNetworkError> {
+        if self.revision != plan.base_revision {
+            return Err(RoadGeometryNetworkError::StalePlan);
+        }
+        *self = plan.next;
+        Ok(RoadGeometryChange {
+            segment_id: plan.segment_id,
+            cost_minor_units: plan.cost_minor_units,
+            work_units: plan.work_units,
+            changed_tiles: plan.changed_tiles,
+        })
+    }
+
+    pub fn prepare_remove(
+        &self,
+        roads: &RoadGraph,
+        segment_id: RoadSegmentId,
+    ) -> Result<RoadGeometryRemovePlan, RoadGeometryNetworkError> {
+        if !self.segments.contains_key(&segment_id) {
+            return Err(RoadGeometryNetworkError::SegmentNotFound);
+        }
+        let mut next = self.clone();
+        next.segments.remove(&segment_id);
+        let topology_work = if next.segments.is_empty() {
+            next.topology = None;
+            0
+        } else {
+            next.rebuild_topology(roads)?
+        };
+        next.rebuild_indexes()?;
+        let index_work = next
+            .occupied_by_tile
+            .len()
+            .checked_add(next.frontage_by_tile.len())
+            .ok_or(RoadGeometryNetworkError::WorkLimitExceeded)?;
+        let work_units = topology_work
+            .checked_add(index_work)
+            .and_then(|work| work.checked_add(self.segments.len()))
+            .ok_or(RoadGeometryNetworkError::WorkLimitExceeded)?;
+        if work_units > MAX_CURVED_ROAD_COMMAND_WORK_UNITS {
+            return Err(RoadGeometryNetworkError::WorkLimitExceeded);
+        }
+        next.revision = self
+            .revision
+            .checked_add(1)
+            .ok_or(RoadGeometryNetworkError::WorkLimitExceeded)?;
+        let changed_tiles = union_index_tiles(self, &next);
+        if changed_tiles.len() > MAX_CURVED_ROAD_INDEX_TILES {
+            return Err(RoadGeometryNetworkError::WorkLimitExceeded);
+        }
+        Ok(RoadGeometryRemovePlan {
+            base_revision: self.revision,
+            next,
+            segment_id,
+            work_units,
+            changed_tiles,
+        })
+    }
+
+    pub fn commit_remove(
+        &mut self,
+        plan: RoadGeometryRemovePlan,
+    ) -> Result<RoadGeometryChange, RoadGeometryNetworkError> {
+        if self.revision != plan.base_revision {
+            return Err(RoadGeometryNetworkError::StalePlan);
+        }
+        *self = plan.next;
+        Ok(RoadGeometryChange {
+            segment_id: plan.segment_id,
+            cost_minor_units: 0,
+            work_units: plan.work_units,
+            changed_tiles: plan.changed_tiles,
+        })
+    }
+
+    pub fn prepare_topology_refresh(
+        &self,
+        roads: &RoadGraph,
+    ) -> Result<Self, RoadGeometryNetworkError> {
+        if self.segments.is_empty() {
+            return Ok(self.clone());
+        }
+        let mut next = self.clone();
+        next.rebuild_topology(roads)?;
+        next.revision = self
+            .revision
+            .checked_add(1)
+            .ok_or(RoadGeometryNetworkError::WorkLimitExceeded)?;
+        Ok(next)
+    }
+
+    fn rebuild_topology(
+        &mut self,
+        roads: &RoadGraph,
+    ) -> Result<usize, RoadGeometryNetworkError> {
+        let mut segments: Vec<_> = roads
+            .segments()
+            .map(RoadTopologySegment::from_record)
+            .collect();
+        segments.extend(self.segments.values().map(|record| {
+            RoadTopologySegment::new(
+                record.id,
+                record.profile_id,
+                record.centerline.clone(),
+            )
+        }));
+        segments.sort_by_key(RoadTopologySegment::id);
+        if segments.len() > MAX_ROAD_GEOMETRY_NETWORK_SEGMENTS {
+            return Err(RoadGeometryNetworkError::TooManySegments);
+        }
+        let candidates = RoadTopologyPlan::candidate_pairs_for(&segments)?;
+        let work = RoadTopologyPlan::estimate_work_units(&segments)?;
+        if work > MAX_CURVED_ROAD_TOPOLOGY_WORK_UNITS {
+            return Err(RoadGeometryNetworkError::WorkLimitExceeded);
+        }
+        let matrix = crate::RoadConnectionMatrix::builtin()?;
+        self.topology = Some(RoadTopologyPlan::build(&segments, &candidates, &matrix)?);
+        Ok(work)
+    }
+
+    fn rebuild_indexes(&mut self) -> Result<(), RoadGeometryNetworkError> {
+        let mut occupied: BTreeMap<TileCoord, BTreeSet<RoadSegmentId>> = BTreeMap::new();
+        let mut frontage: BTreeMap<TileCoord, Vec<crate::RoadFootprintFrontage>> =
+            BTreeMap::new();
+        for record in self.segments.values() {
+            for tile in record.footprint.occupied_tiles() {
+                occupied.entry(*tile).or_default().insert(record.id);
+            }
+            for contact in record.footprint.frontage_candidates() {
+                frontage
+                    .entry(contact.position())
+                    .or_default()
+                    .push(*contact);
+            }
+        }
+        frontage.retain(|tile, _| !occupied.contains_key(tile));
+        let index_size = occupied
+            .len()
+            .checked_add(frontage.len())
+            .ok_or(RoadGeometryNetworkError::WorkLimitExceeded)?;
+        if index_size > MAX_CURVED_ROAD_INDEX_TILES {
+            return Err(RoadGeometryNetworkError::WorkLimitExceeded);
+        }
+        self.occupied_by_tile = occupied;
+        self.frontage_by_tile = frontage;
+        Ok(())
+    }
+}
+
+fn union_index_tiles(
+    first: &RoadGeometryNetwork,
+    second: &RoadGeometryNetwork,
+) -> Vec<TileCoord> {
+    let mut tiles = BTreeSet::new();
+    tiles.extend(first.occupied_by_tile.keys().copied());
+    tiles.extend(first.frontage_by_tile.keys().copied());
+    tiles.extend(second.occupied_by_tile.keys().copied());
+    tiles.extend(second.frontage_by_tile.keys().copied());
+    tiles.into_iter().collect()
+}
