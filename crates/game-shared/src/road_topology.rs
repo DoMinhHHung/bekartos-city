@@ -267,6 +267,31 @@ impl RoadSegmentSplitPlan {
     }
 }
 
+type RoadBounds = (i64, i64, i64, i64);
+
+fn segment_bounds(segment: &RoadTopologySegment) -> RoadBounds {
+    let points = segment.centerline.points();
+    let first = points[0];
+    let mut min_x = first.x();
+    let mut max_x = first.x();
+    let mut min_y = first.y();
+    let mut max_y = first.y();
+    for point in &points[1..] {
+        min_x = min_x.min(point.x());
+        max_x = max_x.max(point.x());
+        min_y = min_y.min(point.y());
+        max_y = max_y.max(point.y());
+    }
+    (min_x, max_x, min_y, max_y)
+}
+
+fn bounds_overlap(first: RoadBounds, second: RoadBounds) -> bool {
+    first.0 <= second.1
+        && second.0 <= first.1
+        && first.2 <= second.3
+        && second.2 <= first.3
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RoadTopologyPlan {
     junctions: Vec<RoadJunction>,
@@ -276,6 +301,54 @@ pub struct RoadTopologyPlan {
 }
 
 impl RoadTopologyPlan {
+    pub fn candidate_pairs_for(
+        segments: &[RoadTopologySegment],
+    ) -> Result<Vec<(usize, usize)>, RoadTopologyError> {
+        if segments.len() > MAX_ROAD_TOPOLOGY_SEGMENTS {
+            return Err(RoadTopologyError::TooManySegments);
+        }
+
+        let bounds: Vec<_> = segments.iter().map(segment_bounds).collect();
+        let mut candidates = Vec::new();
+        for first in 0..segments.len() {
+            for second in (first + 1)..segments.len() {
+                if bounds_overlap(bounds[first], bounds[second]) {
+                    if candidates.len() >= MAX_ROAD_TOPOLOGY_CANDIDATE_PAIRS {
+                        return Err(RoadTopologyError::TooManyCandidatePairs);
+                    }
+                    candidates.push((first, second));
+                }
+            }
+        }
+        Ok(candidates)
+    }
+
+    pub fn estimate_work_units(
+        segments: &[RoadTopologySegment],
+    ) -> Result<usize, RoadTopologyError> {
+        if segments.len() > MAX_ROAD_TOPOLOGY_SEGMENTS {
+            return Err(RoadTopologyError::TooManySegments);
+        }
+        let comparisons = segments
+            .len()
+            .checked_mul(segments.len().saturating_sub(1))
+            .and_then(|value| value.checked_div(2))
+            .ok_or(RoadTopologyError::CandidateWorkLimitExceeded)?;
+        let candidates = Self::candidate_pairs_for(segments)?;
+        let mut work = comparisons;
+        for (first, second) in candidates {
+            let first_segments = segments[first].centerline.points().len() - 1;
+            let second_segments = segments[second].centerline.points().len() - 1;
+            let pair_work = first_segments
+                .checked_mul(second_segments)
+                .ok_or(RoadTopologyError::CandidateWorkLimitExceeded)?;
+            work = work
+                .checked_add(pair_work)
+                .ok_or(RoadTopologyError::CandidateWorkLimitExceeded)?;
+        }
+        Ok(work)
+    }
+
     pub fn build(
         segments: &[RoadTopologySegment],
         candidate_pairs: &[(usize, usize)],

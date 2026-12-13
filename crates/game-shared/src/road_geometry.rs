@@ -375,6 +375,30 @@ impl RoadPolyline {
         &self.source_parameters
     }
 
+    pub fn length_quanta_ceil(&self) -> Result<u64, RoadGeometryError> {
+        let mut total = 0_u128;
+        for pair in self.points.windows(2) {
+            let dx = i128::from(pair[1].x) - i128::from(pair[0].x);
+            let dy = i128::from(pair[1].y) - i128::from(pair[0].y);
+            let squared = dx
+                .checked_mul(dx)
+                .and_then(|x| dy.checked_mul(dy).and_then(|y| x.checked_add(y)))
+                .ok_or(RoadGeometryError::ArithmeticOverflow)?;
+            let squared = u128::try_from(squared)
+                .map_err(|_| RoadGeometryError::ArithmeticOverflow)?;
+            let floor = integer_sqrt(squared);
+            let length = if floor.checked_mul(floor) == Some(squared) {
+                floor
+            } else {
+                floor.checked_add(1).ok_or(RoadGeometryError::ArithmeticOverflow)?
+            };
+            total = total
+                .checked_add(length)
+                .ok_or(RoadGeometryError::ArithmeticOverflow)?;
+        }
+        u64::try_from(total).map_err(|_| RoadGeometryError::ArithmeticOverflow)
+    }
+
     pub fn into_points(self) -> Vec<RoadPoint> {
         self.points
     }

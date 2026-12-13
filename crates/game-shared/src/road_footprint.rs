@@ -161,6 +161,55 @@ impl RoadFootprint {
         Self::build(segment_id, profile, centerline, tile_size)
     }
 
+    pub fn estimated_candidate_tiles(
+        profile: &RoadProfile,
+        centerline: &RoadPolyline,
+        tile_size_mm: TileSizeMillimeters,
+    ) -> Result<usize, RoadFootprintError> {
+        if profile.validate().is_err() || profile.id.0 == 0 {
+            return Err(RoadFootprintError::InvalidProfile);
+        }
+        if centerline.points().len() < 2 {
+            return Err(RoadFootprintError::InvalidCenterline);
+        }
+        if centerline.points().len() > MAX_ROAD_FOOTPRINT_POINTS {
+            return Err(RoadFootprintError::TooManyPoints);
+        }
+        let (left_width_mm, right_width_mm) = side_widths_mm(profile)?;
+        let max_side_width = u128::from(left_width_mm.max(right_width_mm));
+        let radius_numerator = max_side_width
+            .checked_mul(256)
+            .ok_or(RoadFootprintError::ArithmeticOverflow)?;
+        let radius_quanta = radius_numerator
+            .checked_add(u128::from(tile_size_mm.get()) - 1)
+            .ok_or(RoadFootprintError::ArithmeticOverflow)?
+            / u128::from(tile_size_mm.get());
+        if radius_quanta > MAX_HALF_WIDTH_QUANTA {
+            return Err(RoadFootprintError::ArithmeticOverflow);
+        }
+        let expansion = TILE_HALF_QUANTA
+            .checked_add(radius_quanta as i128)
+            .ok_or(RoadFootprintError::ArithmeticOverflow)?;
+
+        let mut candidate_tiles = 0_usize;
+        for pair in centerline.points().windows(2) {
+            let (min_x, max_x, min_y, max_y) =
+                candidate_tile_bounds(pair[0], pair[1], expansion)?;
+            let width = usize::try_from(i64::from(max_x) - i64::from(min_x) + 1)
+                .map_err(|_| RoadFootprintError::ArithmeticOverflow)?;
+            let height = usize::try_from(i64::from(max_y) - i64::from(min_y) + 1)
+                .map_err(|_| RoadFootprintError::ArithmeticOverflow)?;
+            let segment_candidates = width
+                .checked_mul(height)
+                .ok_or(RoadFootprintError::TooManyCandidates)?;
+            candidate_tiles = candidate_tiles
+                .checked_add(segment_candidates)
+                .filter(|count| *count <= MAX_ROAD_FOOTPRINT_CANDIDATES)
+                .ok_or(RoadFootprintError::TooManyCandidates)?;
+        }
+        Ok(candidate_tiles)
+    }
+
     pub fn build(
         segment_id: RoadSegmentId,
         profile: &RoadProfile,
@@ -626,6 +675,23 @@ mod tests {
 
     fn profile(id: RoadProfileId) -> &'static RoadProfile {
         RoadProfileCatalog::builtin().get(id).unwrap()
+    }
+
+    #[test]
+    fn estimated_footprint_work_matches_the_built_candidate_counter() {
+        let centerline = RoadPolyline::new(vec![point(0, 0), point(4 * 256, 0)]).unwrap();
+        let profile = profile(crate::profile_ids::SMALL_TWO_LANE_TWO_WAY);
+        let tile_size = TileSizeMillimeters::new(16_000).unwrap();
+        let estimated =
+            RoadFootprint::estimated_candidate_tiles(profile, &centerline, tile_size).unwrap();
+        let built = RoadFootprint::build(
+            RoadSegmentId::new(1).unwrap(),
+            profile,
+            &centerline,
+            tile_size,
+        )
+        .unwrap();
+        assert_eq!(estimated, built.candidate_tiles_tested());
     }
 
     #[test]
