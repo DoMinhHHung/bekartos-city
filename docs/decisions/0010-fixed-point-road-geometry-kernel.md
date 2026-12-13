@@ -23,7 +23,7 @@ Floating-point render transforms are unsuitable as authoritative geometry. A geo
 
 - RoadCurve represents a line, quadratic Bézier, or cubic Bézier using quantized control points.
 - RoadCurve contains no renderer transform, ECS entity, or profile metadata. It is a geometry value, not yet a graph segment.
-- RoadPolyline is a derived deterministic flattening result. It rejects fewer than two points and adjacent duplicate points.
+- RoadPolyline is a derived deterministic flattening result with a strictly increasing source-parameter value at each emitted vertex. It rejects fewer than two points, adjacent duplicate points, mismatched source-parameter arrays, and non-monotonic source parameters.
 
 ### Deterministic flattening
 
@@ -57,3 +57,12 @@ Floating-point render transforms are unsuitable as authoritative geometry. A geo
 5. Define integer-width occupancy and zone-frontage footprints, with a compatibility adapter for the current side-aligned tile frontage contract.
 6. Integrate plan/validate/commit with graph, map, and budget state atomically and include planning work in the fixed-tick command budget.
 7. Add client previews and road mesh generation only after authoritative geometry/topology contracts are stable.
+
+### Exact quantized polyline intersections (B3 kernel)
+
+- Each flattened curve vertex now retains its exact dyadic source parameter on the `[0, u32::MAX]` domain.
+- Polyline intersections use exact i128 orientation/cross products. Endpoint contacts and point crossings are returned with both source parameters.
+- Intersections that do not land on an integer geometry quantum are rejected as `NonQuantizedIntersection`; positive-length collinear overlap is rejected as `CollinearOverlap`.
+- Pair testing is bounded at 65,536 segment pairs. Inputs exceeding the bound are rejected rather than partially searched.
+- Self-intersection checks ignore only adjacent segments sharing their normal endpoint; non-adjacent contacts are reported.
+- These are geometry-kernel results. They are not yet committed to RoadGraph; compatibility-matrix validation and multiway junction planning remain the next B3 integration gate.

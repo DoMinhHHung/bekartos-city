@@ -15,7 +15,7 @@ const MAX_POLYLINE_POINTS: usize = (1 << MAX_SUBDIVISION_DEPTH) + 1;
 const MIN_TILE_COORD_QUANTA: i64 = i32::MIN as i64 * ROAD_GEOMETRY_QUANTA_PER_TILE;
 const MAX_TILE_COORD_QUANTA: i64 = i32::MAX as i64 * ROAD_GEOMETRY_QUANTA_PER_TILE;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 pub struct RoadPoint {
     x: i64,
     y: i64,
@@ -85,6 +85,9 @@ pub enum RoadGeometryError {
     InvalidFlattenOptions,
     SamplingLimitExceeded,
     ArithmeticOverflow,
+    IntersectionWorkLimitExceeded,
+    CollinearOverlap,
+    NonQuantizedIntersection,
 }
 
 impl std::fmt::Display for RoadGeometryError {
@@ -262,17 +265,23 @@ impl RoadCurve {
         }
 
         let mut points = Vec::with_capacity(options.max_polyline_points.min(64));
+        let mut source_parameters = Vec::with_capacity(options.max_polyline_points.min(64));
         points.push(root.start().to_road_point(0)?);
+        source_parameters.push(0);
         let mut pending = vec![(root, 0_u8)];
 
         while let Some((curve, depth)) = pending.pop() {
             if curve.is_flat_enough(options)? {
                 let endpoint = curve.end().to_road_point(curve.shift())?;
+                let source_parameter = curve.source_end();
                 if points.last().copied() != Some(endpoint) {
                     if points.len() >= options.max_polyline_points {
                         return Err(RoadGeometryError::SamplingLimitExceeded);
                     }
                     points.push(endpoint);
+                    source_parameters.push(source_parameter);
+                } else if let Some(last_parameter) = source_parameters.last_mut() {
+                    *last_parameter = source_parameter;
                 }
                 continue;
             }
@@ -285,13 +294,47 @@ impl RoadCurve {
             pending.push((left, depth + 1));
         }
 
-        RoadPolyline::new(points)
+        RoadPolyline::with_source_parameters(points, source_parameters)
     }
 }
+
+pub const MAX_ROAD_INTERSECTION_TEST_PAIRS: usize = 65_536;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct RoadPolyline {
     points: Vec<RoadPoint>,
+    source_parameters: Vec<u32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RoadPolylineIntersection {
+    point: RoadPoint,
+    first_segment_index: usize,
+    second_segment_index: usize,
+    first_source_parameter: u32,
+    second_source_parameter: u32,
+}
+
+impl RoadPolylineIntersection {
+    pub const fn point(self) -> RoadPoint {
+        self.point
+    }
+
+    pub const fn first_segment_index(self) -> usize {
+        self.first_segment_index
+    }
+
+    pub const fn second_segment_index(self) -> usize {
+        self.second_segment_index
+    }
+
+    pub const fn first_source_parameter(self) -> u32 {
+        self.first_source_parameter
+    }
+
+    pub const fn second_source_parameter(self) -> u32 {
+        self.second_source_parameter
+    }
 }
 
 impl RoadPolyline {
@@ -299,15 +342,116 @@ impl RoadPolyline {
         if points.len() < 2 || points.windows(2).any(|pair| pair[0] == pair[1]) {
             return Err(RoadGeometryError::InvalidPolyline);
         }
-        Ok(Self { points })
+        let denominator = (points.len() - 1) as u128;
+        let maximum = u128::from(u32::MAX);
+        let source_parameters = (0..points.len())
+            .map(|index| ((index as u128 * maximum) / denominator) as u32)
+            .collect();
+        Self::with_source_parameters(points, source_parameters)
+    }
+
+    fn with_source_parameters(
+        points: Vec<RoadPoint>,
+        source_parameters: Vec<u32>,
+    ) -> Result<Self, RoadGeometryError> {
+        if points.len() < 2
+            || points.len() != source_parameters.len()
+            || points.windows(2).any(|pair| pair[0] == pair[1])
+            || source_parameters.first() != Some(&0)
+            || source_parameters.last() != Some(&u32::MAX)
+            || source_parameters.windows(2).any(|pair| pair[0] >= pair[1])
+        {
+            return Err(RoadGeometryError::InvalidPolyline);
+        }
+        Ok(Self {
+            points,
+            source_parameters,
+        })
     }
 
     pub fn points(&self) -> &[RoadPoint] {
         &self.points
     }
 
+    pub fn source_parameters(&self) -> &[u32] {
+        &self.source_parameters
+    }
+
     pub fn into_points(self) -> Vec<RoadPoint> {
         self.points
+    }
+
+    pub fn intersections(
+        &self,
+        other: &Self,
+    ) -> Result<Vec<RoadPolylineIntersection>, RoadGeometryError> {
+        let first_count = self.points.len() - 1;
+        let second_count = other.points.len() - 1;
+        let pair_count = first_count
+            .checked_mul(second_count)
+            .ok_or(RoadGeometryError::IntersectionWorkLimitExceeded)?;
+        if pair_count > MAX_ROAD_INTERSECTION_TEST_PAIRS {
+            return Err(RoadGeometryError::IntersectionWorkLimitExceeded);
+        }
+
+        let mut intersections = std::collections::BTreeMap::new();
+        for first_index in 0..first_count {
+            for second_index in 0..second_count {
+                if let Some((point, first_t, second_t)) = intersect_line_segments(
+                    self.points[first_index],
+                    self.points[first_index + 1],
+                    other.points[second_index],
+                    other.points[second_index + 1],
+                )? {
+                    let first_source_parameter = interpolate_source_parameter(
+                        self.source_parameters[first_index],
+                        self.source_parameters[first_index + 1],
+                        first_t.numerator,
+                        first_t.denominator,
+                    )?;
+                    let second_source_parameter = interpolate_source_parameter(
+                        other.source_parameters[second_index],
+                        other.source_parameters[second_index + 1],
+                        second_t.numerator,
+                        second_t.denominator,
+                    )?;
+                    intersections.entry(point).or_insert(RoadPolylineIntersection {
+                        point,
+                        first_segment_index: first_index,
+                        second_segment_index: second_index,
+                        first_source_parameter,
+                        second_source_parameter,
+                    });
+                }
+            }
+        }
+        Ok(intersections.into_values().collect())
+    }
+
+    pub fn self_intersections(&self) -> Result<Vec<RoadPoint>, RoadGeometryError> {
+        let count = self.points.len() - 1;
+        let pair_count = count
+            .checked_mul(count.saturating_sub(1))
+            .and_then(|value| value.checked_div(2))
+            .ok_or(RoadGeometryError::IntersectionWorkLimitExceeded)?;
+        if pair_count > MAX_ROAD_INTERSECTION_TEST_PAIRS {
+            return Err(RoadGeometryError::IntersectionWorkLimitExceeded);
+        }
+
+        let mut intersections = std::collections::BTreeSet::new();
+        for first_index in 0..count {
+            for second_index in (first_index + 2)..count {
+                if let Some((point, _, _)) = intersect_line_segments(
+                    self.points[first_index],
+                    self.points[first_index + 1],
+                    self.points[second_index],
+                    self.points[second_index + 1],
+                )? {
+                    intersections.insert(point);
+                }
+            }
+        }
+        Ok(intersections.into_iter().collect())
     }
 }
 
@@ -352,9 +496,24 @@ impl ScaledPoint {
 
 #[derive(Clone)]
 enum WorkingCurve {
-    Line { points: [ScaledPoint; 2], shift: u8 },
-    Quadratic { points: [ScaledPoint; 3], shift: u8 },
-    Cubic { points: [ScaledPoint; 4], shift: u8 },
+    Line {
+        points: [ScaledPoint; 2],
+        shift: u8,
+        source_start: u32,
+        source_end: u32,
+    },
+    Quadratic {
+        points: [ScaledPoint; 3],
+        shift: u8,
+        source_start: u32,
+        source_end: u32,
+    },
+    Cubic {
+        points: [ScaledPoint; 4],
+        shift: u8,
+        source_start: u32,
+        source_end: u32,
+    },
 }
 
 impl WorkingCurve {
@@ -366,6 +525,8 @@ impl WorkingCurve {
                     ScaledPoint::from_road_point(*end),
                 ],
                 shift: 0,
+                source_start: 0,
+                source_end: u32::MAX,
             },
             RoadCurveKind::Quadratic {
                 start,
@@ -378,6 +539,8 @@ impl WorkingCurve {
                     ScaledPoint::from_road_point(*end),
                 ],
                 shift: 0,
+                source_start: 0,
+                source_end: u32::MAX,
             },
             RoadCurveKind::Cubic {
                 start,
@@ -392,7 +555,17 @@ impl WorkingCurve {
                     ScaledPoint::from_road_point(*end),
                 ],
                 shift: 0,
+                source_start: 0,
+                source_end: u32::MAX,
             },
+        }
+    }
+
+    fn source_end(&self) -> u32 {
+        match self {
+            Self::Line { source_end, .. }
+            | Self::Quadratic { source_end, .. }
+            | Self::Cubic { source_end, .. } => *source_end,
         }
     }
 
@@ -471,38 +644,63 @@ impl WorkingCurve {
 
     fn split_half(&self) -> (Self, Self) {
         match self {
-            Self::Line { points, shift } => {
+            Self::Line {
+                points,
+                shift,
+                source_start,
+                source_end,
+            } => {
                 let middle = points[0].add(points[1]);
                 let next_shift = shift + 1;
+                let source_middle = source_start + (source_end - source_start) / 2;
                 (
                     Self::Line {
                         points: [points[0].scaled(2), middle],
                         shift: next_shift,
+                        source_start: *source_start,
+                        source_end: source_middle,
                     },
                     Self::Line {
                         points: [middle, points[1].scaled(2)],
                         shift: next_shift,
+                        source_start: source_middle,
+                        source_end: *source_end,
                     },
                 )
             }
-            Self::Quadratic { points, shift } => {
+            Self::Quadratic {
+                points,
+                shift,
+                source_start,
+                source_end,
+            } => {
                 let [start, control, end] = *points;
                 let middle = start.add(control.scaled(2)).add(end);
                 let left_control = start.add(control).scaled(2);
                 let right_control = control.add(end).scaled(2);
                 let next_shift = shift + 2;
+                let source_middle = source_start + (source_end - source_start) / 2;
                 (
                     Self::Quadratic {
                         points: [start.scaled(4), left_control, middle],
                         shift: next_shift,
+                        source_start: *source_start,
+                        source_end: source_middle,
                     },
                     Self::Quadratic {
                         points: [middle, right_control, end.scaled(4)],
                         shift: next_shift,
+                        source_start: source_middle,
+                        source_end: *source_end,
                     },
                 )
             }
-            Self::Cubic { points, shift } => {
+            Self::Cubic {
+                points,
+                shift,
+                source_start,
+                source_end,
+            } => {
                 let [start, control1, control2, end] = *points;
                 let first = start.add(control1).scaled(4);
                 let second = start.add(control1.scaled(2)).add(control2).scaled(2);
@@ -513,18 +711,166 @@ impl WorkingCurve {
                 let second_right = control1.add(control2.scaled(2)).add(end).scaled(2);
                 let first_right = control2.add(end).scaled(4);
                 let next_shift = shift + 3;
+                let source_middle = source_start + (source_end - source_start) / 2;
                 (
                     Self::Cubic {
                         points: [start.scaled(8), first, second, middle],
                         shift: next_shift,
+                        source_start: *source_start,
+                        source_end: source_middle,
                     },
                     Self::Cubic {
                         points: [middle, second_right, first_right, end.scaled(8)],
                         shift: next_shift,
+                        source_start: source_middle,
+                        source_end: *source_end,
                     },
                 )
             }
         }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct SegmentParameter {
+    numerator: i128,
+    denominator: i128,
+}
+
+fn cross(first: (i128, i128), second: (i128, i128)) -> i128 {
+    first.0 * second.1 - first.1 * second.0
+}
+
+fn subtract_points(first: RoadPoint, second: RoadPoint) -> (i128, i128) {
+    (
+        i128::from(first.x) - i128::from(second.x),
+        i128::from(first.y) - i128::from(second.y),
+    )
+}
+
+fn point_on_segment(point: RoadPoint, start: RoadPoint, end: RoadPoint) -> bool {
+    let direction = subtract_points(end, start);
+    let offset = subtract_points(point, start);
+    let projection = offset.0 * direction.0 + offset.1 * direction.1;
+    cross(direction, offset) == 0
+        && projection >= 0
+        && projection <= direction.0 * direction.0 + direction.1 * direction.1
+}
+
+fn parameter_for_point(point: RoadPoint, start: RoadPoint, end: RoadPoint) -> SegmentParameter {
+    let delta = subtract_points(end, start);
+    let offset = subtract_points(point, start);
+    let (mut numerator, mut denominator) = if delta.0.abs() >= delta.1.abs() {
+        (offset.0, delta.0)
+    } else {
+        (offset.1, delta.1)
+    };
+    if denominator < 0 {
+        numerator = -numerator;
+        denominator = -denominator;
+    }
+    SegmentParameter {
+        numerator,
+        denominator,
+    }
+}
+
+fn interpolate_source_parameter(
+    start: u32,
+    end: u32,
+    numerator: i128,
+    denominator: i128,
+) -> Result<u32, RoadGeometryError> {
+    if denominator <= 0 || numerator < 0 || numerator > denominator {
+        return Err(RoadGeometryError::ArithmeticOverflow);
+    }
+    let delta = i128::from(end) - i128::from(start);
+    let scaled = delta
+        .checked_mul(numerator)
+        .and_then(|value| value.checked_add(i128::from(start) * denominator))
+        .ok_or(RoadGeometryError::ArithmeticOverflow)?;
+    u32::try_from(round_div_ties_even(scaled, denominator))
+        .map_err(|_| RoadGeometryError::ArithmeticOverflow)
+}
+
+fn intersect_line_segments(
+    first_start: RoadPoint,
+    first_end: RoadPoint,
+    second_start: RoadPoint,
+    second_end: RoadPoint,
+) -> Result<Option<(RoadPoint, SegmentParameter, SegmentParameter)>, RoadGeometryError> {
+    let first_direction = subtract_points(first_end, first_start);
+    let second_direction = subtract_points(second_end, second_start);
+    let offset = subtract_points(second_start, first_start);
+    let denominator = cross(first_direction, second_direction);
+    let first_numerator = cross(offset, second_direction);
+    let second_numerator = cross(offset, first_direction);
+
+    if denominator == 0 {
+        if cross(offset, first_direction) != 0 {
+            return Ok(None);
+        }
+        let mut candidates = Vec::new();
+        for candidate in [first_start, first_end, second_start, second_end] {
+            if point_on_segment(candidate, first_start, first_end)
+                && point_on_segment(candidate, second_start, second_end)
+                && !candidates.contains(&candidate)
+            {
+                candidates.push(candidate);
+            }
+        }
+        match candidates.as_slice() {
+            [] => Ok(None),
+            [point] => Ok(Some((
+                *point,
+                parameter_for_point(*point, first_start, first_end),
+                parameter_for_point(*point, second_start, second_end),
+            ))),
+            _ => Err(RoadGeometryError::CollinearOverlap),
+        }
+    } else {
+        let (denominator, first_numerator, second_numerator) = if denominator < 0 {
+            (-denominator, -first_numerator, -second_numerator)
+        } else {
+            (denominator, first_numerator, second_numerator)
+        };
+        if first_numerator < 0
+            || first_numerator > denominator
+            || second_numerator < 0
+            || second_numerator > denominator
+        {
+            return Ok(None);
+        }
+        let x_numerator = i128::from(first_start.x)
+            .checked_mul(denominator)
+            .and_then(|value| value.checked_add(first_direction.0 * first_numerator))
+            .ok_or(RoadGeometryError::ArithmeticOverflow)?;
+        let y_numerator = i128::from(first_start.y)
+            .checked_mul(denominator)
+            .and_then(|value| value.checked_add(first_direction.1 * first_numerator))
+            .ok_or(RoadGeometryError::ArithmeticOverflow)?;
+        if x_numerator.rem_euclid(denominator) != 0
+            || y_numerator.rem_euclid(denominator) != 0
+        {
+            return Err(RoadGeometryError::NonQuantizedIntersection);
+        }
+        let point = RoadPoint::new(
+            i64::try_from(x_numerator / denominator)
+                .map_err(|_| RoadGeometryError::CoordinateOutOfRange)?,
+            i64::try_from(y_numerator / denominator)
+                .map_err(|_| RoadGeometryError::CoordinateOutOfRange)?,
+        )?;
+        Ok(Some((
+            point,
+            SegmentParameter {
+                numerator: first_numerator,
+                denominator,
+            },
+            SegmentParameter {
+                numerator: second_numerator,
+                denominator,
+            },
+        )))
     }
 }
 
@@ -741,6 +1087,66 @@ mod tests {
             point_within_segment_distance(point, start, end, 4),
             Err(RoadGeometryError::ArithmeticOverflow)
         );
+    }
+
+    #[test]
+    fn curve_flattening_preserves_monotonic_source_parameters() {
+        let curve = RoadCurve::cubic(
+            point(0, 0),
+            point(64, 256),
+            point(192, -256),
+            point(256, 0),
+        )
+        .unwrap();
+        let flattened = curve.flatten(RoadFlattenOptions::default()).unwrap();
+        let parameters = flattened.source_parameters();
+        assert_eq!(parameters.first(), Some(&0));
+        assert_eq!(parameters.last(), Some(&u32::MAX));
+        assert!(parameters.windows(2).all(|pair| pair[0] < pair[1]));
+        assert_eq!(parameters.len(), flattened.points().len());
+    }
+
+    #[test]
+    fn polylines_report_exact_integer_crossings_and_source_parameters() {
+        let first = RoadPolyline::new(vec![point(0, 0), point(8, 8)]).unwrap();
+        let second = RoadPolyline::new(vec![point(0, 8), point(8, 0)]).unwrap();
+        let intersections = first.intersections(&second).unwrap();
+        assert_eq!(intersections.len(), 1);
+        assert_eq!(intersections[0].point(), point(4, 4));
+        assert_eq!(intersections[0].first_source_parameter(), u32::MAX / 2);
+        assert_eq!(intersections[0].second_source_parameter(), u32::MAX / 2);
+    }
+
+    #[test]
+    fn polylines_report_endpoint_contacts_and_reject_collinear_overlap() {
+        let first = RoadPolyline::new(vec![point(0, 0), point(8, 0)]).unwrap();
+        let touching = RoadPolyline::new(vec![point(8, 0), point(8, 8)]).unwrap();
+        let overlap = RoadPolyline::new(vec![point(4, 0), point(12, 0)]).unwrap();
+        assert_eq!(first.intersections(&touching).unwrap()[0].point(), point(8, 0));
+        assert_eq!(
+            first.intersections(&overlap),
+            Err(RoadGeometryError::CollinearOverlap)
+        );
+    }
+
+    #[test]
+    fn polylines_reject_intersections_between_quantization_units() {
+        let first = RoadPolyline::new(vec![point(0, 0), point(3, 1)]).unwrap();
+        let second = RoadPolyline::new(vec![point(0, 1), point(3, 0)]).unwrap();
+        assert_eq!(
+            first.intersections(&second),
+            Err(RoadGeometryError::NonQuantizedIntersection)
+        );
+    }
+
+    #[test]
+    fn polyline_self_intersections_ignore_adjacent_shared_endpoints() {
+        let open = RoadPolyline::new(vec![point(0, 0), point(4, 0), point(4, 4)]).unwrap();
+        assert!(open.self_intersections().unwrap().is_empty());
+        let crossing =
+            RoadPolyline::new(vec![point(0, 0), point(4, 4), point(0, 4), point(4, 0)])
+                .unwrap();
+        assert_eq!(crossing.self_intersections().unwrap(), vec![point(2, 2)]);
     }
 
     #[test]

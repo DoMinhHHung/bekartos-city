@@ -41,6 +41,10 @@ B2 adds monotonic RoadSegmentId, RoadSegmentRecord, quantized legacy centerlines
 
 The legacy RoadGraph remains authoritative for orthogonal Local/Collector placement. The existing apply_segment API remains compatible; apply_segment_with_identity exposes the new stable ID. Profile conflicts, direction conflicts, duplicate rejection, construction costs, frontage, and map flags are retained.
 
+## B3 geometry-kernel progress
+
+The geometry module now retains source parameters for every flattened vertex and provides deterministic exact integer segment intersection for quantized polylines. Endpoint contacts are preserved; non-quantized intersection coordinates and positive-length collinear overlaps are rejected. Pair work is capped at 65,536 segment pairs, and self-intersection detection excludes only adjacent segments. This is the pure geometry kernel only; profile compatibility, multiway-junction clustering, topology split plans, and graph commit are not marked complete.
+
 ## Remaining P03-T02B work
 
 ### B2 — Segment identity and legacy graph adapter
