@@ -1150,6 +1150,8 @@ pub enum BuildRejectionReason {
     OccupiedByRoad,
     InsufficientFunds,
     RoadGraph(RoadGraphError),
+    RoadGeometry(crate::RoadGeometryNetworkError),
+    CurvedRoadRequiresSegmentRemoval,
     Lot(LotError),
     InvalidLot,
     LotOccupied(BuildingId),
@@ -1174,6 +1176,15 @@ pub enum BuildAction {
     RemoveRoadSegment {
         start: TileCoord,
         end: TileCoord,
+    },
+    PlaceRoadCurve {
+        segment_id: RoadSegmentId,
+        profile_id: RoadProfileId,
+        start: RoadPoint,
+        end: RoadPoint,
+    },
+    RemoveRoadCurve {
+        segment_id: RoadSegmentId,
     },
     PaintZone {
         position: TileCoord,

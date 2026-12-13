@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use bevy_ecs::prelude::Resource;
+use serde::{Deserialize, Serialize};
 
 use crate::{
     MapResource, RoadCurve, RoadFlattenOptions, RoadFootprint, RoadFootprintError,
@@ -19,7 +20,7 @@ const MAX_CURVED_ROAD_INDEX_TILES: usize = 1_024;
 const CURVED_ROAD_MAX_SUBDIVISION_DEPTH: u8 = 7;
 const CURVED_ROAD_MAX_POLYLINE_POINTS: usize = (1 << CURVED_ROAD_MAX_SUBDIVISION_DEPTH) + 1;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RoadGeometryNetworkError {
     TooManySegments,
     WorkLimitExceeded,
@@ -57,6 +58,17 @@ impl From<RoadTopologyError> for RoadGeometryNetworkError {
     fn from(value: RoadTopologyError) -> Self {
         Self::Topology(value)
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RoadCurveSegmentRequested {
+    pub curve: RoadCurve,
+    pub profile_id: RoadProfileId,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RoadCurveSegmentRemovalRequested {
+    pub segment_id: RoadSegmentId,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
