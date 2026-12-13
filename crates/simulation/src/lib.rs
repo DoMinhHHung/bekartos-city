@@ -582,7 +582,7 @@ fn apply_one_road_curve_segment(
         return;
     }
     let mut staged_geometry = geometry.clone();
-    let change = match staged_geometry.commit_add(plan) {
+    let change = match staged_geometry.commit_add(map, &staged_roads, plan) {
         Ok(change) => change,
         Err(error) => {
             outcomes.write(BuildOutcome {
@@ -630,7 +630,7 @@ fn apply_one_road_curve_removal(
         }
     };
     let mut staged_geometry = geometry.clone();
-    let change = match staged_geometry.commit_remove(plan) {
+    let change = match staged_geometry.commit_remove(roads, plan) {
         Ok(change) => change,
         Err(error) => {
             outcomes.write(BuildOutcome {

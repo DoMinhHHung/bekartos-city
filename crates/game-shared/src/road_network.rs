@@ -118,6 +118,9 @@ pub struct RoadGeometryNetwork {
 #[derive(Clone, Debug)]
 pub struct RoadGeometryAddPlan {
     base_revision: u64,
+    base_road_segments: Vec<RoadTopologySegment>,
+    base_tile_size_mm: TileSizeMillimeters,
+    map_read_set: Vec<(TileCoord, ZoneKind, bool)>,
     next: RoadGeometryNetwork,
     segment_id: RoadSegmentId,
     cost_minor_units: i64,
@@ -146,6 +149,7 @@ impl RoadGeometryAddPlan {
 #[derive(Clone, Debug)]
 pub struct RoadGeometryRemovePlan {
     base_revision: u64,
+    base_road_segments: Vec<RoadTopologySegment>,
     next: RoadGeometryNetwork,
     segment_id: RoadSegmentId,
     work_units: usize,
@@ -287,16 +291,18 @@ impl RoadGeometryNetwork {
         }
 
         let footprint = RoadFootprint::build(segment_id, profile, &centerline, tile_size_mm)?;
+        let mut map_read_set = Vec::with_capacity(footprint.occupied_tiles().len());
         for tile in footprint.occupied_tiles() {
             if !map.is_in_bounds(*tile) {
                 return Err(RoadGeometryNetworkError::OutOfBounds);
             }
-            if map
+            let data = map
                 .tile(*tile)
-                .is_some_and(|data| data.zone != ZoneKind::None)
-            {
+                .ok_or(RoadGeometryNetworkError::OutOfBounds)?;
+            if data.zone != ZoneKind::None {
                 return Err(RoadGeometryNetworkError::ZoneOccupiesRoad);
             }
+            map_read_set.push((*tile, data.zone, data.has_road));
         }
         if footprint.candidate_tiles_tested() > MAX_CURVED_ROAD_FOOTPRINT_CANDIDATES {
             return Err(RoadGeometryNetworkError::WorkLimitExceeded);
@@ -362,6 +368,9 @@ impl RoadGeometryNetwork {
 
         Ok(RoadGeometryAddPlan {
             base_revision: self.revision,
+            base_road_segments: graph_segment_snapshot(roads),
+            base_tile_size_mm: tile_size_mm,
+            map_read_set,
             next,
             segment_id,
             cost_minor_units,
@@ -372,9 +381,22 @@ impl RoadGeometryNetwork {
 
     pub fn commit_add(
         &mut self,
+        map: &MapResource,
+        roads: &RoadGraph,
         plan: RoadGeometryAddPlan,
     ) -> Result<RoadGeometryChange, RoadGeometryNetworkError> {
-        if self.revision != plan.base_revision {
+        let current_tile_size = TileSizeMillimeters::from_meters_f32(map.tile_size_meters)
+            .map_err(RoadGeometryNetworkError::Footprint)?;
+        let read_set_matches = plan.map_read_set.iter().all(|(position, zone, has_road)| {
+            map.tile(*position)
+                .is_some_and(|tile| tile.zone == *zone && tile.has_road == *has_road)
+        });
+        if self.revision != plan.base_revision
+            || current_tile_size != plan.base_tile_size_mm
+            || !roads.is_latest_reserved_segment_id(plan.segment_id)
+            || graph_segment_snapshot(roads) != plan.base_road_segments
+            || !read_set_matches
+        {
             return Err(RoadGeometryNetworkError::StalePlan);
         }
         *self = plan.next;
@@ -426,6 +448,7 @@ impl RoadGeometryNetwork {
         }
         Ok(RoadGeometryRemovePlan {
             base_revision: self.revision,
+            base_road_segments: graph_segment_snapshot(roads),
             next,
             segment_id,
             work_units,
@@ -435,9 +458,12 @@ impl RoadGeometryNetwork {
 
     pub fn commit_remove(
         &mut self,
+        roads: &RoadGraph,
         plan: RoadGeometryRemovePlan,
     ) -> Result<RoadGeometryChange, RoadGeometryNetworkError> {
-        if self.revision != plan.base_revision {
+        if self.revision != plan.base_revision
+            || graph_segment_snapshot(roads) != plan.base_road_segments
+        {
             return Err(RoadGeometryNetworkError::StalePlan);
         }
         *self = plan.next;
@@ -548,6 +574,13 @@ impl RoadGeometryNetwork {
         self.frontage_by_tile = frontage;
         Ok(())
     }
+}
+
+fn graph_segment_snapshot(roads: &RoadGraph) -> Vec<RoadTopologySegment> {
+    roads
+        .segments()
+        .map(RoadTopologySegment::from_record)
+        .collect()
 }
 
 fn union_index_tiles(first: &RoadGeometryNetwork, second: &RoadGeometryNetwork) -> Vec<TileCoord> {
