@@ -196,7 +196,11 @@ impl Plugin for InputPlugin {
             .init_resource::<QueueFullFeedback>()
             .add_systems(
                 Startup,
-                (spawn_road_preview, spawn_placement_preview, spawn_queue_full_feedback),
+                (
+                    spawn_road_preview,
+                    spawn_placement_preview,
+                    spawn_queue_full_feedback,
+                ),
             )
             .add_systems(
                 Update,
@@ -304,7 +308,11 @@ fn update_queue_full_feedback(
         return;
     }
     for mut node in &mut roots {
-        node.display = if is_visible { Display::Flex } else { Display::None };
+        node.display = if is_visible {
+            Display::Flex
+        } else {
+            Display::None
+        };
     }
     for mut label in &mut labels {
         *label = if is_visible {
