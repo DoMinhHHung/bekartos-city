@@ -62,8 +62,7 @@ impl CommandQueue {
     /// Returns false when the bounded pending queue is full.
     pub fn enqueue(&mut self, command: SimulationCommand) -> bool {
         if self.pending.len() >= MAX_PENDING_COMMANDS {
-            self.commands_rejected_queue_full =
-                self.commands_rejected_queue_full.saturating_add(1);
+            self.commands_rejected_queue_full = self.commands_rejected_queue_full.saturating_add(1);
             return false;
         }
         self.pending.push_back(command);
