@@ -326,8 +326,8 @@ mod tests {
             .plan_segment(&map, tile(1, 5), tile(8, 5), RoadType::Local)
             .expect("road plan");
         roads
-                .apply_segment(&mut map, plan)
-                .expect("validated road plan should apply");
+            .apply_segment(&mut map, plan)
+            .expect("validated road plan should apply");
 
         let target = tile(3, 5);
         {
