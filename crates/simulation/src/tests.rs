@@ -1901,8 +1901,9 @@ fn zoning_and_building_creation_can_use_curved_road_frontage() {
     assert!(
         app.world()
             .resource::<BuildingSnapshot>()
-            .building_for_lot(lot)
-            .is_some(),
+            .records
+            .values()
+            .any(|record| record.lot == lot),
         "building registry snapshot should contain the developed lot"
     );
     assert_eq!(
