@@ -193,8 +193,7 @@ impl RoadFootprint {
 
         let mut candidate_tiles = 0_usize;
         for pair in centerline.points().windows(2) {
-            let (min_x, max_x, min_y, max_y) =
-                candidate_tile_bounds(pair[0], pair[1], expansion)?;
+            let (min_x, max_x, min_y, max_y) = candidate_tile_bounds(pair[0], pair[1], expansion)?;
             let width = usize::try_from(i64::from(max_x) - i64::from(min_x) + 1)
                 .map_err(|_| RoadFootprintError::ArithmeticOverflow)?;
             let height = usize::try_from(i64::from(max_y) - i64::from(min_y) + 1)
@@ -763,9 +762,11 @@ mod tests {
 
         let junction_arm_tile = TileCoord { x: 2, y: 1 };
         assert!(footprint.is_occupied(junction_arm_tile));
-        assert!(!footprint
-            .frontage_for_zone(ZoneKind::Residential)
-            .any(|contact| contact.position() == junction_arm_tile));
+        assert!(
+            !footprint
+                .frontage_for_zone(ZoneKind::Residential)
+                .any(|contact| contact.position() == junction_arm_tile)
+        );
     }
 
     #[test]

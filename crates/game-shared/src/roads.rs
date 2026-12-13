@@ -1444,9 +1444,11 @@ mod tests {
         assert!(remaining.iter().any(|segment| segment.id() == original_id));
         assert!(remaining.iter().all(|segment| !segment.parts().is_empty()));
         assert!(graph.is_valid_for_map(&map));
-        assert!(!graph.has_road_tile(TileCoord { x: 3, y: 2 }));
+        assert!(graph.has_road_tile(TileCoord { x: 3, y: 2 }));
         assert!(!graph.has_road_tile(TileCoord { x: 4, y: 2 }));
         assert!(graph.has_road_tile(TileCoord { x: 5, y: 2 }));
+        assert!(graph.node(RoadNodeId(TileCoord { x: 3, y: 2 })).is_some());
+        assert!(graph.node(RoadNodeId(TileCoord { x: 5, y: 2 })).is_some());
     }
 
     #[test]

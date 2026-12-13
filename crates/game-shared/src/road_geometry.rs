@@ -384,13 +384,15 @@ impl RoadPolyline {
                 .checked_mul(dx)
                 .and_then(|x| dy.checked_mul(dy).and_then(|y| x.checked_add(y)))
                 .ok_or(RoadGeometryError::ArithmeticOverflow)?;
-            let squared = u128::try_from(squared)
-                .map_err(|_| RoadGeometryError::ArithmeticOverflow)?;
+            let squared =
+                u128::try_from(squared).map_err(|_| RoadGeometryError::ArithmeticOverflow)?;
             let floor = integer_sqrt(squared);
             let length = if floor.checked_mul(floor) == Some(squared) {
                 floor
             } else {
-                floor.checked_add(1).ok_or(RoadGeometryError::ArithmeticOverflow)?
+                floor
+                    .checked_add(1)
+                    .ok_or(RoadGeometryError::ArithmeticOverflow)?
             };
             total = total
                 .checked_add(length)

@@ -286,10 +286,7 @@ fn segment_bounds(segment: &RoadTopologySegment) -> RoadBounds {
 }
 
 fn bounds_overlap(first: RoadBounds, second: RoadBounds) -> bool {
-    first.0 <= second.1
-        && second.0 <= first.1
-        && first.2 <= second.3
-        && second.2 <= first.3
+    first.0 <= second.1 && second.0 <= first.1 && first.2 <= second.3 && second.2 <= first.3
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
