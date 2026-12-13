@@ -1661,6 +1661,25 @@ mod road_profile_integration_tests {
 
 
     #[test]
+    fn pedestrian_street_grants_commercial_but_not_industrial_frontage() {
+        let mut map = test_map();
+        let mut graph = RoadGraph::default();
+        let start = TileCoord { x: 2, y: 4 };
+        let end = TileCoord { x: 6, y: 4 };
+        let plan = graph
+            .plan_profile_segment(&map, start, end, profile_ids::PEDESTRIAN_STREET)
+            .expect("pedestrian street should plan");
+        graph
+            .apply_segment(&mut map, plan)
+            .expect("pedestrian street should apply");
+
+        let frontage = TileCoord { x: 4, y: 3 };
+        assert!(graph.has_road_frontage_for(frontage, ZoneKind::Residential));
+        assert!(graph.has_road_frontage_for(frontage, ZoneKind::Commercial));
+        assert!(!graph.has_road_frontage_for(frontage, ZoneKind::Industrial));
+    }
+
+    #[test]
     fn stale_directional_plan_cannot_reverse_an_already_applied_edge() {
         let mut map = test_map();
         let mut graph = RoadGraph::default();
