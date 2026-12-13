@@ -387,7 +387,13 @@ impl RoadTopologyPlan {
         target_index: usize,
     ) -> Result<usize, RoadTopologyError> {
         let candidates = Self::candidate_pairs_for_target(segments, target_index)?;
-        let mut work = segments.len().saturating_sub(1);
+        let target_line_count = segments[target_index].centerline.points().len() - 1;
+        let self_work = target_line_count
+            .saturating_sub(1)
+            .checked_mul(target_line_count.saturating_sub(2))
+            .and_then(|value| value.checked_div(2))
+            .ok_or(RoadTopologyError::CandidateWorkLimitExceeded)?;
+        let mut work = segments.len().saturating_sub(1).saturating_add(self_work);
         for (first, second) in candidates {
             let first_segments = segments[first].centerline.points().len() - 1;
             let second_segments = segments[second].centerline.points().len() - 1;
@@ -414,6 +420,17 @@ impl RoadTopologyPlan {
             .ok_or(RoadTopologyError::CandidateWorkLimitExceeded)?;
         let candidates = Self::candidate_pairs_for(segments)?;
         let mut work = comparisons;
+        for segment in segments {
+            let line_count = segment.centerline.points().len() - 1;
+            let self_pairs = line_count
+                .saturating_sub(1)
+                .checked_mul(line_count.saturating_sub(2))
+                .and_then(|value| value.checked_div(2))
+                .ok_or(RoadTopologyError::CandidateWorkLimitExceeded)?;
+            work = work
+                .checked_add(self_pairs)
+                .ok_or(RoadTopologyError::CandidateWorkLimitExceeded)?;
+        }
         for (first, second) in candidates {
             let first_segments = segments[first].centerline.points().len() - 1;
             let second_segments = segments[second].centerline.points().len() - 1;

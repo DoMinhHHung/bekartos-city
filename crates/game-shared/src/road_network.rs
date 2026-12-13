@@ -28,6 +28,7 @@ pub enum RoadGeometryNetworkError {
     StalePlan,
     TileSizeChanged,
     CostOverflow,
+    InvalidProfile(RoadProfileId),
     Geometry(RoadGeometryError),
     Footprint(RoadFootprintError),
     Topology(RoadTopologyError),
@@ -121,6 +122,24 @@ pub struct RoadGeometryAddPlan {
     changed_tiles: Vec<TileCoord>,
 }
 
+impl RoadGeometryAddPlan {
+    pub const fn segment_id(&self) -> RoadSegmentId {
+        self.segment_id
+    }
+
+    pub const fn cost_minor_units(&self) -> i64 {
+        self.cost_minor_units
+    }
+
+    pub const fn work_units(&self) -> usize {
+        self.work_units
+    }
+
+    pub fn changed_tiles(&self) -> &[TileCoord] {
+        &self.changed_tiles
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct RoadGeometryRemovePlan {
     base_revision: u64,
@@ -128,6 +147,20 @@ pub struct RoadGeometryRemovePlan {
     segment_id: RoadSegmentId,
     work_units: usize,
     changed_tiles: Vec<TileCoord>,
+}
+
+impl RoadGeometryRemovePlan {
+    pub const fn segment_id(&self) -> RoadSegmentId {
+        self.segment_id
+    }
+
+    pub const fn work_units(&self) -> usize {
+        self.work_units
+    }
+
+    pub fn changed_tiles(&self) -> &[TileCoord] {
+        &self.changed_tiles
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -227,10 +260,10 @@ impl RoadGeometryNetwork {
         }
 
         RoadProfileCatalog::ensure_builtin_valid()
-            .map_err(|_| RoadGeometryNetworkError::CostOverflow)?;
+            .map_err(|_| RoadGeometryNetworkError::InvalidProfile(profile_id))?;
         let profile = RoadProfileCatalog::builtin()
             .get(profile_id)
-            .ok_or(RoadGeometryNetworkError::CostOverflow)?;
+            .ok_or(RoadGeometryNetworkError::InvalidProfile(profile_id))?;
         let options = RoadFlattenOptions::new(
             DEFAULT_ROAD_FLATNESS_TOLERANCE_QUANTA,
             DEFAULT_ROAD_MAX_CHORD_LENGTH_QUANTA,
@@ -263,7 +296,7 @@ impl RoadGeometryNetwork {
         next.segments.insert(segment_id, record);
         next.tile_size_mm = Some(tile_size_mm);
         let topology_work = next.rebuild_topology(roads)?;
-        next.rebuild_indexes()?;
+        next.rebuild_indexes(roads)?;
         let index_work = next
             .occupied_by_tile
             .len()
@@ -408,6 +441,7 @@ impl RoadGeometryNetwork {
         }
         let mut next = self.clone();
         next.rebuild_topology(roads)?;
+        next.rebuild_indexes(roads)?;
         next.revision = self
             .revision
             .checked_add(1)
@@ -437,7 +471,7 @@ impl RoadGeometryNetwork {
         Ok(work)
     }
 
-    fn rebuild_indexes(&mut self) -> Result<(), RoadGeometryNetworkError> {
+    fn rebuild_indexes(&mut self, roads: &RoadGraph) -> Result<(), RoadGeometryNetworkError> {
         let mut occupied: BTreeMap<TileCoord, BTreeSet<RoadSegmentId>> = BTreeMap::new();
         let mut frontage: BTreeMap<TileCoord, Vec<crate::RoadFootprintFrontage>> = BTreeMap::new();
         for record in self.segments.values() {
@@ -451,7 +485,7 @@ impl RoadGeometryNetwork {
                     .push(*contact);
             }
         }
-        frontage.retain(|tile, _| !occupied.contains_key(tile));
+        frontage.retain(|tile, _| !occupied.contains_key(tile) && !roads.has_road_tile(*tile));
         let index_size = occupied
             .len()
             .checked_add(frontage.len())
