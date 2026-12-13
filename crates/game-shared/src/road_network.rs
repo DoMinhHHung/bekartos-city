@@ -307,25 +307,24 @@ impl RoadGeometryNetwork {
         next.tile_size_mm = Some(tile_size_mm);
         let topology_work = next.rebuild_topology(roads)?;
         next.rebuild_indexes(roads)?;
-        let index_work = next
-            .occupied_by_tile
+        let index_work = next.index_work_units()?;
+        let sample_work = next.segments[&segment_id]
+            .centerline
+            .points()
             .len()
-            .checked_add(next.frontage_by_tile.len())
-            .ok_or(RoadGeometryNetworkError::WorkLimitExceeded)?;
-        let sample_work = next
-            .segments
-            .get(&segment_id)
-            .map(|record| record.centerline.points().len().saturating_mul(2))
-            .unwrap_or_default();
+            .saturating_mul(2);
         let footprint_work = next.segments[&segment_id]
             .footprint
-            .candidate_tiles_tested()
-            .checked_mul(2)
+            .candidate_tiles_tested();
+        let graph_copy_work = roads
+            .node_count()
+            .checked_add(roads.edge_count())
             .ok_or(RoadGeometryNetworkError::WorkLimitExceeded)?;
         let work_units = topology_work
             .checked_add(index_work)
             .and_then(|work| work.checked_add(sample_work))
             .and_then(|work| work.checked_add(footprint_work))
+            .and_then(|work| work.checked_add(graph_copy_work))
             .and_then(|work| work.checked_add(next.segments.len()))
             .ok_or(RoadGeometryNetworkError::WorkLimitExceeded)?;
         if work_units > MAX_CURVED_ROAD_COMMAND_WORK_UNITS {
@@ -396,14 +395,15 @@ impl RoadGeometryNetwork {
         } else {
             next.rebuild_topology(roads)?
         };
-        next.rebuild_indexes()?;
-        let index_work = next
-            .occupied_by_tile
-            .len()
-            .checked_add(next.frontage_by_tile.len())
+        next.rebuild_indexes(roads)?;
+        let index_work = next.index_work_units()?;
+        let graph_read_work = roads
+            .node_count()
+            .checked_add(roads.edge_count())
             .ok_or(RoadGeometryNetworkError::WorkLimitExceeded)?;
         let work_units = topology_work
             .checked_add(index_work)
+            .and_then(|work| work.checked_add(graph_read_work))
             .and_then(|work| work.checked_add(self.segments.len()))
             .ok_or(RoadGeometryNetworkError::WorkLimitExceeded)?;
         if work_units > MAX_CURVED_ROAD_COMMAND_WORK_UNITS {
@@ -445,13 +445,28 @@ impl RoadGeometryNetwork {
     pub fn prepare_topology_refresh(
         &self,
         roads: &RoadGraph,
+        base_work_units: usize,
     ) -> Result<Self, RoadGeometryNetworkError> {
         if self.segments.is_empty() {
             return Ok(self.clone());
         }
         let mut next = self.clone();
-        next.rebuild_topology(roads)?;
+        let topology_work = next.rebuild_topology(roads)?;
         next.rebuild_indexes(roads)?;
+        let index_work = next.index_work_units()?;
+        let graph_read_work = roads
+            .node_count()
+            .checked_add(roads.edge_count())
+            .ok_or(RoadGeometryNetworkError::WorkLimitExceeded)?;
+        let total_work = topology_work
+            .checked_add(index_work)
+            .and_then(|work| work.checked_add(graph_read_work))
+            .and_then(|work| work.checked_add(base_work_units))
+            .and_then(|work| work.checked_add(self.segments.len()))
+            .ok_or(RoadGeometryNetworkError::WorkLimitExceeded)?;
+        if total_work > MAX_CURVED_ROAD_COMMAND_WORK_UNITS {
+            return Err(RoadGeometryNetworkError::WorkLimitExceeded);
+        }
         next.revision = self
             .revision
             .checked_add(1)
@@ -479,6 +494,18 @@ impl RoadGeometryNetwork {
         let matrix = crate::RoadConnectionMatrix::builtin()?;
         self.topology = Some(RoadTopologyPlan::build(&segments, &candidates, &matrix)?);
         Ok(work)
+    }
+
+    fn index_work_units(&self) -> Result<usize, RoadGeometryNetworkError> {
+        let occupied = self.occupied_by_tile.values().try_fold(
+            self.occupied_by_tile.len(),
+            |total, owners| total.checked_add(owners.len()),
+        ).ok_or(RoadGeometryNetworkError::WorkLimitExceeded)?;
+        self.frontage_by_tile.values().try_fold(
+            occupied.checked_add(self.frontage_by_tile.len())
+                .ok_or(RoadGeometryNetworkError::WorkLimitExceeded)?,
+            |total, contacts| total.checked_add(contacts.len()),
+        ).ok_or(RoadGeometryNetworkError::WorkLimitExceeded)
     }
 
     fn rebuild_indexes(&mut self, roads: &RoadGraph) -> Result<(), RoadGeometryNetworkError> {

@@ -219,7 +219,18 @@ fn road_command_work_units(start: TileCoord, end: TileCoord) -> usize {
     usize::try_from(units).unwrap_or(usize::MAX)
 }
 
-fn command_work_units(command: &SimulationCommand) -> usize {
+fn command_work_units(command: &SimulationCommand, has_curved_geometry: bool) -> usize {
+    if has_curved_geometry
+        && matches!(
+            command,
+            SimulationCommand::RoadSegment(_)
+                | SimulationCommand::RoadProfileSegment(_)
+                | SimulationCommand::RoadRemoval(_)
+                | SimulationCommand::Build(_)
+        )
+    {
+        return game_shared::MAX_CURVED_ROAD_COMMAND_WORK_UNITS;
+    }
     match command {
         SimulationCommand::RoadSegment(request) => {
             road_command_work_units(request.start, request.end)
@@ -259,7 +270,7 @@ fn process_command_queue(
         let Some(next_command) = queue.pending.front().cloned() else {
             break;
         };
-        let command_units = command_work_units(&next_command);
+        let command_units = command_work_units(&next_command, !geometry.is_empty());
         if processed_commands > 0
             && command_units > MAX_COMMAND_WORK_UNITS_PER_TICK.saturating_sub(used_work_units)
         {
@@ -478,7 +489,7 @@ fn apply_one_road_removal(
         .map_err(BuildRejectionReason::RoadGraph)
         .and_then(|tile_changes| {
             let staged_geometry = geometry
-                .prepare_topology_refresh(&staged_roads)
+                .prepare_topology_refresh(&staged_roads, road_command_work_units(request.start, request.end))
                 .map_err(BuildRejectionReason::RoadGeometry)?;
             Ok((tile_changes, staged_geometry))
         });
@@ -990,7 +1001,7 @@ fn apply_build_request_with_geometry(
                     .remove_road_tile(&mut staged_map, request.position)
                     .map_err(BuildRejectionReason::RoadGraph)?;
                 let staged_geometry = geometry
-                    .prepare_topology_refresh(&staged_roads)
+                    .prepare_topology_refresh(&staged_roads, 1)
                     .map_err(BuildRejectionReason::RoadGeometry)?;
                 *map = staged_map;
                 *roads = staged_roads;
