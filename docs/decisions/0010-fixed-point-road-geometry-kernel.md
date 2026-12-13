@@ -39,24 +39,24 @@ Floating-point render transforms are unsuitable as authoritative geometry. A geo
 
 - This slice adds a geometry kernel only. It does not change RoadGraph, RoadNodeId, RoadEdgeId, RoadType, RoadSegmentPlan, command processing, map tile flags, zoning, frontage, costs, or client input.
 - Existing orthogonal Local/Collector placement and removal remain authoritative and unchanged.
-- Curves are not yet accepted by simulation commands and are not yet used for rendering, occupancy, frontage, intersection splitting, traffic, or persistence.
+- The B1 module remains independent from renderer transforms. B5 consumes its quantized polyline output for simulation topology/footprints; rendering, traffic, and persistence remain separate follow-up work.
 
 ## Consequences
 
 - Geometry can be tested and reviewed independently from graph mutation and fixed-tick command execution.
 - No additional crate dependency or floating-point geometry is introduced.
-- The first slice does not itself make curved roads playable. Stable segment identity, topology, robust intersections, occupancy/frontage, command integration, rendering, and tools remain explicit follow-up work.
+- The B1 kernel itself does not make curved roads playable. Stable segment identity, quantized-polyline topology, occupancy/frontage, and fixed-tick command integration are now delivered by B2–B6. Rendering and client tools remain explicit follow-up work. Mathematical continuous Bézier/Bezier root solving remains out of scope; the integrated topology planner rejects ambiguous near-contacts.
 - The 1/256-tile quantum is a domain contract. Any future save format must version this unit before serializing authoritative road geometry.
 
 ## Required follow-up gates
 
-1. [x] Define logical segment identity separately from topology edge identity, reciprocal edge ownership, and source intervals. See ADR-0011. Identity across actual intersection splitting remains a B3 requirement.
-2. Define how legacy tile-edge roads map into the new segment model without changing existing straight placement/removal behavior or costs.
-3. Specify and test deterministic curve/curve, curve/line, endpoint, tangency, overlap, and multiway-junction handling before graph mutation.
-4. Define conservative geometry bounds and bounded candidate enumeration for spatial indexing.
-5. Define integer-width occupancy and zone-frontage footprints, with a compatibility adapter for the current side-aligned tile frontage contract.
-6. Integrate plan/validate/commit with graph, map, and budget state atomically and include planning work in the fixed-tick command budget.
-7. Add client previews and road mesh generation only after authoritative geometry/topology contracts are stable.
+1. [x] Define logical segment identity and reciprocal edge ownership. See ADR-0011.
+2. [x] Preserve legacy straight placement/removal and cost behavior through the orthogonal graph adapter.
+3. [x] Implement deterministic quantized-polyline intersections, source parameters, split plans, multiway clustering, profile compatibility, and conservative near-contact rejection.
+4. [x] Define bounded candidate, topology, footprint, index, and fixed-tick work contracts.
+5. [x] Define profile-width occupancy and curved side frontage while retaining legacy cardinal frontage. See ADR-0012.
+6. [x] Integrate staged plan/validate/commit with map/graph/allocator read-set validation and post-commit budget debit. See ADR-0013.
+7. [ ] Add client previews and road mesh generation after topology contracts are accepted.
 
 ### Exact quantized polyline intersections (B3 kernel)
 
@@ -66,3 +66,8 @@ Floating-point render transforms are unsuitable as authoritative geometry. A geo
 - Pair testing is bounded at 65,536 segment pairs. Inputs exceeding the bound are rejected rather than partially searched.
 - Self-intersection checks ignore only adjacent segments sharing their normal endpoint; non-adjacent contacts are reported.
 - These are geometry-kernel results. They are not yet committed to RoadGraph; compatibility-matrix validation and multiway junction planning remain the next B3 integration gate.
+
+
+## Integrated B3 precision contract
+
+The live network flattens curves using 4 quanta flatness and 64 quanta maximum chord length (with a stricter depth/point cap than the general-purpose B1 API). The topology planner finds exact intersections of those quantized line segments; it does not solve continuous Bézier polynomial roots. Broad-phase bounds are padded by the flattening tolerance. Candidate pairs whose flattened centerlines are within the conservative near-contact envelope but do not have an exact quantized intersection are rejected as ambiguous. Non-adjacent self-near-contacts are rejected as well. This conservative behavior avoids silently missing a possible tangent or near-tangent junction, at the cost of requiring the player to redraw very close but intentionally separate alignments.

@@ -1,104 +1,115 @@
-# P03-T02B-1 — Deterministic Road Geometry Kernel
+# P03-T02B — Curved Road Geometry, Topology, Footprints, and Simulation Integration
 
-Status: implementation slice delivered on feat/p03-t02b-road-geometry-kernel; not the completion of P03-T02B.
+Status: B1–B6 implementation delivered on `feat/p03-t02b-road-geometry-kernel`; awaiting final CI on the docs/update head and independent review. This does not complete P03-T02C/D/E.
 
-Base: 2411aa6b7040209626ef2748f1d2f9f011ffe7b4 (main at implementation start).
+Implementation base: `2411aa6b7040209626ef2748f1d2f9f011ffe7b4` (main at branch creation).
 
 ## Goal
 
-Land a small, independently verifiable foundation for the curved-road work without changing the current orthogonal road graph or gameplay behavior.
+Add a deterministic curved-road domain and simulation path without breaking the existing orthogonal Local/Collector graph, profile catalog, legacy placement costs, frontage rules, or command queue behavior.
 
-## Implemented in this slice
+## Delivered slices
 
-- Quantized RoadPoint using 256 quanta per tile, exact tile conversion, signed-boundary checks, and validated deserialization.
-- Line, quadratic Bézier, and cubic Bézier curve values.
-- Deterministic de Casteljau subdivision using dyadic i128 numerators. The working control points do not accumulate midpoint-rounding error at each subdivision level.
-- Conservative finite-segment flatness checks using integer arithmetic and a floor integer square root.
-- Ties-to-even conversion for emitted points.
-- Configurable flatness, chord-length, subdivision-depth, and point-count limits. Invalid options are rejected. Curves that cannot meet the requested limits are rejected rather than returned at insufficient quality.
-- Unit tests for signed tile-coordinate round trips, out-of-range coordinates, tile alignment, line spacing, deterministic quadratic/cubic sampling, exact reverse symmetry, budget rejection, arithmetic-overflow rejection, and degenerate input.
-- ADR-0010 records the fixed-point unit, flattening predicate, bounded-work behavior, compatibility boundary, and follow-up requirements.
+### B1 — Fixed-point curve kernel
 
-## Deliberately not implemented
+- `RoadPoint` uses 256 signed integer geometry quanta per tile and is range-checked against the complete `TileCoord(i32)` domain.
+- Exact tile conversion is available only for tile-aligned points. Fractional values are never truncated into tile coordinates.
+- `RoadCurve` supports line, quadratic Bézier, and cubic Bézier primitives.
+- Bézier flattening uses degree-aware dyadic de Casteljau subdivision, integer `i128` intermediates, round-to-nearest ties-to-even output, checked arithmetic, and hard depth/point/chord/flatness limits.
+- Every emitted polyline vertex keeps a monotonic source parameter in the `[0, u32::MAX]` interval. Deserialization revalidates geometry and parameter-array invariants.
 
-This slice does not add logical road segments, segment ownership, topology-edge splitting, intersection solving, map occupancy, frontage indexes, new road commands, map revisions, road costs, client tools, road meshes, or persistence. The current RoadGraph and all existing legacy Local/Collector behavior remain untouched.
+### B2 — Logical segment identity and shared ownership
 
-## Verification
+- `RoadSegmentId` is independent from topology edge IDs and ECS entities.
+- IDs are monotonically reserved through the existing `RoadGraph` allocator and are not re-used after deletion.
+- Logical segment records preserve profile, source centerline, and ordered topology parts.
+- A topology edge may have multiple logical owners only when profile/direction constraints permit sharing. Each owner has a reciprocal source interval.
+- Partial extensions create a new logical segment and add ownership to shared edges. Removing either segment first removes only that owner's references; a shared edge survives until its last owner is removed.
+- Removing a road tile updates every affected legacy segment record, trims source intervals on surviving runs, and prunes empty records.
+- The legacy Local/Collector placement/removal APIs remain available and preserve their existing construction-cost and graph behavior.
 
-Required checks on the pushed branch:
+### B3 — Deterministic polyline topology planner
 
-- cargo fmt --all -- --check
-- cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
-- cargo check --locked --workspace --all-targets --all-features
-- cargo test --locked --workspace --all-targets --all-features
-- cargo build --locked -p bekartos-client --target wasm32-unknown-unknown --release
+- The built-in compatibility matrix contains all 29 profiles and is tested as a symmetric 29-by-29 matrix.
+- Candidate generation uses deterministic conservative AABBs padded by the configured 4-quantum flattening tolerance. Candidate lists are normalized, bounded, and must be complete; a caller cannot omit a potentially intersecting pair.
+- Exact integer segment predicates operate on the emitted quantized polylines. Endpoint contacts and integer-quantized crossings return source parameters for both logical segments.
+- Non-quantized crossing coordinates and positive-length collinear overlaps are rejected.
+- Multiway intersections at the same quantized point are clustered into one junction with deterministic incident ordering.
+- Split plans include both logical segment endpoints, all interior junction split points, stable source parameter ranges, and derived `RoadTopologyEdge` records.
+- A segment self-intersection is rejected. Non-adjacent self-near-contacts within the flattening ambiguity envelope are also rejected.
+- If two flattened centerlines are within the conservative near-contact envelope but do not produce an exact quantized polyline intersection, the planner returns `AmbiguousNearContact`. This avoids silently treating a possible curved tangency/crossing as disconnected.
 
-The repository CI also runs native checks on Ubuntu, Windows, and macOS, the declared Rust 1.97.1 MSRV check, and the committed-lockfile dependency audit. No local Rust toolchain is available in the implementation environment; CI results must therefore be inspected before this slice is considered verified.
+**Precision boundary:** B3 solves intersections of deterministic quantized polylines, not continuous Bézier root equations. The integrated network flattening tolerance is 4 quanta (1/64 tile) and maximum chord is 64 quanta (1/4 tile). Near contacts in the conservative 8-quantum envelope (plus integer-predicate margin) are rejected for redraw rather than guessed. Exact mathematical Bézier tangency parameters are not claimed.
 
-## B2 delivery record
+The topology planner is a pure derived plan over both legacy segment records and curved segment records. It does not rewrite the legacy `RoadGraph` into curve topology. That commit boundary is deliberately preserved for safe migration and later rendering.
 
-B2 adds monotonic RoadSegmentId, RoadSegmentRecord, quantized legacy centerlines, deterministic source intervals for each ordered topology edge, and reciprocal edge-owner indexes. Partial extensions now create distinct segment records while sharing compatible topology. Removing either logical segment removes only that owner's references; edges remain until their final owner is removed. Explicit road-tile demolition removes incident parts from affected records, preserves source parameter subranges on surviving runs, and prunes empty records. Tests verify both delete orders for a partially overlapping pair and check reciprocal ownership/map invariants.
+### B4 — Profile-aware occupancy and curved frontage
 
-The legacy RoadGraph remains authoritative for orthogonal Local/Collector placement. The existing apply_segment API remains compatible; apply_segment_with_identity exposes the new stable ID. Profile conflicts, direction conflicts, duplicate rejection, construction costs, frontage, and map flags are retained.
+- Map tile size is converted from finite `f32` meters to integer millimeters through exact IEEE-754 bit decomposition and ties-to-even rounding. Invalid or out-of-range values are rejected.
+- Profile cross-sections are converted into checked left/right extents.
+- Occupancy rasterizes quantized centerline segments against closed tile AABBs expanded by the conservative road half-width. Boundary touches count as occupied.
+- Occupancy is unioned for the complete geometry network before frontage is derived. This prevents a junction arm from granting frontage onto another arm's occupied tiles.
+- Frontage candidates retain profile identity, side, and source parameter. End caps do not grant frontage. Only explicit profile `FrontageZones` grant R/C/I frontage.
+- The legacy `RoadGraph` cardinal frontage API remains unchanged. Curved frontage is queried through the separate geometry index.
 
-## B3 geometry-kernel progress
+The occupancy envelope is intentionally conservative at diagonal corners. It is a simulation blocker/footprint, not a rendered road polygon.
 
-The geometry module now retains source parameters for every flattened vertex and provides deterministic exact integer segment intersection for quantized polylines. Endpoint contacts are preserved; non-quantized intersection coordinates and positive-length collinear overlaps are rejected. Pair work is capped at 65,536 segment pairs, and self-intersection detection excludes only adjacent segments. This is the pure geometry kernel only; profile compatibility, multiway-junction clustering, topology split plans, and graph commit are not marked complete.
+### B5 — Fixed-tick simulation integration
 
-## B3 delivery record
+- Added typed fixed-tick requests for curve placement and logical-segment removal.
+- The command queue remains persistent FIFO and bounded. Curve/topology mutations use a conservative 4,096-work-unit reservation when curved geometry exists; zone-paint and building commands retain their one-unit reservation.
+- A curve ID is reserved on a staged `RoadGraph` before planning. The plan verifies that this reservation is still the latest shared allocation at commit.
+- Curve placement prepares a cloned graph/network state, validates profile, map bounds, zones, footprint, topology compatibility, candidate/work limits, and construction funds, then commits the staged graph/network and debits the budget only after every validation succeeds.
+- Add plans validate the geometry revision, map tile-size conversion, legacy logical-segment snapshot, allocator reservation, and the zone/road read-set of every occupied footprint tile before commit.
+- Remove plans validate the geometry revision and the legacy logical-segment snapshot before commit.
+- Legacy road placement/removal and road-clearing operations rebuild curved topology/index state on staged graph/map copies and are rejected if their combined work exceeds the fixed-tick limit.
+- Zone placement checks both legacy and curved occupancy/frontage. Building creation checks both systems through the geometry-aware lot/registry API.
+- Tile-level clear/remove does not partially delete a curve. Curves are removed by logical `RoadSegmentId`.
+- Curve occupancy is kept in a separate index; curved roads do not write synthetic `TileData.has_road` values or fabricate old orthogonal `RoadEdgeId` values.
 
-B3 now includes a golden 29-profile at-grade compatibility matrix, deterministic bounded candidate-pair planning, exact intersection clustering into multiway junctions, per-segment source-parameter split plans, and self-intersection rejection. Incompatible profile crossings are rejected before a topology plan is returned. The planner is pure and does not mutate RoadGraph; B5 owns the simulation commit path.
+### B6 — Regression and adversarial tests
 
-## B4 delivery record
+Coverage includes coordinate and serde boundaries; deterministic/reversible flattening; arithmetic-overflow and sampling rejection; integer-polyline intersection and source-parameter mapping; endpoint/collinear/near-contact/self-contact handling; complete candidate sets; compatibility matrix and multiway junctions; shared ownership and both delete orders; width/footprint/frontage; fixed-tick placement/removal; incompatible junction rollback; clear-by-tile rejection; building frontage; map/allocator/graph stale-plan rejection; and bounded-work cases.
 
-B4 adds TileSizeMillimeters conversion from finite f32 map scale using exact bit decomposition and ties-to-even rounding; checked profile cross-section decomposition into left/right widths; conservative closed-boundary integer segment/AABB footprint rasterization; a 65,536-candidate cap; and side-based frontage candidates with source parameters and end-cap exclusion. Occupancy is fully unioned across every segment before any frontage is emitted, so junction arms cannot claim frontage on another arm's occupied cells. The current RoadGraph cardinal frontage API is unchanged. The new footprint is a pure derived view and does not mutate map occupancy or zoning; B5 integrates it atomically.
+## Prototype limits and rejection policy
 
-## Remaining P03-T02B work
+These are conservative first-integration limits, not a claim about supported full-city scale:
 
-### B2 — Segment identity and legacy graph adapter
+| Limit | Value |
+|---|---:|
+| Combined logical legacy + curved road segments | 64 |
+| Per-curve flattening depth | 7 |
+| Per-curve maximum emitted polyline points | 129 |
+| Flatness tolerance | 4 quanta |
+| Maximum chord length | 64 quanta |
+| Per-curve footprint candidates tested | 1,024 |
+| Curved occupancy + frontage index tile count | 1,024 |
+| Topology work estimate | 2,048 |
+| Curved/topology-changing command reservation | 4,096 work units |
+| Pending fixed-tick queue | 4,096 commands |
+| Commands processed per fixed tick | 64 |
 
-- Define stable RoadSegmentId independent from RoadEdgeId and ECS entities.
-- Define an authoritative centerline segment record with profile identity and drawn direction.
-- Define how intersections split topology while retaining the logical segment identity and source parameter interval.
-- Add a legacy adapter for existing orthogonal Local/Collector edges and prove current insertion, overlap, cost, removal, frontage, and connectivity fixtures remain unchanged.
-- Keep graph mutation out of this task until the read/write set and ID allocation contract are specified.
+An input exceeding any applicable limit is rejected with a structured outcome before commit. Topology work counts candidate scans, self/pair predicates, index construction, graph reads/copies, curve sampling, footprint rasterization, and changed-index output.
 
-### B3 — Deterministic intersection kernel
+## Explicitly not delivered by P03-T02B
 
-- Implement exact line/line predicates first, then bounded line/curve and curve/curve candidate isolation.
-- Explicitly handle endpoint contacts, tangencies, multiple roots, collinear overlap, coincident curves, and multiway-junction clustering.
-- Reject unresolved or numerically ambiguous geometry before any authoritative mutation.
-- Define stable tie-breaking and parameter remapping when a segment is split more than once.
+- Road ribbon/lane rendering, per-chunk visual cache, and curved previews.
+- Client road tools and touch/mouse interaction modes (Straight, Curved, Freeform, Grid, Parallel, Replace/Upgrade).
+- Profile selection UI and atomic profile replacement/upgrades.
+- Elevation, bridges, tunnels, cut/fill, ramps, roundabouts, cul-de-sacs, and intersection controls.
+- Traffic routing, vehicles, transit simulation, parking behavior, noise, and land-value simulation.
+- Versioned save/load DTOs or road geometry persistence/migration.
+- Continuous exact Bézier/Bezier algebraic root solving. The current deterministic polyline kernel rejects ambiguous near contacts rather than guessing.
 
-### B4 — Occupancy and frontage
+## Follow-up dependencies
 
-- Define the physical road footprint from profile cross-section and centerline geometry in integer units.
-- Specify closed-boundary tile contact, side-of-road classification, junction caps, and deterministic ownership of shared footprint cells.
-- Preserve the existing cardinal side-aligned frontage rules for legacy straight roads through an explicit adapter; do not replace them with a square expansion heuristic without regression evidence.
-- Add positive/negative chunk-boundary and narrow-road/wide-road fixtures.
+1. **P03-T02C — Road mesh and preview:** consume `RoadGeometryNetwork` centerlines, topology edges, and footprints. Do not regenerate authoritative geometry from renderer transforms.
+2. **P03-T02D — Road tools/UI:** add client-side profile selection, previews, snapping, guides, and input state machines. The simulation continues to make the final placement decision.
+3. **P03-T02E — Structures and advanced intersections:** extend the topology/height model for ramps, bridges/tunnels, roundabouts, cul-de-sacs, and controls.
+4. **Phase 7 — Save/load:** define a versioned DTO with geometry quantum, allocator high-water, logical segments, topology ownership/source intervals, profile IDs, and footprint-rebuild rules before persisting cities.
 
-### B5 — Atomic simulation integration
+## Verification record
 
-- Extend queue commands without making them prematurely lossy: inspect the head, reserve a conservative work upper bound, plan, then commit or emit a terminal rejection according to an explicit retry policy.
-- Count candidate enumeration, curve subdivision, index reads/writes, footprint rasterization, graph edits, and event generation in the work budget.
-- Prepare a complete immutable delta and prove all revision/read-set checks before swapping graph/map/budget state.
-- Preserve FIFO order, current command-count/work caps, queue-full behavior, and deterministic event ordering.
-
-### B6 — Regression and migration gate
-
-- Keep legacy straight Local/Collector fixtures byte-for-byte equivalent where applicable, including the existing duplicate/partial-overlap test.
-- Add shared-edge ownership and delete-order tests, intersection/split identity tests, stale-plan tests, coordinate-limit tests, and adversarial complexity tests.
-- Add a documented versioned save DTO only when road geometry persistence is in scope; do not serialize renderer state.
-
-## Exit criteria for P03-T02B as a whole
-
-- Curves are accepted by the authoritative fixed-tick simulation and produce stable logical segments and connected topology.
-- Intersections and overlaps are deterministic, profile-compatible, bounded, and atomic.
-- Removal of one logical segment preserves every shared edge/node still owned by another segment.
-- Occupancy/frontage is profile-aware and preserves legacy straight-road behavior.
-- Existing road regression suites pass unchanged, and new adversarial geometry tests cover precision and work limits.
-- Native, MSRV, workspace tests, WASM, and audit checks pass.
-
-## Next milestone dependencies
-
-P03-T02C (road mesh/preview) must consume the authoritative centerline/topology output, not recalculate geometry from render transforms. P03-T02D (road tools/UI) may prepare client-side requests and previews, but the simulation remains authoritative. P03-T02E (structures/advanced intersections) depends on a stable compatibility matrix and the B3 intersection contract.
+- Base main at branch creation: `2411aa6b7040209626ef2748f1d2f9f011ffe7b4`.
+- PR: [#7 — deterministic fixed-point curve geometry kernel](https://github.com/DoMinhHHung/bekartos-city/pull/7).
+- Local Cargo commands were not run in the editing environment because a Rust toolchain was unavailable there. The authoritative verification record is the GitHub Actions run for the final PR head: formatting, Clippy, native Linux/Windows/macOS checks, declared Rust 1.97.1 MSRV, workspace tests, WASM build, and dependency audit.

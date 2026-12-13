@@ -1,6 +1,6 @@
 # P03-T02 — Road Network v2: Catalog, Curves, Tools, and Intersections
 
-Status: P03-T02A (profile catalog and migration) is complete. P03-T02B-1 (deterministic fixed-point geometry kernel) is delivered; P03-T02B-2 through B6 (segment identity, intersections, footprints, atomic simulation integration, and regression/migration gates) remain open. The full P03-T02 milestone remains in progress until slices A–E and end-to-end acceptance gates are complete.
+Status: P03-T02A and P03-T02B (B1–B6 geometry/topology/footprint/fixed-tick foundation) are implemented on feat/p03-t02b-road-geometry-kernel. P03-T02C (rendering), P03-T02D (client tools/UI), and P03-T02E (structures/advanced intersections) remain open. P03-T02 as a whole is still in progress.
 
 ## Goal
 
@@ -102,15 +102,15 @@ Optional road features must be composable modifiers where possible, not duplicat
    - Add a profile-ID fixed-tick command path while preserving legacy request compatibility; cap processing at 64 commands and 4,096 work units per tick, cap pending commands at 4,096, reject/count queue-full enqueues, and expose queue depth plus last-tick processed count.
    - Add graph, frontage, cost, migration, fixed-tick, and workspace regression tests.
 
-2. **P03-T02B — Curved geometry and road graph**
-   - [x] B1: add quantized geometry values and a deterministic bounded line/quadratic/cubic flattening kernel. See docs/milestones/P03-T02B-road-geometry-kernel.md and ADR-0010. This slice does not mutate the live graph.
-   - [x] B2: add stable logical segment IDs, source-parameter intervals, reciprocal edge ownership, and a legacy orthogonal graph adapter. See ADR-0011.
-   - [ ] B3: add deterministic curve/line intersection isolation, splitting, multiway-junction clustering, and the profile compatibility matrix. The quantized polyline intersection kernel, source-parameter mapping, compatibility matrix, multiway clustering, and pure topology split planner are implemented; authoritative graph splitting remains open.
-   - [ ] B4: add integer profile-width occupancy and frontage footprints, preserving the current side-aligned legacy adapter.
-   - [ ] B5: integrate bounded fixed-tick geometry commands with complete read sets and atomic graph/map/budget commit.
-   - [ ] B6: add adversarial geometry, delete-order/shared-ownership, stale-plan, legacy migration, and coordinate/work-bound regressions.
-   - Keep current all-profile shared-node behavior explicitly provisional until the compatibility gate is implemented.
-
+2. **[x] P03-T02B — Curved geometry and road graph foundation**
+   - [x] B1: fixed-point RoadPoint and deterministic bounded line/quadratic/cubic Bézier flattening. See ADR-0010.
+   - [x] B2: stable logical segment IDs, source-parameter intervals, reciprocal edge ownership, shared-edge deletion semantics, and the legacy orthogonal graph adapter. See ADR-0011.
+   - [x] B3: 29-profile compatibility matrix, complete conservative candidate generation, exact quantized-polyline intersections, source-parameter splitting, multiway-junction clustering, and rejection of non-quantized/overlap/near-ambiguous contacts. The planner emits derived split topology; it deliberately does not mutate the legacy RoadGraph.
+   - [x] B4: integer profile-width occupancy and side-based frontage, with a compatibility boundary for the existing cardinal frontage API. See ADR-0012.
+   - [x] B5: typed curve placement/removal in the bounded fixed-tick queue; staged graph/map/geometry changes; allocator, map-read-set, tile-size, graph-snapshot, and geometry-revision guards; budget debit after successful commit. See ADR-0013.
+   - [x] B6: regression tests for shared ownership/delete order, topology matrix/intersections, footprint/frontage, command lifecycle, rollback, stale plans, coordinate limits, and work bounds.
+   - Prototype hard limits and known precision/storage boundaries are in `docs/milestones/P03-T02B-road-geometry-kernel.md`.
+   
 3. **P03-T02C — Road mesh and preview**
    - Build profile-aware ribbon meshes, lane markings, and chunk-local render cache.
    - Add preview validation and tests for chunk clipping/dirty rebuilds.
