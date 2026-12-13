@@ -3,8 +3,8 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    FrontageZones, MapResource, RoadPoint, RoadPolyline, RoadProfile, RoadProfileId,
-    RoadSegmentId, TileCoord, ZoneKind,
+    FrontageZones, MapResource, RoadPoint, RoadPolyline, RoadProfile, RoadProfileId, RoadSegmentId,
+    TileCoord, ZoneKind,
 };
 
 pub const MAX_ROAD_FOOTPRINT_POINTS: usize = 4_096;
@@ -48,10 +48,7 @@ impl TileSizeMillimeters {
         let (mantissa, exponent) = if exponent_bits == 0 {
             (u128::from(fraction), -149)
         } else {
-            (
-                u128::from((1_u32 << 23) | fraction),
-                exponent_bits - 150,
-            )
+            (u128::from((1_u32 << 23) | fraction), exponent_bits - 150)
         };
         let numerator = mantissa
             .checked_mul(1_000)
@@ -70,8 +67,7 @@ impl TileSizeMillimeters {
                 round_div_ties_even_u128(numerator, 1_u128 << shift)?
             }
         };
-        let value =
-            u64::try_from(millimeters).map_err(|_| RoadFootprintError::InvalidTileSize)?;
+        let value = u64::try_from(millimeters).map_err(|_| RoadFootprintError::InvalidTileSize)?;
         Self::new(value)
     }
 
@@ -344,7 +340,9 @@ impl RoadFootprint {
         &self,
         zone: ZoneKind,
     ) -> impl Iterator<Item = &RoadFootprintFrontage> {
-        self.frontage.iter().filter(move |contact| contact.allows(zone))
+        self.frontage
+            .iter()
+            .filter(move |contact| contact.allows(zone))
     }
 }
 
@@ -446,9 +444,21 @@ fn segment_intersects_expanded_tile(
     let max_x = center_x + expansion;
     let min_y = center_y - expansion;
     let max_y = center_y + expansion;
-    if point_in_rect(i128::from(start.x()), i128::from(start.y()), min_x, max_x, min_y, max_y)
-        || point_in_rect(i128::from(end.x()), i128::from(end.y()), min_x, max_x, min_y, max_y)
-    {
+    if point_in_rect(
+        i128::from(start.x()),
+        i128::from(start.y()),
+        min_x,
+        max_x,
+        min_y,
+        max_y,
+    ) || point_in_rect(
+        i128::from(end.x()),
+        i128::from(end.y()),
+        min_x,
+        max_x,
+        min_y,
+        max_y,
+    ) {
         return true;
     }
 
@@ -461,40 +471,19 @@ fn segment_intersects_expanded_tile(
     let first = (i128::from(start.x()), i128::from(start.y()));
     let second = (i128::from(end.x()), i128::from(end.y()));
     (0..4).any(|index| {
-        segments_intersect_i128(
-            first,
-            second,
-            corners[index],
-            corners[(index + 1) % 4],
-        )
+        segments_intersect_i128(first, second, corners[index], corners[(index + 1) % 4])
     })
 }
 
-fn point_in_rect(
-    x: i128,
-    y: i128,
-    min_x: i128,
-    max_x: i128,
-    min_y: i128,
-    max_y: i128,
-) -> bool {
+fn point_in_rect(x: i128, y: i128, min_x: i128, max_x: i128, min_y: i128, max_y: i128) -> bool {
     (min_x..=max_x).contains(&x) && (min_y..=max_y).contains(&y)
 }
 
-fn orient_i128(
-    first: (i128, i128),
-    second: (i128, i128),
-    third: (i128, i128),
-) -> i128 {
-    (second.0 - first.0) * (third.1 - first.1)
-        - (second.1 - first.1) * (third.0 - first.0)
+fn orient_i128(first: (i128, i128), second: (i128, i128), third: (i128, i128)) -> i128 {
+    (second.0 - first.0) * (third.1 - first.1) - (second.1 - first.1) * (third.0 - first.0)
 }
 
-fn on_segment_i128(
-    point: (i128, i128),
-    start: (i128, i128),
-    end: (i128, i128),
-) -> bool {
+fn on_segment_i128(point: (i128, i128), start: (i128, i128), end: (i128, i128)) -> bool {
     orient_i128(start, end, point) == 0
         && (start.0.min(end.0)..=start.0.max(end.0)).contains(&point.0)
         && (start.1.min(end.1)..=start.1.max(end.1)).contains(&point.1)
@@ -519,10 +508,22 @@ fn segments_intersect_i128(
 
 fn cardinal_neighbors(position: TileCoord) -> [Option<TileCoord>; 4] {
     [
-        position.x.checked_sub(1).map(|x| TileCoord { x, y: position.y }),
-        position.x.checked_add(1).map(|x| TileCoord { x, y: position.y }),
-        position.y.checked_sub(1).map(|y| TileCoord { x: position.x, y }),
-        position.y.checked_add(1).map(|y| TileCoord { x: position.x, y }),
+        position
+            .x
+            .checked_sub(1)
+            .map(|x| TileCoord { x, y: position.y }),
+        position
+            .x
+            .checked_add(1)
+            .map(|x| TileCoord { x, y: position.y }),
+        position
+            .y
+            .checked_sub(1)
+            .map(|y| TileCoord { x: position.x, y }),
+        position
+            .y
+            .checked_add(1)
+            .map(|y| TileCoord { x: position.x, y }),
     ]
 }
 
@@ -547,7 +548,10 @@ fn side_and_source_parameter(
     let py = point_y - i128::from(start.y());
     let length_squared = dx
         .checked_mul(dx)
-        .and_then(|value| dy.checked_mul(dy).and_then(|other| value.checked_add(other)))
+        .and_then(|value| {
+            dy.checked_mul(dy)
+                .and_then(|other| value.checked_add(other))
+        })
         .ok_or(RoadFootprintError::ArithmeticOverflow)?;
     if length_squared == 0 {
         return Err(RoadFootprintError::InvalidCenterline);
@@ -555,7 +559,10 @@ fn side_and_source_parameter(
 
     let projection = px
         .checked_mul(dx)
-        .and_then(|value| py.checked_mul(dy).and_then(|other| value.checked_add(other)))
+        .and_then(|value| {
+            py.checked_mul(dy)
+                .and_then(|other| value.checked_add(other))
+        })
         .ok_or(RoadFootprintError::ArithmeticOverflow)?;
     if projection < 0 || projection > length_squared {
         return Ok(None);
@@ -563,7 +570,10 @@ fn side_and_source_parameter(
 
     let cross = dx
         .checked_mul(py)
-        .and_then(|value| dy.checked_mul(px).and_then(|other| value.checked_sub(other)))
+        .and_then(|value| {
+            dy.checked_mul(px)
+                .and_then(|other| value.checked_sub(other))
+        })
         .ok_or(RoadFootprintError::ArithmeticOverflow)?;
     if cross == 0 {
         return Ok(None);
@@ -608,7 +618,7 @@ fn round_div_ties_even_i128(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{profile_ids, RoadProfileCatalog};
+    use crate::{RoadProfileCatalog, profile_ids};
 
     fn point(x: i64, y: i64) -> RoadPoint {
         RoadPoint::new(x, y).unwrap()
@@ -651,14 +661,45 @@ mod tests {
 
         assert!(footprint.is_occupied(TileCoord { x: 2, y: 0 }));
         assert!(!footprint.is_occupied(TileCoord { x: 2, y: 1 }));
-        assert!(footprint.frontage_for_zone(ZoneKind::Residential).any(|item| {
-            item.position() == TileCoord { x: 2, y: 1 }
-                && item.side() == RoadFootprintSide::Left
-        }));
-        assert!(!footprint.frontage_for_zone(ZoneKind::Residential).any(|item| {
-            item.position() == TileCoord { x: 5, y: 0 }
-                || item.position() == TileCoord { x: -1, y: 0 }
-        }));
+        assert!(
+            footprint
+                .frontage_for_zone(ZoneKind::Residential)
+                .any(|item| {
+                    item.position() == TileCoord { x: 2, y: 1 }
+                        && item.side() == RoadFootprintSide::Left
+                })
+        );
+        assert!(
+            !footprint
+                .frontage_for_zone(ZoneKind::Residential)
+                .any(|item| {
+                    item.position() == TileCoord { x: 5, y: 0 }
+                        || item.position() == TileCoord { x: -1, y: 0 }
+                })
+        );
+    }
+
+    #[test]
+    fn footprint_frontage_never_targets_tiles_occupied_by_another_segment_arm() {
+        let centerline = RoadPolyline::new(vec![
+            point(0, 0),
+            point(2 * 256, 0),
+            point(2 * 256, 2 * 256),
+        ])
+        .unwrap();
+        let footprint = RoadFootprint::build(
+            RoadSegmentId::new(1).unwrap(),
+            profile(crate::profile_ids::SMALL_TWO_LANE_TWO_WAY),
+            &centerline,
+            TileSizeMillimeters::new(16_000).unwrap(),
+        )
+        .unwrap();
+
+        let junction_arm_tile = TileCoord { x: 2, y: 1 };
+        assert!(footprint.is_occupied(junction_arm_tile));
+        assert!(!footprint
+            .frontage_for_zone(ZoneKind::Residential)
+            .any(|contact| contact.position() == junction_arm_tile));
     }
 
     #[test]
@@ -691,14 +732,21 @@ mod tests {
             TileSizeMillimeters::new(16_000).unwrap(),
         )
         .unwrap();
-        assert!(footprint.frontage_for_zone(ZoneKind::Residential).next().is_none());
+        assert!(
+            footprint
+                .frontage_for_zone(ZoneKind::Residential)
+                .next()
+                .is_none()
+        );
     }
 
     #[test]
     fn footprint_handles_negative_coordinates_and_chunk_boundaries() {
-        let centerline =
-            RoadPolyline::new(vec![point(-17 * 256, -16 * 256), point(17 * 256, -16 * 256)])
-                .unwrap();
+        let centerline = RoadPolyline::new(vec![
+            point(-17 * 256, -16 * 256),
+            point(17 * 256, -16 * 256),
+        ])
+        .unwrap();
         let footprint = RoadFootprint::build(
             RoadSegmentId::new(1).unwrap(),
             profile(crate::profile_ids::SMALL_TWO_LANE_TWO_WAY),
@@ -708,9 +756,11 @@ mod tests {
         .unwrap();
         assert!(footprint.is_occupied(TileCoord { x: -16, y: -16 }));
         assert!(footprint.is_occupied(TileCoord { x: 16, y: -16 }));
-        assert!(footprint
-            .frontage_for_zone(ZoneKind::Residential)
-            .any(|item| item.position() == TileCoord { x: 0, y: -15 }));
+        assert!(
+            footprint
+                .frontage_for_zone(ZoneKind::Residential)
+                .any(|item| item.position() == TileCoord { x: 0, y: -15 })
+        );
     }
 
     #[test]
