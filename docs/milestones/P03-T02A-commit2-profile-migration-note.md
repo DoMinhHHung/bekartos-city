@@ -9,7 +9,7 @@ Status: implementation on feat/p03-t02a-profile-migration; merge target is feat/
 - RoadNode stores topology/connectivity only; intersections can join edges with different profiles.
 - Legacy RoadType maps Local to profile ID 6 and Collector to profile ID 8.
 - Legacy RoadSegmentRequested remains supported. New callers use RoadProfileSegmentRequested and the fixed-tick enqueue_road_profile_segment path.
-- Validation, construction cost, and zone-specific frontage eligibility are read from RoadProfileCatalog. Residential requires a frontage-granting profile; Commercial additionally requires delivery or private-vehicle access; Industrial additionally requires both delivery and service access. Frontage is counted only on the side-aligned road edge; end caps do not grant frontage.
+- Validation and construction cost are read from RoadProfileCatalog. Each profile has an explicit `FrontageZones` set independent of transport flags: dirt/gravel and Small+ local roads allow Residential/Commercial/Industrial; alleys and pedestrian paths allow Residential; pedestrian streets allow Residential/Commercial; Highway, Bus-Service-Only, and Tram-Only allow no zoning frontage. Industrial frontage is valid only when both delivery and service access are enabled. The legacy `grants_zoning_frontage` flag must equal whether the explicit set is non-empty. Frontage is counted only on the side-aligned road edge; end caps do not grant frontage.
 - Profile conflicts, implicit direction reversals on one-way/asymmetric lanes or left/right cross-sections, and unknown IDs are rejected before graph, map, or budget mutation. Profile IDs reject reserved zero when deserialized; RoadProfile itself is static catalog data and is not a save payload.
 - The catalog contains 29 built-ins, including parking-road, bike-lane, tree-verge, and grass-verge presets.
 
@@ -36,10 +36,10 @@ RoadGraph is an in-memory Bevy resource and is not serialized. No on-disk graph 
 - Highway edges do not grant zoning frontage.
 - Different-profile reuse of an occupied edge and unknown profile IDs are rejected atomically.
 - Fixed-tick profile requests debit the selected profile cost; insufficient funds leave graph, map, and budget unchanged.
-- The fixed-tick queue applies at most 64 FIFO commands per tick and exposes `command_queue_depth` plus `commands_processed_last_tick`.
-- Catalog IDs and names are pinned by a golden test; IDs are sorted for binary lookup and static catalog validation is cached once.
-- Symmetric placement has direction-independent graph equality; edge accessors reject non-endpoint queries.
-- An ignored manual microbenchmark measures frontage checks for 10,000 lots against a 2,000-edge graph without imposing flaky wall-clock thresholds. Run with `cargo test -p game-shared benchmark_frontage_for_10000_lots_against_2000_edges -- --ignored --nocapture`.
+- The fixed-tick queue applies at most 64 FIFO commands and 4,096 work units per tick; road work is the inclusive Manhattan path length. The first queued command is still consumed even when its computed work exceeds the budget to avoid indefinite head-of-line starvation. This is currently a defensive path: valid road segments are capped at 1,024 Manhattan steps (1,025 work units), and other commands cost one; an overlong road request is consumed but rejected by geometry validation. At most 4,096 commands may be pending; queue-full attempts are rejected and counted. Metrics expose `command_queue_depth`, `commands_processed_last_tick` (the most recent FixedUpdate tick, not frame count), and cumulative `commands_rejected_queue_full`.
+- Catalog IDs/names and the 29-profile by 3-zone frontage policy are pinned by golden tests; IDs are sorted for binary lookup and static catalog validation is cached once.
+- Symmetric placement has direction-independent graph equality; edge accessors reject malformed endpoints; stale directional plans are revalidated and rejected without changing graph or map.
+- An ignored manual microbenchmark is available for frontage checks over 10,000 lots against a 2,000-edge graph without a flaky wall-clock threshold. It is compiled but not run by standard CI; no baseline timing is recorded yet. Run with `cargo test -p game-shared benchmark_frontage_for_10000_lots_against_2000_edges -- --ignored --nocapture`.
 - RoadNode no longer exposes the legacy public `road_type` field; callers should use edge profile IDs. The Local/Collector request adapter remains available.
 
 ## Deferred behavior and reserved metadata

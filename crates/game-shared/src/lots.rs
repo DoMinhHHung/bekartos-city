@@ -33,8 +33,9 @@ impl LotId {
         Ok(tile.zone)
     }
 
+    #[deprecated(note = "use has_road_frontage_for with the requested zone")]
     pub fn has_road_frontage(self, roads: &RoadGraph) -> bool {
-        roads.has_road_frontage(self.0)
+        roads.has_road_frontage_for(self.0, ZoneKind::Residential)
     }
 
     pub fn has_road_frontage_for(self, roads: &RoadGraph, zone: ZoneKind) -> bool {
@@ -76,7 +77,9 @@ mod tests {
         let plan = roads
             .plan_segment(map, start, end, RoadType::Local)
             .expect("road should validate");
-        roads.apply_segment(map, plan);
+        roads
+            .apply_segment(map, plan)
+            .expect("validated road plan should apply");
     }
 
     #[test]
@@ -195,7 +198,10 @@ mod tests {
             let mut map = map_with_zone(10, 10, lot_tile, ZoneKind::Residential);
             let mut roads = RoadGraph::default();
             add_road(&mut map, &mut roads, diagonal, diagonal_neighbor(diagonal));
-            assert!(!lot.has_road_frontage(&roads), "diagonal {diagonal:?}");
+            assert!(
+                !lot.has_road_frontage_for(&roads, ZoneKind::Residential),
+                "diagonal {diagonal:?}"
+            );
             assert_eq!(
                 lot.developable_zone(&map, &roads),
                 Err(LotError::NoRoadFrontage)
@@ -206,7 +212,10 @@ mod tests {
             let mut map = map_with_zone(10, 10, lot_tile, ZoneKind::Residential);
             let mut roads = RoadGraph::default();
             add_road(&mut map, &mut roads, cardinal, cardinal_extension(cardinal));
-            assert!(lot.has_road_frontage(&roads), "cardinal {cardinal:?}");
+            assert!(
+                lot.has_road_frontage_for(&roads, ZoneKind::Residential),
+                "cardinal {cardinal:?}"
+            );
             assert_eq!(
                 lot.developable_zone(&map, &roads),
                 Ok(ZoneKind::Residential)

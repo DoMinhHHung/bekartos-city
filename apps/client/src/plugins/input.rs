@@ -65,6 +65,28 @@ pub struct PendingDemolitionDialog {
 #[derive(Resource, Default)]
 struct RoadDragStart(Option<TileCoord>);
 
+const COMMAND_QUEUE_FULL_FEEDBACK_SECONDS: f32 = 3.0;
+
+#[derive(Resource, Default)]
+struct QueueFullFeedback {
+    remaining_seconds: f32,
+    visible: bool,
+}
+
+impl QueueFullFeedback {
+    fn record_enqueue_result(&mut self, accepted: bool) {
+        if !accepted {
+            self.remaining_seconds = COMMAND_QUEUE_FULL_FEEDBACK_SECONDS;
+        }
+    }
+
+    fn tick(&mut self, delta_seconds: f32) -> bool {
+        self.remaining_seconds = (self.remaining_seconds - delta_seconds.max(0.0)).max(0.0);
+        self.visible = self.remaining_seconds > 0.0;
+        self.visible
+    }
+}
+
 #[derive(Resource, Default)]
 struct WorldInputGate {
     suppress_world_actions: bool,
@@ -92,6 +114,12 @@ struct PlacementPreviewVisual;
 
 #[derive(Component)]
 struct DemolitionModalRoot;
+
+#[derive(Component)]
+struct QueueFullFeedbackRoot;
+
+#[derive(Component)]
+struct QueueFullFeedbackText;
 
 #[derive(SystemParam)]
 struct RoadPreviewResources<'w> {
@@ -136,14 +164,20 @@ pub fn apply_tool_key_action(
     }
 }
 
-fn enqueue_selected_tool(queue: &mut CommandQueue, tool: BuildTool, position: TileCoord) {
-    if let Some(kind) = tool.command_kind() {
-        queue.enqueue_build(BuildRequested { position, kind });
+fn enqueue_selected_tool(
+    queue: &mut CommandQueue,
+    feedback: &mut QueueFullFeedback,
+    tool: BuildTool,
+    position: TileCoord,
+) {
+    let accepted = if let Some(kind) = tool.command_kind() {
+        queue.enqueue_build(BuildRequested { position, kind })
     } else {
         queue.enqueue_create_building(CreateBuildingRequested {
             lot: LotId::from_tile(position),
-        });
-    }
+        })
+    };
+    feedback.record_enqueue_result(accepted);
 }
 
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -159,7 +193,15 @@ impl Plugin for InputPlugin {
             .init_resource::<WorldInputGate>()
             .init_resource::<CameraZoomFrameSuppression>()
             .init_resource::<ModalChunkProtection>()
-            .add_systems(Startup, (spawn_road_preview, spawn_placement_preview))
+            .init_resource::<QueueFullFeedback>()
+            .add_systems(
+                Startup,
+                (
+                    spawn_road_preview,
+                    spawn_placement_preview,
+                    spawn_queue_full_feedback,
+                ),
+            )
             .add_systems(
                 Update,
                 (
@@ -174,6 +216,7 @@ impl Plugin for InputPlugin {
                     send_touch_build_requests,
                     update_road_preview,
                     update_placement_preview,
+                    update_queue_full_feedback,
                 )
                     .chain()
                     .in_set(InputUpdateSet)
@@ -219,6 +262,65 @@ fn spawn_placement_preview(
         Visibility::Hidden,
         PlacementPreviewVisual,
     ));
+}
+
+fn spawn_queue_full_feedback(mut commands: Commands) {
+    commands
+        .spawn((
+            QueueFullFeedbackRoot,
+            Node {
+                position_type: PositionType::Absolute,
+                top: Val::Px(24.0),
+                left: Val::Percent(50.0),
+                margin: UiRect::left(Val::Px(-210.0)),
+                width: Val::Px(420.0),
+                padding: UiRect::all(Val::Px(12.0)),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                display: Display::None,
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.58, 0.08, 0.06, 0.96)),
+            BorderColor::all(Color::srgb(0.92, 0.32, 0.25)),
+        ))
+        .with_children(|root| {
+            root.spawn((
+                QueueFullFeedbackText,
+                Text::new(""),
+                TextFont {
+                    font_size: FontSize::Px(15.0),
+                    ..default()
+                },
+                TextColor(Color::WHITE),
+            ));
+        });
+}
+
+fn update_queue_full_feedback(
+    time: Res<Time>,
+    mut feedback: ResMut<QueueFullFeedback>,
+    mut roots: Query<&mut Node, With<QueueFullFeedbackRoot>>,
+    mut labels: Query<&mut Text, With<QueueFullFeedbackText>>,
+) {
+    let was_visible = feedback.visible;
+    let is_visible = feedback.tick(time.delta_secs());
+    if was_visible == is_visible {
+        return;
+    }
+    for mut node in &mut roots {
+        node.display = if is_visible {
+            Display::Flex
+        } else {
+            Display::None
+        };
+    }
+    for mut label in &mut labels {
+        *label = if is_visible {
+            Text::new("Command queue is full. Wait for pending actions, then retry.")
+        } else {
+            Text::new("")
+        };
+    }
 }
 
 fn reset_world_input_gate(
@@ -368,6 +470,7 @@ fn handle_remove_mode_click(
     gate: Res<WorldInputGate>,
     mut dialog: ResMut<PendingDemolitionDialog>,
     mut queue: ResMut<CommandQueue>,
+    mut feedback: ResMut<QueueFullFeedback>,
 ) {
     if gate.suppress_world_actions || !remove_state.active || dialog.pending.is_some() {
         return;
@@ -395,10 +498,11 @@ fn handle_remove_mode_click(
 
     match target {
         RemoveTarget::Road(position) | RemoveTarget::Zone(position) => {
-            queue.enqueue_build(BuildRequested {
+            let accepted = queue.enqueue_build(BuildRequested {
                 position,
                 kind: BuildKind::Remove,
             });
+            feedback.record_enqueue_result(accepted);
         }
         RemoveTarget::Building(id) => {
             let Some(entry) = buildings.get(id).copied() else {
@@ -406,10 +510,11 @@ fn handle_remove_mode_click(
             };
             match entry.removal_policy {
                 RemovalPolicy::Immediate => {
-                    queue.enqueue_demolish_building(DemolishBuildingRequested {
+                    let accepted = queue.enqueue_demolish_building(DemolishBuildingRequested {
                         id,
                         approval: DemolitionApproval::NotRequired,
                     });
+                    feedback.record_enqueue_result(accepted);
                 }
                 RemovalPolicy::RequireConfirmation => {
                     dialog.pending = Some(PendingDemolition {
@@ -541,6 +646,7 @@ fn confirm_demolition(
     mut gate: ResMut<WorldInputGate>,
     buildings: Res<ClientBuildingIndex>,
     mut queue: ResMut<CommandQueue>,
+    mut feedback: ResMut<QueueFullFeedback>,
 ) {
     gate.suppress_next_world_action();
     let Some(pending) = dialog.pending else {
@@ -550,10 +656,11 @@ fn confirm_demolition(
         .get(pending.id)
         .is_some_and(|entry| entry.lot == pending.lot)
     {
-        queue.enqueue_demolish_building(DemolishBuildingRequested {
+        let accepted = queue.enqueue_demolish_building(DemolishBuildingRequested {
             id: pending.id,
             approval: DemolitionApproval::Confirmed,
         });
+        feedback.record_enqueue_result(accepted);
     }
     dialog.pending = None;
 }
@@ -578,6 +685,7 @@ fn send_mouse_build_requests(
     dialog: Res<PendingDemolitionDialog>,
     map: Res<MapResource>,
     mut queue: ResMut<CommandQueue>,
+    mut feedback: ResMut<QueueFullFeedback>,
     gate: Res<WorldInputGate>,
 ) {
     if gate.suppress_world_actions {
@@ -601,7 +709,7 @@ fn send_mouse_build_requests(
         return;
     };
 
-    enqueue_selected_tool(&mut queue, selected_tool.0, position);
+    enqueue_selected_tool(&mut queue, &mut feedback, selected_tool.0, position);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -659,6 +767,7 @@ fn finish_mouse_road_drag(
     mut drag_start: ResMut<RoadDragStart>,
     mut cache: ResMut<ChunkRenderCache>,
     mut queue: ResMut<CommandQueue>,
+    mut feedback: ResMut<QueueFullFeedback>,
     gate: Res<WorldInputGate>,
 ) {
     if gate.suppress_world_actions {
@@ -684,11 +793,12 @@ fn finish_mouse_road_drag(
         .cursor_position()
         .and_then(|cursor| screen_to_tile_3d(camera_ref, &camera_transform, cursor, &map))
     {
-        queue.enqueue_road_segment(RoadSegmentRequested {
+        let accepted = queue.enqueue_road_segment(RoadSegmentRequested {
             start,
             end,
             road_type: RoadType::Local,
         });
+        feedback.record_enqueue_result(accepted);
     }
 }
 
@@ -704,6 +814,7 @@ fn send_touch_build_requests(
     mut drag_start: ResMut<RoadDragStart>,
     mut cache: ResMut<ChunkRenderCache>,
     mut queue: ResMut<CommandQueue>,
+    mut feedback: ResMut<QueueFullFeedback>,
     gate: Res<WorldInputGate>,
 ) {
     if gate.suppress_world_actions {
@@ -739,11 +850,12 @@ fn send_touch_build_requests(
                 if let Some(chunk) = map.chunk_of(start) {
                     cache.road_drag_protected.remove(&chunk);
                 }
-                queue.enqueue_road_segment(RoadSegmentRequested {
+                let accepted = queue.enqueue_road_segment(RoadSegmentRequested {
                     start,
                     end: position,
                     road_type: RoadType::Local,
                 });
+                feedback.record_enqueue_result(accepted);
             } else {
                 drag_start.0 = Some(position);
                 if let Some(chunk) = map.chunk_of(position) {
@@ -751,7 +863,7 @@ fn send_touch_build_requests(
                 }
             }
         } else {
-            enqueue_selected_tool(&mut queue, selected_tool.0, position);
+            enqueue_selected_tool(&mut queue, &mut feedback, selected_tool.0, position);
         }
     }
 }
@@ -949,6 +1061,20 @@ fn update_placement_preview(
 mod tests {
     use super::*;
     use game_shared::TileData;
+
+    #[test]
+    fn queue_full_feedback_appears_on_rejection_and_expires() {
+        let mut feedback = QueueFullFeedback::default();
+        assert!(!feedback.tick(0.1));
+
+        feedback.record_enqueue_result(false);
+        assert!(feedback.tick(0.0));
+        assert!(feedback.tick(COMMAND_QUEUE_FULL_FEEDBACK_SECONDS - 0.1));
+        assert!(!feedback.tick(0.2));
+
+        feedback.record_enqueue_result(true);
+        assert!(!feedback.tick(0.1));
+    }
 
     #[test]
     fn dialog_activation_suppresses_only_the_world_input_frame_that_closes_it() {

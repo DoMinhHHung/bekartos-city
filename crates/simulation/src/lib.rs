@@ -19,11 +19,16 @@ use game_shared::{
 };
 
 pub const MAX_COMMANDS_PER_TICK: usize = 64;
+pub const MAX_COMMAND_WORK_UNITS_PER_TICK: usize = 4_096;
+pub const MAX_PENDING_COMMANDS: usize = 4_096;
 
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CommandQueueMetrics {
     pub command_queue_depth: usize,
+    /// Number processed by the most recent FixedUpdate; this is a tick snapshot, not a frame counter.
     pub commands_processed_last_tick: usize,
+    /// Cumulative number of enqueue attempts rejected because the pending queue was full.
+    pub commands_rejected_queue_full: usize,
 }
 
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -50,35 +55,42 @@ pub enum SimulationCommand {
 #[derive(Resource, Debug, Default)]
 pub struct CommandQueue {
     pending: VecDeque<SimulationCommand>,
+    commands_rejected_queue_full: usize,
 }
 
 impl CommandQueue {
-    pub fn enqueue(&mut self, command: SimulationCommand) {
+    /// Returns false when the bounded pending queue is full.
+    pub fn enqueue(&mut self, command: SimulationCommand) -> bool {
+        if self.pending.len() >= MAX_PENDING_COMMANDS {
+            self.commands_rejected_queue_full = self.commands_rejected_queue_full.saturating_add(1);
+            return false;
+        }
         self.pending.push_back(command);
+        true
     }
 
-    pub fn enqueue_road_segment(&mut self, request: RoadSegmentRequested) {
-        self.enqueue(SimulationCommand::RoadSegment(request));
+    pub fn enqueue_road_segment(&mut self, request: RoadSegmentRequested) -> bool {
+        self.enqueue(SimulationCommand::RoadSegment(request))
     }
 
-    pub fn enqueue_road_profile_segment(&mut self, request: RoadProfileSegmentRequested) {
-        self.enqueue(SimulationCommand::RoadProfileSegment(request));
+    pub fn enqueue_road_profile_segment(&mut self, request: RoadProfileSegmentRequested) -> bool {
+        self.enqueue(SimulationCommand::RoadProfileSegment(request))
     }
 
-    pub fn enqueue_road_removal(&mut self, request: RoadSegmentRemovalRequested) {
-        self.enqueue(SimulationCommand::RoadRemoval(request));
+    pub fn enqueue_road_removal(&mut self, request: RoadSegmentRemovalRequested) -> bool {
+        self.enqueue(SimulationCommand::RoadRemoval(request))
     }
 
-    pub fn enqueue_build(&mut self, request: BuildRequested) {
-        self.enqueue(SimulationCommand::Build(request));
+    pub fn enqueue_build(&mut self, request: BuildRequested) -> bool {
+        self.enqueue(SimulationCommand::Build(request))
     }
 
-    pub fn enqueue_create_building(&mut self, request: CreateBuildingRequested) {
-        self.enqueue(SimulationCommand::CreateBuilding(request));
+    pub fn enqueue_create_building(&mut self, request: CreateBuildingRequested) -> bool {
+        self.enqueue(SimulationCommand::CreateBuilding(request))
     }
 
-    pub fn enqueue_demolish_building(&mut self, request: DemolishBuildingRequested) {
-        self.enqueue(SimulationCommand::DemolishBuilding(request));
+    pub fn enqueue_demolish_building(&mut self, request: DemolishBuildingRequested) -> bool {
+        self.enqueue(SimulationCommand::DemolishBuilding(request))
     }
 
     pub fn len(&self) -> usize {
@@ -188,6 +200,30 @@ fn publish_building_snapshot(
     }
 }
 
+fn road_command_work_units(start: TileCoord, end: TileCoord) -> usize {
+    let units = u64::from(start.x.abs_diff(end.x))
+        .saturating_add(u64::from(start.y.abs_diff(end.y)))
+        .saturating_add(1);
+    usize::try_from(units).unwrap_or(usize::MAX)
+}
+
+fn command_work_units(command: &SimulationCommand) -> usize {
+    match command {
+        SimulationCommand::RoadSegment(request) => {
+            road_command_work_units(request.start, request.end)
+        }
+        SimulationCommand::RoadProfileSegment(request) => {
+            road_command_work_units(request.start, request.end)
+        }
+        SimulationCommand::RoadRemoval(request) => {
+            road_command_work_units(request.start, request.end)
+        }
+        SimulationCommand::Build(_)
+        | SimulationCommand::CreateBuilding(_)
+        | SimulationCommand::DemolishBuilding(_) => 1,
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn process_command_queue(
     mut queue: ResMut<CommandQueue>,
@@ -201,13 +237,23 @@ fn process_command_queue(
     mut building_changes: MessageWriter<BuildingChanged>,
     mut outcomes: MessageWriter<BuildOutcome>,
 ) {
-    let batch_len = queue.len().min(MAX_COMMANDS_PER_TICK);
     let mut processed_commands = 0;
-    for _ in 0..batch_len {
+    let mut used_work_units = 0;
+    while processed_commands < MAX_COMMANDS_PER_TICK {
+        let Some(next_command) = queue.pending.front().copied() else {
+            break;
+        };
+        let command_units = command_work_units(&next_command);
+        if processed_commands > 0
+            && command_units > MAX_COMMAND_WORK_UNITS_PER_TICK.saturating_sub(used_work_units)
+        {
+            break;
+        }
         let Some(command) = queue.pop_front() else {
             break;
         };
         processed_commands += 1;
+        used_work_units = used_work_units.saturating_add(command_units);
         match command {
             SimulationCommand::RoadSegment(request) => {
                 apply_one_road_segment(
@@ -274,6 +320,7 @@ fn process_command_queue(
     }
     queue_metrics.command_queue_depth = queue.len();
     queue_metrics.commands_processed_last_tick = processed_commands;
+    queue_metrics.commands_rejected_queue_full = queue.commands_rejected_queue_full;
 }
 
 fn apply_one_road_segment(
@@ -655,7 +702,9 @@ pub(crate) fn apply_road_profile_segment(
     if budget.available_minor_units < cost {
         return Err(BuildRejectionReason::InsufficientFunds);
     }
-    let changes = roads.apply_segment(map, plan);
+    let changes = roads
+        .apply_segment(map, plan)
+        .map_err(BuildRejectionReason::RoadGraph)?;
     budget.available_minor_units -= cost;
     Ok((changes, cost))
 }
@@ -678,7 +727,9 @@ pub(crate) fn apply_build_request(
             if before.has_road {
                 return Err(BuildRejectionReason::OccupiedByRoad);
             }
-            if kind != Default::default() && !roads.has_road_frontage(request.position) {
+            if kind != game_shared::ZoneKind::None
+                && !roads.has_road_frontage_for(request.position, kind)
+            {
                 return Err(BuildRejectionReason::NoRoadAccess);
             }
             let density = if kind == game_shared::ZoneKind::None {
