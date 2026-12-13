@@ -22,10 +22,8 @@ pub struct RoadPoint {
 impl RoadPoint {
     pub const fn from_tile_center(tile: TileCoord) -> Self {
         Self {
-            x: tile.x as i64 * ROAD_GEOMETRY_QUANTA_PER_TILE
-                + ROAD_GEOMETRY_QUANTA_PER_TILE / 2,
-            y: tile.y as i64 * ROAD_GEOMETRY_QUANTA_PER_TILE
-                + ROAD_GEOMETRY_QUANTA_PER_TILE / 2,
+            x: tile.x as i64 * ROAD_GEOMETRY_QUANTA_PER_TILE + ROAD_GEOMETRY_QUANTA_PER_TILE / 2,
+            y: tile.y as i64 * ROAD_GEOMETRY_QUANTA_PER_TILE + ROAD_GEOMETRY_QUANTA_PER_TILE / 2,
         }
     }
 
@@ -53,10 +51,7 @@ pub struct CubicBezier {
 }
 
 impl CubicBezier {
-    pub fn sample(
-        self,
-        options: CurveSamplingOptions,
-    ) -> Result<SampledCurve, CurveSamplingError> {
+    pub fn sample(self, options: CurveSamplingOptions) -> Result<SampledCurve, CurveSamplingError> {
         options.validate()?;
         for point in [self.start, self.control1, self.control2, self.end] {
             if !point.is_within_supported_range() {
@@ -184,9 +179,7 @@ impl fmt::Display for CurveSamplingError {
             Self::SubdivisionLimitExceeded => {
                 "curve could not meet the sampling bounds within the depth limit"
             }
-            Self::SampleLimitExceeded => {
-                "curve requires more samples than the configured limit"
-            }
+            Self::SampleLimitExceeded => "curve requires more samples than the configured limit",
             Self::ArithmeticOverflow => "curve sampling arithmetic overflowed",
         };
         formatter.write_str(message)
@@ -249,8 +242,12 @@ fn is_flat_enough(
     let dy_abs = dy.abs();
     let major_axis = dx_abs.max(dy_abs);
 
-    let dx_squared = dx.checked_mul(dx).ok_or(CurveSamplingError::ArithmeticOverflow)?;
-    let dy_squared = dy.checked_mul(dy).ok_or(CurveSamplingError::ArithmeticOverflow)?;
+    let dx_squared = dx
+        .checked_mul(dx)
+        .ok_or(CurveSamplingError::ArithmeticOverflow)?;
+    let dy_squared = dy
+        .checked_mul(dy)
+        .ok_or(CurveSamplingError::ArithmeticOverflow)?;
     let chord_squared = dx_squared
         .checked_add(dy_squared)
         .ok_or(CurveSamplingError::ArithmeticOverflow)?;
@@ -261,13 +258,11 @@ fn is_flat_enough(
 
     if chord_squared == 0 {
         let tolerance = i128::from(options.max_deviation_quanta);
-        return Ok([curve.control1, curve.control2]
-            .into_iter()
-            .all(|point| {
-                let offset_x = (i128::from(point.x) - i128::from(curve.start.x)).abs();
-                let offset_y = (i128::from(point.y) - i128::from(curve.start.y)).abs();
-                offset_x + offset_y <= tolerance
-            }));
+        return Ok([curve.control1, curve.control2].into_iter().all(|point| {
+            let offset_x = (i128::from(point.x) - i128::from(curve.start.x)).abs();
+            let offset_y = (i128::from(point.y) - i128::from(curve.start.y)).abs();
+            offset_x + offset_y <= tolerance
+        }));
     }
 
     let tolerance = i128::from(options.max_deviation_quanta);
@@ -384,14 +379,13 @@ mod tests {
             first.samples.last().expect("last").parameter,
             ROAD_GEOMETRY_PARAMETER_ONE
         );
-        assert!(first
-            .samples
-            .windows(2)
-            .all(|pair| pair[0].parameter < pair[1].parameter));
         assert!(
-            first.max_deviation_quanta
-                >= CurveSamplingOptions::default().max_deviation_quanta
+            first
+                .samples
+                .windows(2)
+                .all(|pair| pair[0].parameter < pair[1].parameter)
         );
+        assert!(first.max_deviation_quanta >= CurveSamplingOptions::default().max_deviation_quanta);
     }
 
     #[test]
@@ -423,7 +417,9 @@ mod tests {
             control2: point(128, 0),
             end: point(0, 0),
         };
-        let result = curve.sample(CurveSamplingOptions::default()).expect("closed curve");
+        let result = curve
+            .sample(CurveSamplingOptions::default())
+            .expect("closed curve");
         assert!(result.samples.len() > 2);
         assert_eq!(result.samples.first().expect("first").point, curve.start);
         assert_eq!(result.samples.last().expect("last").point, curve.end);
