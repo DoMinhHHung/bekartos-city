@@ -492,7 +492,10 @@ fn apply_one_road_removal(
         .map_err(BuildRejectionReason::RoadGraph)
         .and_then(|tile_changes| {
             let staged_geometry = geometry
-                .prepare_topology_refresh(&staged_roads, road_command_work_units(request.start, request.end))
+                .prepare_topology_refresh(
+                    &staged_roads,
+                    road_command_work_units(request.start, request.end),
+                )
                 .map_err(BuildRejectionReason::RoadGeometry)?;
             Ok((tile_changes, staged_geometry))
         });
