@@ -1,6 +1,6 @@
 # P03-T02 — Road Network v2: Catalog, Curves, Tools, and Intersections
 
-Status: P03-T02A (profile catalog and migration) is complete on `main`. The P03-T02B geometry-kernel candidate is pushed on `feat/p03-t02b-quantized-curve-geometry` and is awaiting CI plus independent review. P03-T02 as a whole remains in progress.
+Status: P03-T02A (profile catalog and migration) is complete on `main`. The P03-T02B geometry-kernel candidate is pushed on `feat/p03-t02b-quantized-curve-geometry`; GitHub Actions CI run 350 passed on `fc03c7d423f862581672c5c25b5512ca8feb262e`. Independent review is pending. P03-T02 as a whole remains in progress.
 
 ## Goal
 
