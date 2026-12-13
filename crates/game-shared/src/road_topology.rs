@@ -1,6 +1,6 @@
 
-use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{
     RoadClass, RoadGeometryError, RoadPoint, RoadPolyline, RoadProfileCatalog, RoadProfileId,
