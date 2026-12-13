@@ -80,7 +80,7 @@ The current road graph is intentionally a basic orthogonal Local/Collector proto
 - [x] Add a data-driven Small/Medium/Large/Highway profile catalog with surface, lane count, one-way/asymmetric direction, access rules, zoning policy, composable road features, and stable IDs. P03-T02A integrates profiles into authoritative road edges, direction-aware cross-sections, cached catalog validation, bounded fixed-tick placement, and an ignored 10,000-lot/2,000-edge frontage microbenchmark; geometry/rendering remain later slices.
 - [x] Represent pedestrian paths/streets, bus-only/service roads, bus lanes, tram tracks, bike lanes, parking, sidewalks, medians, verges, and sound barriers in validated profile metadata and built-in presets; client selection and presentation remain later work.
 - [x] Add the first P03-T02B geometry foundation: quantized RoadPoint, validated line/quadratic/cubic curve values, deterministic bounded Bézier flattening, and ADR-0010. This is a standalone kernel only; it does not yet alter or drive the live road graph.
-- [ ] Replace axis-aligned tile-only road paths with stable logical segment IDs and quantized centerline geometry (P03-T02B-2).
+- [x] Add logical RoadSegmentId records, deterministic source-parameter ranges, reciprocal topology-edge ownership, and a legacy orthogonal graph adapter (P03-T02B-2).
 - [ ] Implement deterministic intersection splitting, profile-compatible junctions, and stable source-parameter remapping (P03-T02B-3).
 - [ ] Derive profile-aware occupancy/frontage footprints while preserving the current legacy cardinal frontage contract (P03-T02B-4).
 - [ ] Integrate geometry with bounded fixed-tick commands and atomic graph/map/budget commits (P03-T02B-5).

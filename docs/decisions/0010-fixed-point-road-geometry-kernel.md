@@ -50,7 +50,7 @@ Floating-point render transforms are unsuitable as authoritative geometry. A geo
 
 ## Required follow-up gates
 
-1. Define logical segment identity separately from topology edge identity and preserve identity across intersection splits.
+1. [x] Define logical segment identity separately from topology edge identity, reciprocal edge ownership, and source intervals. See ADR-0011. Identity across actual intersection splitting remains a B3 requirement.
 2. Define how legacy tile-edge roads map into the new segment model without changing existing straight placement/removal behavior or costs.
 3. Specify and test deterministic curve/curve, curve/line, endpoint, tangency, overlap, and multiway-junction handling before graph mutation.
 4. Define conservative geometry bounds and bounded candidate enumeration for spatial indexing.

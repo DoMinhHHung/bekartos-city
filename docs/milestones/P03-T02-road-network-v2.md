@@ -104,7 +104,7 @@ Optional road features must be composable modifiers where possible, not duplicat
 
 2. **P03-T02B — Curved geometry and road graph**
    - [x] B1: add quantized geometry values and a deterministic bounded line/quadratic/cubic flattening kernel. See docs/milestones/P03-T02B-road-geometry-kernel.md and ADR-0010. This slice does not mutate the live graph.
-   - [ ] B2: add stable logical segment IDs, source-parameter intervals, and a legacy orthogonal graph adapter.
+   - [x] B2: add stable logical segment IDs, source-parameter intervals, reciprocal edge ownership, and a legacy orthogonal graph adapter. See ADR-0011.
    - [ ] B3: add deterministic curve/line intersection isolation, splitting, multiway-junction clustering, and the profile compatibility matrix.
    - [ ] B4: add integer profile-width occupancy and frontage footprints, preserving the current side-aligned legacy adapter.
    - [ ] B5: integrate bounded fixed-tick geometry commands with complete read sets and atomic graph/map/budget commit.

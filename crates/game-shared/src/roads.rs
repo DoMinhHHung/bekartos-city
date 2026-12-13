@@ -160,10 +160,80 @@ enum RoadAxis {
     Vertical,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct RoadSegmentId(u64);
+
+impl RoadSegmentId {
+    pub const fn value(self) -> u64 {
+        self.0
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RoadSegmentSourceRange {
+    start: u32,
+    end: u32,
+}
+
+impl RoadSegmentSourceRange {
+    pub const fn start(self) -> u32 {
+        self.start
+    }
+
+    pub const fn end(self) -> u32 {
+        self.end
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RoadSegmentPart {
+    edge_id: RoadEdgeId,
+    source_range: RoadSegmentSourceRange,
+}
+
+impl RoadSegmentPart {
+    pub const fn edge_id(&self) -> RoadEdgeId {
+        self.edge_id
+    }
+
+    pub const fn source_range(&self) -> RoadSegmentSourceRange {
+        self.source_range
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RoadSegmentRecord {
+    id: RoadSegmentId,
+    profile_id: RoadProfileId,
+    centerline: RoadPolyline,
+    parts: Vec<RoadSegmentPart>,
+}
+
+impl RoadSegmentRecord {
+    pub const fn id(&self) -> RoadSegmentId {
+        self.id
+    }
+
+    pub const fn profile_id(&self) -> RoadProfileId {
+        self.profile_id
+    }
+
+    pub fn centerline(&self) -> &RoadPolyline {
+        &self.centerline
+    }
+
+    pub fn parts(&self) -> &[RoadSegmentPart] {
+        &self.parts
+    }
+}
+
 #[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
 pub struct RoadGraph {
     nodes: BTreeMap<RoadNodeId, RoadNode>,
     edges: BTreeMap<RoadEdgeId, RoadEdge>,
+    segments: BTreeMap<RoadSegmentId, RoadSegmentRecord>,
+    edge_owners: BTreeMap<RoadEdgeId, BTreeMap<RoadSegmentId, RoadSegmentSourceRange>>,
+    next_segment_id: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -181,6 +251,8 @@ pub enum RoadGraphError {
     NodeNotFound,
     StalePlan,
     CostOverflow,
+    SegmentIdExhausted,
+    Geometry(RoadGeometryError),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -229,6 +301,28 @@ impl RoadGraph {
 
     pub fn edge(&self, id: RoadEdgeId) -> Option<&RoadEdge> {
         self.edges.get(&id)
+    }
+
+    pub fn segment(&self, id: RoadSegmentId) -> Option<&RoadSegmentRecord> {
+        self.segments.get(&id)
+    }
+
+    pub fn segments(&self) -> impl Iterator<Item = &RoadSegmentRecord> {
+        self.segments.values()
+    }
+
+    pub fn segment_count(&self) -> usize {
+        self.segments.len()
+    }
+
+    pub fn edge_owners(
+        &self,
+        id: RoadEdgeId,
+    ) -> impl Iterator<Item = (RoadSegmentId, RoadSegmentSourceRange)> + '_ {
+        self.edge_owners
+            .get(&id)
+            .into_iter()
+            .flat_map(|owners| owners.iter().map(|(id, range)| (*id, *range)))
     }
 
     pub fn has_road_tile(&self, position: TileCoord) -> bool {
@@ -398,6 +492,15 @@ impl RoadGraph {
         map: &mut MapResource,
         plan: RoadSegmentPlan,
     ) -> Result<Vec<TileChanged>, RoadGraphError> {
+        self.apply_segment_with_identity(map, plan)
+            .map(|(_, changes)| changes)
+    }
+
+    pub fn apply_segment_with_identity(
+        &mut self,
+        map: &mut MapResource,
+        plan: RoadSegmentPlan,
+    ) -> Result<(RoadSegmentId, Vec<TileChanged>), RoadGraphError> {
         let start = plan.path.first().ok_or(RoadGraphError::StalePlan)?.0;
         let end = plan.path.last().ok_or(RoadGraphError::StalePlan)?.0;
         let current_plan = self
@@ -407,24 +510,53 @@ impl RoadGraph {
             return Err(RoadGraphError::StalePlan);
         }
 
-        let mut changes = Vec::new();
+        let next_segment_id = self
+            .next_segment_id
+            .checked_add(1)
+            .ok_or(RoadGraphError::SegmentIdExhausted)?;
+        let segment_id = RoadSegmentId(next_segment_id);
+        let centerline = RoadPolyline::new(
+            plan.path
+                .iter()
+                .map(|node| RoadPoint::from_tile(node.0))
+                .collect(),
+        )
+        .map_err(RoadGraphError::Geometry)?;
+        let edge_count = plan.path.len().saturating_sub(1);
+        if edge_count == 0 {
+            return Err(RoadGraphError::StalePlan);
+        }
+        let parts = plan
+            .path
+            .windows(2)
+            .enumerate()
+            .map(|(index, pair)| RoadSegmentPart {
+                edge_id: RoadEdgeId::new(pair[0], pair[1]),
+                source_range: source_range_for_edge(index, edge_count),
+            })
+            .collect::<Vec<_>>();
+        let record = RoadSegmentRecord {
+            id: segment_id,
+            profile_id: plan.profile_id,
+            centerline,
+            parts,
+        };
 
+        let mut changes = Vec::new();
         for id in &plan.path {
             self.nodes.entry(*id).or_insert_with(|| RoadNode {
                 id: *id,
                 connected_edges: BTreeSet::new(),
             });
-
-            if let Some(mut tile) = map.get_mut(id.0) {
-                let before = *tile;
-                if !before.has_road {
-                    tile.has_road = true;
-                    changes.push(TileChanged {
-                        position: id.0,
-                        before,
-                        after: *tile,
-                    });
-                }
+            let mut tile = map.get_mut(id.0).ok_or(RoadGraphError::OutOfBounds)?;
+            let before = *tile;
+            if !before.has_road {
+                tile.has_road = true;
+                changes.push(TileChanged {
+                    position: id.0,
+                    before,
+                    after: *tile,
+                });
             }
         }
 
@@ -437,7 +569,6 @@ impl RoadGraph {
                     profile_forward_from,
                 },
             );
-
             if let Some(start) = self.nodes.get_mut(&edge_id.start) {
                 start.connected_edges.insert(edge_id);
             }
@@ -446,7 +577,15 @@ impl RoadGraph {
             }
         }
 
-        Ok(changes)
+        for part in &record.parts {
+            self.edge_owners
+                .entry(part.edge_id)
+                .or_default()
+                .insert(segment_id, part.source_range);
+        }
+        self.segments.insert(segment_id, record);
+        self.next_segment_id = next_segment_id;
+        Ok((segment_id, changes))
     }
 
     pub fn remove_segment(
@@ -455,22 +594,41 @@ impl RoadGraph {
         start: TileCoord,
         end: TileCoord,
     ) -> Result<Vec<TileChanged>, RoadGraphError> {
-        let path = segment_path(map, start, end)?;
-        let edge_ids: Vec<_> = path
-            .windows(2)
-            .map(|pair| RoadEdgeId::new(pair[0], pair[1]))
-            .collect();
-
-        if edge_ids.iter().any(|id| !self.edges.contains_key(id)) {
-            return Err(RoadGraphError::SegmentNotFound);
-        }
+        let segment_id = self
+            .segments
+            .iter()
+            .find_map(|(id, segment)| {
+                let points = segment.centerline.points();
+                let first = points.first()?.to_tile_coord().ok()?;
+                let last = points.last()?.to_tile_coord().ok()?;
+                ((first == start && last == end) || (first == end && last == start))
+                    .then_some(*id)
+            })
+            .ok_or(RoadGraphError::SegmentNotFound)?;
+        let record = self
+            .segments
+            .remove(&segment_id)
+            .ok_or(RoadGraphError::SegmentNotFound)?;
 
         let mut affected_nodes = BTreeSet::new();
-        for edge_id in edge_ids {
+        let mut edges_to_remove = Vec::new();
+        for part in record.parts {
+            let remove_edge = if let Some(owners) = self.edge_owners.get_mut(&part.edge_id) {
+                owners.remove(&segment_id);
+                owners.is_empty()
+            } else {
+                false
+            };
+            if remove_edge {
+                self.edge_owners.remove(&part.edge_id);
+                edges_to_remove.push(part.edge_id);
+            }
+        }
+
+        for edge_id in edges_to_remove {
             self.edges.remove(&edge_id);
             affected_nodes.insert(edge_id.start);
             affected_nodes.insert(edge_id.end);
-
             if let Some(node) = self.nodes.get_mut(&edge_id.start) {
                 node.connected_edges.remove(&edge_id);
             }
@@ -491,7 +649,6 @@ impl RoadGraph {
         let mut changes = Vec::new();
         for id in orphaned_nodes {
             self.nodes.remove(&id);
-
             if let Some(mut tile) = map.get_mut(id.0) {
                 let before = *tile;
                 if before.has_road {
@@ -504,10 +661,8 @@ impl RoadGraph {
                 }
             }
         }
-
         Ok(changes)
     }
-
     pub fn remove_road_tile(
         &mut self,
         map: &mut MapResource,
@@ -535,8 +690,12 @@ impl RoadGraph {
         }
 
         self.nodes.remove(&id);
-        for edge_id in incident_edges {
-            self.edges.remove(&edge_id);
+        for edge_id in &incident_edges {
+            self.edges.remove(edge_id);
+            self.edge_owners.remove(edge_id);
+            for segment in self.segments.values_mut() {
+                segment.parts.retain(|part| part.edge_id != *edge_id);
+            }
             let neighbor = if edge_id.start == id {
                 edge_id.end
             } else {
@@ -544,9 +703,10 @@ impl RoadGraph {
             };
 
             if let Some(neighbor_node) = self.nodes.get_mut(&neighbor) {
-                neighbor_node.connected_edges.remove(&edge_id);
+                neighbor_node.connected_edges.remove(edge_id);
             }
         }
+        self.segments.retain(|_, segment| !segment.parts.is_empty());
 
         let orphaned_nodes: Vec<_> = affected_nodes
             .into_iter()
@@ -658,12 +818,59 @@ impl RoadGraph {
                 return false;
             }
         }
+        if self.edge_owners.len() != self.edges.len() {
+            return false;
+        }
+        for (edge_id, owners) in &self.edge_owners {
+            if owners.is_empty() || !self.edges.contains_key(edge_id) {
+                return false;
+            }
+            for (segment_id, source_range) in owners {
+                if source_range.start >= source_range.end
+                    || !self.segments.get(segment_id).is_some_and(|segment| {
+                        segment.parts.iter().any(|part| {
+                            part.edge_id == *edge_id && part.source_range == *source_range
+                        })
+                    })
+                {
+                    return false;
+                }
+            }
+        }
+        for (segment_id, segment) in &self.segments {
+            if segment.id != *segment_id || segment.parts.is_empty() {
+                return false;
+            }
+            if segment.parts.iter().any(|part| {
+                !self
+                    .edge_owners
+                    .get(&part.edge_id)
+                    .is_some_and(|owners| owners.get(segment_id) == Some(&part.source_range))
+            }) {
+                return false;
+            }
+        }
         for (position, tile) in map.iter_resident_tiles() {
             if tile.has_road != self.has_road_tile(position) {
                 return false;
             }
         }
         true
+    }
+}
+
+fn source_range_for_edge(index: usize, edge_count: usize) -> RoadSegmentSourceRange {
+    let maximum = u128::from(u32::MAX);
+    let denominator = edge_count as u128;
+    let start = (index as u128 * maximum) / denominator;
+    let end = if index + 1 == edge_count {
+        maximum
+    } else {
+        ((index as u128 + 1) * maximum) / denominator
+    };
+    RoadSegmentSourceRange {
+        start: start as u32,
+        end: end as u32,
     }
 }
 
@@ -972,6 +1179,81 @@ mod tests {
         assert_eq!(graph.node_count(), 8);
         assert_eq!(graph.edge_count(), 7);
         assert!(graph.is_valid_for_map(&map));
+    }
+
+    #[test]
+    fn partial_overlap_tracks_independent_segment_owners_and_removes_in_either_order() {
+        for remove_first in [true, false] {
+            let mut map = test_map();
+            let mut graph = RoadGraph::default();
+            let first = graph
+                .plan_segment(
+                    &map,
+                    TileCoord { x: 1, y: 2 },
+                    TileCoord { x: 5, y: 2 },
+                    RoadType::Local,
+                )
+                .unwrap();
+            let (first_id, _) = graph.apply_segment_with_identity(&mut map, first).unwrap();
+            let extension = graph
+                .plan_segment(
+                    &map,
+                    TileCoord { x: 3, y: 2 },
+                    TileCoord { x: 8, y: 2 },
+                    RoadType::Local,
+                )
+                .unwrap();
+            let (second_id, _) = graph.apply_segment_with_identity(&mut map, extension).unwrap();
+
+            assert_eq!(first_id.value(), 1);
+            assert_eq!(second_id.value(), 2);
+            assert_eq!(graph.segment_count(), 2);
+            assert_eq!(graph.edge_count(), 7);
+            let shared_edge = RoadEdgeId::new(
+                RoadNodeId(TileCoord { x: 3, y: 2 }),
+                RoadNodeId(TileCoord { x: 4, y: 2 }),
+            );
+            assert_eq!(graph.edge_owners(shared_edge).count(), 2);
+            assert!(graph.is_valid_for_map(&map));
+
+            let (removed_id, retained_id, removed_start, removed_end, retained_start, retained_end) =
+                if remove_first {
+                    (
+                        first_id,
+                        second_id,
+                        TileCoord { x: 1, y: 2 },
+                        TileCoord { x: 5, y: 2 },
+                        TileCoord { x: 3, y: 2 },
+                        TileCoord { x: 8, y: 2 },
+                    )
+                } else {
+                    (
+                        second_id,
+                        first_id,
+                        TileCoord { x: 3, y: 2 },
+                        TileCoord { x: 8, y: 2 },
+                        TileCoord { x: 1, y: 2 },
+                        TileCoord { x: 5, y: 2 },
+                    )
+                };
+            graph
+                .remove_segment(&mut map, removed_start, removed_end)
+                .unwrap();
+            assert!(graph.segment(removed_id).is_none());
+            assert!(graph.segment(retained_id).is_some());
+            assert_eq!(graph.segment_count(), 1);
+            assert_eq!(graph.edge_count(), if remove_first { 5 } else { 4 });
+            assert_eq!(graph.edge_owners(shared_edge).count(), 1);
+            assert!(graph.is_valid_for_map(&map));
+
+            graph
+                .remove_segment(&mut map, retained_start, retained_end)
+                .unwrap();
+            assert_eq!(graph.segment_count(), 0);
+            assert_eq!(graph.node_count(), 0);
+            assert_eq!(graph.edge_count(), 0);
+            assert!(graph.is_valid_for_map(&map));
+        }
     }
 
     #[test]

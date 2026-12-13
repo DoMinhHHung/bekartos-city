@@ -35,6 +35,12 @@ Required checks on the pushed branch:
 
 The repository CI also runs native checks on Ubuntu, Windows, and macOS, the declared Rust 1.97.1 MSRV check, and the committed-lockfile dependency audit. No local Rust toolchain is available in the implementation environment; CI results must therefore be inspected before this slice is considered verified.
 
+## B2 delivery record
+
+B2 adds monotonic RoadSegmentId, RoadSegmentRecord, quantized legacy centerlines, deterministic source intervals for each ordered topology edge, and reciprocal edge-owner indexes. Partial extensions now create distinct segment records while sharing compatible topology. Removing either logical segment removes only that owner's references; edges remain until their final owner is removed. Explicit road-tile demolition removes incident parts from affected records and prunes empty records. Tests verify both delete orders for a partially overlapping pair and check reciprocal ownership/map invariants.
+
+The legacy RoadGraph remains authoritative for orthogonal Local/Collector placement. The existing apply_segment API remains compatible; apply_segment_with_identity exposes the new stable ID. Profile conflicts, direction conflicts, duplicate rejection, construction costs, frontage, and map flags are retained.
+
 ## Remaining P03-T02B work
 
 ### B2 — Segment identity and legacy graph adapter
