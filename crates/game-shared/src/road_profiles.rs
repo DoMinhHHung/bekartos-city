@@ -8,6 +8,8 @@ use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
 
+use crate::ZoneKind;
+
 /// Practical maximum motor-vehicle lanes per direction.
 pub const MAX_LANES_PER_DIRECTION: u8 = 8;
 /// Practical maximum tram / light-rail tracks on a single alignment.
@@ -213,7 +215,55 @@ impl BusLaneAllocation {
     }
 }
 
-/// Access and zoning policy. Zoning frontage is independent of transport access.
+/// Explicit zone eligibility for road-side frontage.
+///
+/// This is intentionally independent of transport access flags: pedestrian streets
+/// may serve shops without allowing motor vehicles, while narrow alleys may remain
+/// residential-only even when delivery/service vehicles are allowed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct FrontageZones(u8);
+
+impl FrontageZones {
+    pub const NONE: Self = Self(0);
+    pub const RESIDENTIAL: Self = Self(1 << 0);
+    pub const COMMERCIAL: Self = Self(1 << 1);
+    pub const INDUSTRIAL: Self = Self(1 << 2);
+    pub const RESIDENTIAL_COMMERCIAL: Self = Self(Self::RESIDENTIAL.0 | Self::COMMERCIAL.0);
+    pub const ALL: Self = Self(
+        Self::RESIDENTIAL.0 | Self::COMMERCIAL.0 | Self::INDUSTRIAL.0,
+    );
+    const KNOWN_BITS: u8 = Self::ALL.0;
+
+    pub const fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    pub const fn allows(self, zone: ZoneKind) -> bool {
+        let bit = match zone {
+            ZoneKind::None => 0,
+            ZoneKind::Residential => Self::RESIDENTIAL.0,
+            ZoneKind::Commercial => Self::COMMERCIAL.0,
+            ZoneKind::Industrial => Self::INDUSTRIAL.0,
+        };
+        self.0 & bit != 0
+    }
+
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    pub const fn has_unknown_bits(self) -> bool {
+        self.0 & !Self::KNOWN_BITS != 0
+    }
+
+    pub const fn bits(self) -> u8 {
+        self.0
+    }
+}
+
+/// Access and zoning policy. Frontage eligibility is explicit per zone and does not
+/// have to mirror transport access: pedestrian retail streets can serve Commercial,
+/// while Residential-only alleys remain restricted even when service access exists.
 ///
 /// Pedestrian class policy: built-in pedestrian profiles forbid private vehicles,
 /// service, and delivery. Restricted service exceptions are not permitted without
@@ -228,6 +278,7 @@ pub struct RoadAccessPolicy {
     pub allows_pedestrians: bool,
     pub allows_tram: bool,
     pub grants_zoning_frontage: bool,
+    pub frontage_zones: FrontageZones,
 }
 
 impl RoadAccessPolicy {
@@ -241,6 +292,7 @@ impl RoadAccessPolicy {
             allows_pedestrians: true,
             allows_tram: false,
             grants_zoning_frontage: true,
+            frontage_zones: FrontageZones::ALL,
         }
     }
 
@@ -254,6 +306,7 @@ impl RoadAccessPolicy {
             allows_pedestrians: false,
             allows_tram: false,
             grants_zoning_frontage: false,
+            frontage_zones: FrontageZones::NONE,
         }
     }
 
@@ -267,6 +320,21 @@ impl RoadAccessPolicy {
             allows_pedestrians: true,
             allows_tram: false,
             grants_zoning_frontage: true,
+            frontage_zones: FrontageZones::RESIDENTIAL,
+        }
+    }
+
+    pub const fn pedestrian_street_with_frontage() -> Self {
+        Self {
+            allows_private_vehicles: false,
+            allows_service: false,
+            allows_bus: false,
+            allows_delivery: false,
+            allows_bicycle: true,
+            allows_pedestrians: true,
+            allows_tram: false,
+            grants_zoning_frontage: true,
+            frontage_zones: FrontageZones::RESIDENTIAL_COMMERCIAL,
         }
     }
 
@@ -280,6 +348,7 @@ impl RoadAccessPolicy {
             allows_pedestrians: true,
             allows_tram: false,
             grants_zoning_frontage: false,
+            frontage_zones: FrontageZones::NONE,
         }
     }
 
@@ -293,6 +362,7 @@ impl RoadAccessPolicy {
             allows_pedestrians: true,
             allows_tram: true,
             grants_zoning_frontage: false,
+            frontage_zones: FrontageZones::NONE,
         }
     }
 
@@ -306,6 +376,7 @@ impl RoadAccessPolicy {
             allows_pedestrians: true,
             allows_tram: false,
             grants_zoning_frontage: true,
+            frontage_zones: FrontageZones::RESIDENTIAL,
         }
     }
 }
@@ -529,6 +600,15 @@ impl RoadProfile {
         }
         if self.features.has_unknown_bits() {
             return Err(RoadProfileError::UnknownFeatureBits);
+        }
+
+        let frontage_zones = self.access.frontage_zones;
+        if frontage_zones.has_unknown_bits()
+            || self.access.grants_zoning_frontage != !frontage_zones.is_empty()
+            || (frontage_zones.allows(ZoneKind::Industrial)
+                && !(self.access.allows_delivery && self.access.allows_service))
+        {
+            return Err(RoadProfileError::IncompatibleAccessPolicy);
         }
 
         let is_pedestrian = matches!(self.class, RoadClass::Pedestrian);
@@ -1662,7 +1742,7 @@ static BUILTIN_PROFILES: &[RoadProfile] = &[
         lanes: LaneLayout::NON_MOTORIZED,
         transit: TransitWay::None,
         bus_lanes: BusLaneAllocation::NONE,
-        access: RoadAccessPolicy::pedestrian_with_frontage(),
+        access: RoadAccessPolicy::pedestrian_street_with_frontage(),
         features: RoadFeatureSet::SIDEWALK.union(RoadFeatureSet::WIDE_SIDEWALK),
         cross_section: cs(
             0,
