@@ -846,7 +846,9 @@ mod tests {
 
         assert_eq!(plan.tile_count(), 6);
         assert_eq!(plan.edge_count(), 5);
-        let changes = graph.apply_segment(&mut map, plan).expect("validated road plan should apply");
+        let changes = graph
+            .apply_segment(&mut map, plan)
+            .expect("validated road plan should apply");
 
         assert_eq!(changes.len(), 6);
         assert_eq!(graph.node_count(), 6);
@@ -910,7 +912,9 @@ mod tests {
             let plan = graph
                 .plan_segment(&map, start, end, RoadType::Local)
                 .expect("road should validate");
-            graph.apply_segment(&mut map, plan).expect("validated road plan should apply");
+            graph
+                .apply_segment(&mut map, plan)
+                .expect("validated road plan should apply");
         }
 
         assert_eq!(graph.node_count(), 17);
@@ -937,7 +941,9 @@ mod tests {
                 RoadType::Local,
             )
             .expect("first segment should validate");
-        graph.apply_segment(&mut map, first).expect("validated road plan should apply");
+        graph
+            .apply_segment(&mut map, first)
+            .expect("validated road plan should apply");
 
         assert_eq!(
             graph.plan_segment(
@@ -959,7 +965,9 @@ mod tests {
             .expect("extension should reuse the existing road");
         assert_eq!(extension.tile_count(), 3);
         assert_eq!(extension.edge_count(), 3);
-        graph.apply_segment(&mut map, extension).expect("validated road plan should apply");
+        graph
+            .apply_segment(&mut map, extension)
+            .expect("validated road plan should apply");
 
         assert_eq!(graph.node_count(), 8);
         assert_eq!(graph.edge_count(), 7);
@@ -978,7 +986,9 @@ mod tests {
             let plan = graph
                 .plan_segment(&map, start, end, RoadType::Local)
                 .expect("road should validate");
-            graph.apply_segment(&mut map, plan).expect("validated road plan should apply");
+            graph
+                .apply_segment(&mut map, plan)
+                .expect("validated road plan should apply");
         }
 
         let changes = graph
@@ -1013,7 +1023,9 @@ mod tests {
                 RoadType::Local,
             )
             .expect("road should validate");
-        graph.apply_segment(&mut map, plan).expect("validated road plan should apply");
+        graph
+            .apply_segment(&mut map, plan)
+            .expect("validated road plan should apply");
 
         assert!(graph.has_road_frontage_for(TileCoord { x: 3, y: 3 }, ZoneKind::Residential));
         assert!(!graph.has_road_frontage_for(TileCoord { x: 8, y: 8 }, ZoneKind::Residential));
@@ -1044,7 +1056,9 @@ mod tests {
                 RoadType::Local,
             )
             .expect("road should validate");
-        graph.apply_segment(&mut map, plan).expect("validated road plan should apply");
+        graph
+            .apply_segment(&mut map, plan)
+            .expect("validated road plan should apply");
 
         assert!(graph.is_valid_for_map(&map));
         *map.get_mut(TileCoord { x: 2, y: 1 }).expect("tile exists") = TileData::default();
@@ -1062,7 +1076,9 @@ mod tests {
                 RoadType::Local,
             )
             .expect("two-tile road should validate");
-        graph.apply_segment(&mut map, plan).expect("validated road plan should apply");
+        graph
+            .apply_segment(&mut map, plan)
+            .expect("validated road plan should apply");
 
         let changes = graph
             .remove_road_tile(&mut map, TileCoord { x: 4, y: 4 })
@@ -1110,7 +1126,11 @@ mod tests {
             * ROAD_COST_PER_TILE_MINOR_UNITS;
         assert_eq!(forward.cost_minor_units(), expected_cost);
 
-        graph.apply_segment(&mut map, forward).expect("validated road plan should apply");
+        graph
+
+            .apply_segment(&mut map, forward)
+
+            .expect("validated road plan should apply");
         assert_eq!(graph.node_count(), expected_nodes);
         assert_eq!(graph.edge_count(), expected_edges);
         assert_eq!(graph.connected_component_count(), 1);
@@ -1208,7 +1228,11 @@ mod segment_overflow_tests {
         assert_eq!(plan.tile_count(), 5);
         assert_eq!(plan.edge_count(), 4);
 
-        let changed = graph.apply_segment(&mut map, plan).expect("validated road plan should apply");
+        let changed = graph
+
+            .apply_segment(&mut map, plan)
+
+            .expect("validated road plan should apply");
         assert_eq!(changed.len(), 5);
         assert_eq!(graph.node_count(), 5);
         assert_eq!(graph.edge_count(), 4);
@@ -1314,7 +1338,9 @@ mod road_profile_integration_tests {
                 profile_ids::SMALL_TWO_LANE_TWO_WAY,
             )
             .unwrap();
-        graph.apply_segment(&mut map, local).expect("validated road plan should apply");
+        graph
+            .apply_segment(&mut map, local)
+            .expect("validated road plan should apply");
         let highway = graph
             .plan_profile_segment(
                 &map,
@@ -1323,7 +1349,9 @@ mod road_profile_integration_tests {
                 profile_ids::HIGHWAY_TWO_LANE,
             )
             .unwrap();
-        graph.apply_segment(&mut map, highway).expect("validated road plan should apply");
+        graph
+            .apply_segment(&mut map, highway)
+            .expect("validated road plan should apply");
         assert_eq!(graph.node_count(), 17);
         assert_eq!(graph.edge_count(), 16);
         assert_eq!(
@@ -1358,7 +1386,9 @@ mod road_profile_integration_tests {
             let plan = graph
                 .plan_profile_segment(&map, start, end, profile_id)
                 .expect("directional profile should plan");
-            graph.apply_segment(&mut map, plan).expect("validated road plan should apply");
+            graph
+                .apply_segment(&mut map, plan)
+                .expect("validated road plan should apply");
 
             let profile = RoadProfileCatalog::builtin().get(profile_id).unwrap();
             for edge in graph.edges().filter(|edge| edge.profile_id == profile_id) {
@@ -1448,12 +1478,20 @@ mod road_profile_integration_tests {
                 profile_ids::SMALL_TWO_LANE_TWO_WAY,
             )
             .unwrap();
-        graph.apply_segment(&mut map, plan).expect("validated road plan should apply");
+        graph
+            .apply_segment(&mut map, plan)
+            .expect("validated road plan should apply");
         for endpoint in [TileCoord { x: 1, y: 4 }, TileCoord { x: 7, y: 4 }] {
-            assert!(!graph.has_road_frontage_for(endpoint, ZoneKind::Residential), "endpoint {endpoint:?}");
+            assert!(
+                !graph.has_road_frontage_for(endpoint, ZoneKind::Residential),
+                "endpoint {endpoint:?}"
+            );
         }
         for side in [TileCoord { x: 4, y: 3 }, TileCoord { x: 4, y: 5 }] {
-            assert!(graph.has_road_frontage_for(side, ZoneKind::Residential), "side {side:?}");
+            assert!(
+                graph.has_road_frontage_for(side, ZoneKind::Residential),
+                "side {side:?}"
+            );
         }
     }
 
@@ -1469,7 +1507,9 @@ mod road_profile_integration_tests {
                 profile_ids::SMALL_TWO_LANE_TWO_WAY,
             )
             .unwrap();
-        graph.apply_segment(&mut map, horizontal).expect("validated road plan should apply");
+        graph
+            .apply_segment(&mut map, horizontal)
+            .expect("validated road plan should apply");
         let vertical = graph
             .plan_profile_segment(
                 &map,
@@ -1478,7 +1518,9 @@ mod road_profile_integration_tests {
                 profile_ids::SMALL_TWO_LANE_TWO_WAY,
             )
             .unwrap();
-        graph.apply_segment(&mut map, vertical).expect("validated road plan should apply");
+        graph
+            .apply_segment(&mut map, vertical)
+            .expect("validated road plan should apply");
         assert!(graph.has_road_frontage_for(TileCoord { x: 3, y: 3 }, ZoneKind::Residential));
         assert!(graph.has_road_frontage_for(TileCoord { x: 5, y: 3 }, ZoneKind::Residential));
     }
@@ -1495,7 +1537,9 @@ mod road_profile_integration_tests {
                 profile_ids::PEDESTRIAN_PATH,
             )
             .unwrap();
-        graph.apply_segment(&mut map, plan).expect("validated road plan should apply");
+        graph
+            .apply_segment(&mut map, plan)
+            .expect("validated road plan should apply");
         let lot = TileCoord { x: 4, y: 3 };
         assert!(graph.has_road_frontage_for(lot, ZoneKind::Residential));
         assert!(!graph.has_road_frontage_for(lot, ZoneKind::Commercial));
@@ -1514,7 +1558,9 @@ mod road_profile_integration_tests {
                 profile_ids::SMALL_TWO_LANE_TWO_WAY,
             )
             .unwrap();
-        graph.apply_segment(&mut map, local).expect("validated road plan should apply");
+        graph
+            .apply_segment(&mut map, local)
+            .expect("validated road plan should apply");
         let highway = graph
             .plan_profile_segment(
                 &map,
@@ -1523,7 +1569,9 @@ mod road_profile_integration_tests {
                 profile_ids::HIGHWAY_TWO_LANE,
             )
             .unwrap();
-        graph.apply_segment(&mut map, highway).expect("validated road plan should apply");
+        graph
+            .apply_segment(&mut map, highway)
+            .expect("validated road plan should apply");
         assert!(!graph.has_road_frontage_for(TileCoord { x: 6, y: 5 }, ZoneKind::Residential));
         assert!(graph.has_road_frontage_for(TileCoord { x: 5, y: 6 }, ZoneKind::Residential));
     }
@@ -1540,7 +1588,9 @@ mod road_profile_integration_tests {
                 profile_ids::HIGHWAY_TWO_LANE,
             )
             .unwrap();
-        graph.apply_segment(&mut map, plan).expect("validated road plan should apply");
+        graph
+            .apply_segment(&mut map, plan)
+            .expect("validated road plan should apply");
         assert!(!graph.has_road_frontage_for(TileCoord { x: 6, y: 5 }, ZoneKind::Residential));
     }
 
@@ -1553,7 +1603,9 @@ mod road_profile_integration_tests {
         let first = graph
             .plan_profile_segment(&map, start, end, profile_ids::SMALL_TWO_LANE_TWO_WAY)
             .unwrap();
-        graph.apply_segment(&mut map, first).expect("validated road plan should apply");
+        graph
+            .apply_segment(&mut map, first)
+            .expect("validated road plan should apply");
         assert_eq!(
             graph.plan_profile_segment(&map, start, end, profile_ids::HIGHWAY_TWO_LANE),
             Err(RoadGraphError::RoadProfileConflict)
@@ -1583,8 +1635,12 @@ mod road_profile_integration_tests {
                 profile_ids::SMALL_TWO_LANE_TWO_WAY,
             )
             .unwrap();
-        forward_graph.apply_segment(&mut forward_map, forward_plan).expect("validated road plan should apply");
-        reverse_graph.apply_segment(&mut reverse_map, reverse_plan).expect("validated road plan should apply");
+        forward_graph
+            .apply_segment(&mut forward_map, forward_plan)
+            .expect("validated road plan should apply");
+        reverse_graph
+            .apply_segment(&mut reverse_map, reverse_plan)
+            .expect("validated road plan should apply");
         assert_eq!(forward_graph, reverse_graph);
         assert_eq!(forward_map, reverse_map);
     }
@@ -1598,7 +1654,9 @@ mod road_profile_integration_tests {
         let plan = graph
             .plan_profile_segment(&map, start, end, profile_ids::SMALL_TWO_LANE_TWO_WAY)
             .unwrap();
-        graph.apply_segment(&mut map, plan).expect("validated road plan should apply");
+        graph
+            .apply_segment(&mut map, plan)
+            .expect("validated road plan should apply");
         let edge = graph
             .edge(RoadEdgeId::new(
                 RoadNodeId(start),
@@ -1621,18 +1679,20 @@ mod road_profile_integration_tests {
         assert_eq!(malformed.bus_lane_allocation_from(unrelated, profile), None);
         assert_eq!(malformed.cross_section_from(unrelated, profile), None);
         assert_eq!(malformed.lane_layout_from(edge.id.start, profile), None);
-        assert_eq!(malformed.bus_lane_allocation_from(edge.id.end, profile), None);
+        assert_eq!(
+            malformed.bus_lane_allocation_from(edge.id.end, profile),
+            None
+        );
         assert_eq!(malformed.cross_section_from(edge.id.start, profile), None);
     }
-
 
     #[test]
     fn builtin_profile_frontage_zone_matrix_is_a_stable_golden_contract() {
         // Bit 0 = Residential, bit 1 = Commercial, bit 2 = Industrial.
         let expected = [
-            0b111, 0b111, 0b111, 0b001, 0b001, 0b111, 0b111, 0b111, 0b111, 0b111,
-            0b111, 0b111, 0b111, 0b000, 0b000, 0b000, 0b000, 0b000, 0b000, 0b000,
-            0b001, 0b011, 0b000, 0b000, 0b111, 0b111, 0b111, 0b111, 0b111,
+            0b111, 0b111, 0b111, 0b001, 0b001, 0b111, 0b111, 0b111, 0b111, 0b111, 0b111, 0b111,
+            0b111, 0b000, 0b000, 0b000, 0b000, 0b000, 0b000, 0b000, 0b001, 0b011, 0b000, 0b000,
+            0b111, 0b111, 0b111, 0b111, 0b111,
         ];
 
         for (index, expected_bits) in expected.into_iter().enumerate() {
@@ -1658,7 +1718,6 @@ mod road_profile_integration_tests {
             }
         }
     }
-
 
     #[test]
     fn pedestrian_street_grants_commercial_but_not_industrial_frontage() {
@@ -1706,7 +1765,13 @@ mod road_profile_integration_tests {
         assert_eq!(map, committed_map);
         assert_eq!(
             graph
-                .edge(RoadEdgeId::new(RoadNodeId(start), RoadNodeId(end)))
+                .edge(RoadEdgeId::new(
+                    RoadNodeId(start),
+                    RoadNodeId(TileCoord {
+                        x: start.x + 1,
+                        y: start.y,
+                    }),
+                ))
                 .map(|edge| edge.profile_forward_from),
             Some(RoadNodeId(start))
         );
@@ -1738,7 +1803,9 @@ mod road_profile_integration_tests {
                     profile_ids::SMALL_TWO_LANE_TWO_WAY,
                 )
                 .expect("benchmark road segment should plan");
-            graph.apply_segment(&mut map, plan).expect("validated road plan should apply");
+            graph
+                .apply_segment(&mut map, plan)
+                .expect("validated road plan should apply");
         }
         assert_eq!(graph.edge_count(), 2_000);
 
