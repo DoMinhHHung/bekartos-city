@@ -229,9 +229,7 @@ impl FrontageZones {
     pub const COMMERCIAL: Self = Self(1 << 1);
     pub const INDUSTRIAL: Self = Self(1 << 2);
     pub const RESIDENTIAL_COMMERCIAL: Self = Self(Self::RESIDENTIAL.0 | Self::COMMERCIAL.0);
-    pub const ALL: Self = Self(
-        Self::RESIDENTIAL.0 | Self::COMMERCIAL.0 | Self::INDUSTRIAL.0,
-    );
+    pub const ALL: Self = Self(Self::RESIDENTIAL.0 | Self::COMMERCIAL.0 | Self::INDUSTRIAL.0);
     const KNOWN_BITS: u8 = Self::ALL.0;
 
     pub const fn union(self, other: Self) -> Self {
@@ -602,15 +600,6 @@ impl RoadProfile {
             return Err(RoadProfileError::UnknownFeatureBits);
         }
 
-        let frontage_zones = self.access.frontage_zones;
-        if frontage_zones.has_unknown_bits()
-            || self.access.grants_zoning_frontage != !frontage_zones.is_empty()
-            || (frontage_zones.allows(ZoneKind::Industrial)
-                && !(self.access.allows_delivery && self.access.allows_service))
-        {
-            return Err(RoadProfileError::IncompatibleAccessPolicy);
-        }
-
         let is_pedestrian = matches!(self.class, RoadClass::Pedestrian);
         let non_motorized = self.lanes.is_non_motorized();
         let motor_count = self.lanes.total_motor_lanes();
@@ -893,6 +882,15 @@ impl RoadProfile {
             && matches!(self.surface, RoadSurface::Dirt | RoadSurface::Gravel)
         {
             return Err(RoadProfileError::IncompatibleClassSurface);
+        }
+
+        let frontage_zones = self.access.frontage_zones;
+        if frontage_zones.has_unknown_bits()
+            || self.access.grants_zoning_frontage != !frontage_zones.is_empty()
+            || (frontage_zones.allows(ZoneKind::Industrial)
+                && !(self.access.allows_delivery && self.access.allows_service))
+        {
+            return Err(RoadProfileError::IncompatibleAccessPolicy);
         }
 
         Ok(())
