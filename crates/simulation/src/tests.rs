@@ -1198,7 +1198,13 @@ fn command_queue_processes_first_oversized_command_to_avoid_starvation() {
             .commands_processed_last_tick,
         1
     );
-    assert_eq!(app.world().resource::<RoadGraph>().edge_count(), 4_999);
+    // This command exceeds the scheduler budget but also exceeds the road domain's
+    // 1,024-tile segment limit, so it is processed and rejected before the short one.
+    assert_eq!(app.world().resource::<RoadGraph>().edge_count(), 0);
+    assert_eq!(
+        app.world().resource::<OutputMessageCounts>().build_outcome,
+        1
+    );
     assert_eq!(
         app.world().resource::<CommandQueue>().pending.front(),
         Some(&SimulationCommand::RoadProfileSegment(short))
@@ -1206,7 +1212,11 @@ fn command_queue_processes_first_oversized_command_to_avoid_starvation() {
 
     app.update();
     assert!(app.world().resource::<CommandQueue>().is_empty());
-    assert_eq!(app.world().resource::<RoadGraph>().edge_count(), 5_000);
+    assert_eq!(app.world().resource::<RoadGraph>().edge_count(), 1);
+    assert_eq!(
+        app.world().resource::<OutputMessageCounts>().build_outcome,
+        2
+    );
 }
 
 #[test]
