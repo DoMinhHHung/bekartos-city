@@ -323,6 +323,57 @@ impl RoadTopologyPlan {
         Ok(candidates)
     }
 
+    pub fn candidate_pairs_for_target(
+        segments: &[RoadTopologySegment],
+        target_index: usize,
+    ) -> Result<Vec<(usize, usize)>, RoadTopologyError> {
+        if segments.len() > MAX_ROAD_TOPOLOGY_SEGMENTS {
+            return Err(RoadTopologyError::TooManySegments);
+        }
+        if target_index >= segments.len() {
+            return Err(RoadTopologyError::InvalidCandidateIndex);
+        }
+
+        let target_bounds = segment_bounds(&segments[target_index]);
+        let mut candidates = Vec::new();
+        for index in 0..segments.len() {
+            if index == target_index {
+                continue;
+            }
+            if bounds_overlap(target_bounds, segment_bounds(&segments[index])) {
+                if candidates.len() >= MAX_ROAD_TOPOLOGY_CANDIDATE_PAIRS {
+                    return Err(RoadTopologyError::TooManyCandidatePairs);
+                }
+                candidates.push(if index < target_index {
+                    (index, target_index)
+                } else {
+                    (target_index, index)
+                });
+            }
+        }
+        candidates.sort_unstable();
+        Ok(candidates)
+    }
+
+    pub fn estimate_target_work_units(
+        segments: &[RoadTopologySegment],
+        target_index: usize,
+    ) -> Result<usize, RoadTopologyError> {
+        let candidates = Self::candidate_pairs_for_target(segments, target_index)?;
+        let mut work = segments.len().saturating_sub(1);
+        for (first, second) in candidates {
+            let first_segments = segments[first].centerline.points().len() - 1;
+            let second_segments = segments[second].centerline.points().len() - 1;
+            let pair_work = first_segments
+                .checked_mul(second_segments)
+                .ok_or(RoadTopologyError::CandidateWorkLimitExceeded)?;
+            work = work
+                .checked_add(pair_work)
+                .ok_or(RoadTopologyError::CandidateWorkLimitExceeded)?;
+        }
+        Ok(work)
+    }
+
     pub fn estimate_work_units(
         segments: &[RoadTopologySegment],
     ) -> Result<usize, RoadTopologyError> {
