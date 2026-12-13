@@ -55,6 +55,10 @@ pub enum RoadTopologyError {
     IncompleteCandidatePairs,
     SourceParameterCollision,
     SelfIntersection(RoadSegmentId),
+    AmbiguousNearContact {
+        first: RoadSegmentId,
+        second: RoadSegmentId,
+    },
     IncompatibleProfiles {
         first: RoadSegmentId,
         second: RoadSegmentId,
@@ -311,7 +315,13 @@ fn segment_bounds(segment: &RoadTopologySegment) -> RoadBounds {
         min_y = min_y.min(point.y());
         max_y = max_y.max(point.y());
     }
-    (min_x, max_x, min_y, max_y)
+    const FLATTENING_TOLERANCE_QUANTA: i64 = 4;
+    (
+        min_x.saturating_sub(FLATTENING_TOLERANCE_QUANTA),
+        max_x.saturating_add(FLATTENING_TOLERANCE_QUANTA),
+        min_y.saturating_sub(FLATTENING_TOLERANCE_QUANTA),
+        max_y.saturating_add(FLATTENING_TOLERANCE_QUANTA),
+    )
 }
 
 fn bounds_overlap(first: RoadBounds, second: RoadBounds) -> bool {
@@ -399,6 +409,7 @@ impl RoadTopologyPlan {
             let second_segments = segments[second].centerline.points().len() - 1;
             let pair_work = first_segments
                 .checked_mul(second_segments)
+                .and_then(|value| value.checked_mul(2))
                 .ok_or(RoadTopologyError::CandidateWorkLimitExceeded)?;
             work = work
                 .checked_add(pair_work)
@@ -500,7 +511,9 @@ impl RoadTopologyPlan {
                 .checked_mul(second.centerline.points().len() - 1)
                 .ok_or(RoadTopologyError::CandidateWorkLimitExceeded)?;
             tested_segment_pair_count = tested_segment_pair_count
-                .checked_add(pair_work)
+                .checked_add(pair_work.checked_mul(2).ok_or(
+                    RoadTopologyError::CandidateWorkLimitExceeded,
+                )?)
                 .filter(|work| *work <= MAX_ROAD_TOPOLOGY_TOTAL_PAIR_WORK)
                 .ok_or(RoadTopologyError::CandidateWorkLimitExceeded)?;
         }
@@ -519,11 +532,22 @@ impl RoadTopologyPlan {
         for (first_index, second_index) in &normalized_pairs {
             let first = &segments[*first_index];
             let second = &segments[*second_index];
-            if !matrix.allows(first.profile_id, second.profile_id) {
-                let intersections = first
+            let intersections = first
+                .centerline
+                .intersections(&second.centerline)
+                .map_err(RoadTopologyError::Geometry)?;
+            if intersections.is_empty()
+                && first
                     .centerline
-                    .intersections(&second.centerline)
-                    .map_err(RoadTopologyError::Geometry)?;
+                    .has_near_contact(&second.centerline, 8)
+                    .map_err(RoadTopologyError::Geometry)?
+            {
+                return Err(RoadTopologyError::AmbiguousNearContact {
+                    first: first.id,
+                    second: second.id,
+                });
+            }
+            if !matrix.allows(first.profile_id, second.profile_id) {
                 if !intersections.is_empty() {
                     return Err(RoadTopologyError::IncompatibleProfiles {
                         first: first.id,
@@ -533,10 +557,6 @@ impl RoadTopologyPlan {
                 continue;
             }
 
-            let intersections = first
-                .centerline
-                .intersections(&second.centerline)
-                .map_err(RoadTopologyError::Geometry)?;
             for intersection in intersections {
                 let first_incident = RoadJunctionIncident {
                     segment_id: first.id,
@@ -823,6 +843,32 @@ mod tests {
             crate::profile_ids::TRAM_ONLY,
             crate::profile_ids::PEDESTRIAN_PATH,
         ));
+    }
+
+    #[test]
+    fn topology_rejects_near_contacts_that_flattening_cannot_resolve() {
+        let matrix = RoadConnectionMatrix::builtin().unwrap();
+        let segments = vec![
+            segment(
+                1,
+                crate::profile_ids::SMALL_TWO_LANE_TWO_WAY,
+                &[(0, 0), (256, 0)],
+            ),
+            segment(
+                2,
+                crate::profile_ids::SMALL_TWO_LANE_TWO_WAY,
+                &[(0, 8), (256, 8)],
+            ),
+        ];
+        let candidates = RoadTopologyPlan::candidate_pairs_for(&segments).unwrap();
+        assert_eq!(candidates, vec![(0, 1)]);
+        assert_eq!(
+            RoadTopologyPlan::build(&segments, &candidates, &matrix),
+            Err(RoadTopologyError::AmbiguousNearContact {
+                first: RoadSegmentId::new(1).unwrap(),
+                second: RoadSegmentId::new(2).unwrap(),
+            })
+        );
     }
 
     #[test]
