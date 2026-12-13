@@ -4,6 +4,7 @@
 //! Existing `RoadType` / `RoadGraph` behaviour is unchanged.
 
 use std::collections::BTreeSet;
+use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
 
@@ -12,9 +13,26 @@ pub const MAX_LANES_PER_DIRECTION: u8 = 8;
 /// Practical maximum tram / light-rail tracks on a single alignment.
 pub const MAX_TRAM_TRACKS: u8 = 4;
 
+/// Preserved per-tile construction cost for legacy Local/Collector mappings.
+pub const DEFAULT_LEGACY_ROAD_COST_PER_TILE_MINOR_UNITS: i64 = 15_000;
+
 /// Stable road profile identity. Zero is reserved and invalid.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "u16")]
 pub struct RoadProfileId(pub u16);
+
+impl TryFrom<u16> for RoadProfileId {
+    type Error = &'static str;
+
+    fn try_from(value: u16) -> Result<Self, Self::Error> {
+        let id = Self(value);
+        if id.is_valid() {
+            Ok(id)
+        } else {
+            Err("road profile ID zero is reserved")
+        }
+    }
+}
 
 impl RoadProfileId {
     pub const INVALID: Self = Self(0);
@@ -59,6 +77,11 @@ pub mod profile_ids {
     pub const PEDESTRIAN_STREET: RoadProfileId = RoadProfileId(22);
     pub const BUS_SERVICE_ONLY: RoadProfileId = RoadProfileId(23);
     pub const TRAM_ONLY: RoadProfileId = RoadProfileId(24);
+    pub const SMALL_PARKING_STREET: RoadProfileId = RoadProfileId(25);
+    pub const SMALL_BIKE_LANE_STREET: RoadProfileId = RoadProfileId(26);
+    pub const SMALL_TREE_VERGE_STREET: RoadProfileId = RoadProfileId(27);
+    pub const SMALL_GRASS_VERGE_STREET: RoadProfileId = RoadProfileId(28);
+    pub const MEDIUM_PARKING_AVENUE: RoadProfileId = RoadProfileId(29);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -454,7 +477,7 @@ pub struct RoadConstructionCost {
     pub cost_per_tile_minor_units: i64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct RoadProfile {
     pub id: RoadProfileId,
     pub name: &'static str,
@@ -823,7 +846,16 @@ impl RoadProfileCatalog {
     }
 
     pub fn get(&self, id: RoadProfileId) -> Option<&'static RoadProfile> {
-        self.profiles.iter().find(|p| p.id == id)
+        self.profiles
+            .binary_search_by_key(&id, |profile| profile.id)
+            .ok()
+            .map(|index| &self.profiles[index])
+    }
+
+    /// Validates the immutable built-in table once per process.
+    pub fn ensure_builtin_valid() -> Result<(), RoadProfileError> {
+        static VALIDATION: OnceLock<Result<(), RoadProfileError>> = OnceLock::new();
+        *VALIDATION.get_or_init(|| Self::builtin().validate_all())
     }
 
     pub fn iter(&self) -> std::slice::Iter<'static, RoadProfile> {
@@ -1086,7 +1118,7 @@ static BUILTIN_PROFILES: &[RoadProfile] = &[
             0,
         ),
         cost: RoadConstructionCost {
-            cost_per_tile_minor_units: 15_000,
+            cost_per_tile_minor_units: DEFAULT_LEGACY_ROAD_COST_PER_TILE_MINOR_UNITS,
         },
         speed: SpeedClass::Low,
         noise: NoiseClass::Moderate,
@@ -1122,7 +1154,7 @@ static BUILTIN_PROFILES: &[RoadProfile] = &[
             0,
         ),
         cost: RoadConstructionCost {
-            cost_per_tile_minor_units: 15_000,
+            cost_per_tile_minor_units: DEFAULT_LEGACY_ROAD_COST_PER_TILE_MINOR_UNITS,
         },
         speed: SpeedClass::Low,
         noise: NoiseClass::Moderate,
@@ -1158,7 +1190,7 @@ static BUILTIN_PROFILES: &[RoadProfile] = &[
             0,
         ),
         cost: RoadConstructionCost {
-            cost_per_tile_minor_units: 15_000,
+            cost_per_tile_minor_units: DEFAULT_LEGACY_ROAD_COST_PER_TILE_MINOR_UNITS,
         },
         speed: SpeedClass::Medium,
         noise: NoiseClass::Moderate,
@@ -1194,7 +1226,7 @@ static BUILTIN_PROFILES: &[RoadProfile] = &[
             0,
         ),
         cost: RoadConstructionCost {
-            cost_per_tile_minor_units: 15_000,
+            cost_per_tile_minor_units: DEFAULT_LEGACY_ROAD_COST_PER_TILE_MINOR_UNITS,
         },
         speed: SpeedClass::Medium,
         noise: NoiseClass::Moderate,
@@ -1230,7 +1262,7 @@ static BUILTIN_PROFILES: &[RoadProfile] = &[
             0,
         ),
         cost: RoadConstructionCost {
-            cost_per_tile_minor_units: 15_000,
+            cost_per_tile_minor_units: DEFAULT_LEGACY_ROAD_COST_PER_TILE_MINOR_UNITS,
         },
         speed: SpeedClass::Medium,
         noise: NoiseClass::Moderate,
@@ -1733,6 +1765,188 @@ static BUILTIN_PROFILES: &[RoadProfile] = &[
         maintenance: MaintenanceClass::High,
         quay_compatible: false,
     },
+    RoadProfile {
+        id: profile_ids::SMALL_PARKING_STREET,
+        name: "Small Parking Street",
+        class: RoadClass::Small,
+        surface: RoadSurface::Asphalt,
+        lanes: LaneLayout::two_way(1),
+        transit: TransitWay::None,
+        bus_lanes: BusLaneAllocation::NONE,
+        access: RoadAccessPolicy::full_access_with_frontage(),
+        features: RoadFeatureSet::SIDEWALK.union(RoadFeatureSet::PARKING),
+        cross_section: cs(
+            LANE_W,
+            2,
+            0,
+            0,
+            0,
+            SIDEWALK_STD_MM,
+            SIDEWALK_STD_MM,
+            dimension_ranges::PARKING_MIN_MM,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ),
+        cost: RoadConstructionCost {
+            cost_per_tile_minor_units: 20_000,
+        },
+        speed: SpeedClass::Low,
+        noise: NoiseClass::Moderate,
+        maintenance: MaintenanceClass::Standard,
+        quay_compatible: true,
+    },
+    RoadProfile {
+        id: profile_ids::SMALL_BIKE_LANE_STREET,
+        name: "Small Bike-Lane Street",
+        class: RoadClass::Small,
+        surface: RoadSurface::Asphalt,
+        lanes: LaneLayout::two_way(1),
+        transit: TransitWay::None,
+        bus_lanes: BusLaneAllocation::NONE,
+        access: RoadAccessPolicy::full_access_with_frontage(),
+        features: RoadFeatureSet::SIDEWALK.union(RoadFeatureSet::BIKE_LANE),
+        cross_section: cs(
+            LANE_W,
+            2,
+            0,
+            0,
+            0,
+            SIDEWALK_STD_MM,
+            SIDEWALK_STD_MM,
+            0,
+            0,
+            1_500,
+            1_500,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ),
+        cost: RoadConstructionCost {
+            cost_per_tile_minor_units: 22_000,
+        },
+        speed: SpeedClass::Low,
+        noise: NoiseClass::Moderate,
+        maintenance: MaintenanceClass::Standard,
+        quay_compatible: true,
+    },
+    RoadProfile {
+        id: profile_ids::SMALL_TREE_VERGE_STREET,
+        name: "Small Tree-Verge Street",
+        class: RoadClass::Small,
+        surface: RoadSurface::Asphalt,
+        lanes: LaneLayout::two_way(1),
+        transit: TransitWay::None,
+        bus_lanes: BusLaneAllocation::NONE,
+        access: RoadAccessPolicy::full_access_with_frontage(),
+        features: RoadFeatureSet::SIDEWALK.union(RoadFeatureSet::TREE_VERGE),
+        cross_section: cs(
+            LANE_W,
+            2,
+            0,
+            0,
+            0,
+            SIDEWALK_STD_MM,
+            SIDEWALK_STD_MM,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            dimension_ranges::VERGE_MIN_MM,
+            dimension_ranges::VERGE_MIN_MM,
+        ),
+        cost: RoadConstructionCost {
+            cost_per_tile_minor_units: 22_000,
+        },
+        speed: SpeedClass::Low,
+        noise: NoiseClass::Quiet,
+        maintenance: MaintenanceClass::Standard,
+        quay_compatible: true,
+    },
+    RoadProfile {
+        id: profile_ids::SMALL_GRASS_VERGE_STREET,
+        name: "Small Grass-Verge Street",
+        class: RoadClass::Small,
+        surface: RoadSurface::Asphalt,
+        lanes: LaneLayout::two_way(1),
+        transit: TransitWay::None,
+        bus_lanes: BusLaneAllocation::NONE,
+        access: RoadAccessPolicy::full_access_with_frontage(),
+        features: RoadFeatureSet::SIDEWALK.union(RoadFeatureSet::GRASS_VERGE),
+        cross_section: cs(
+            LANE_W,
+            2,
+            0,
+            0,
+            0,
+            SIDEWALK_STD_MM,
+            SIDEWALK_STD_MM,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            dimension_ranges::VERGE_MIN_MM,
+            dimension_ranges::VERGE_MIN_MM,
+        ),
+        cost: RoadConstructionCost {
+            cost_per_tile_minor_units: 20_000,
+        },
+        speed: SpeedClass::Low,
+        noise: NoiseClass::Quiet,
+        maintenance: MaintenanceClass::Low,
+        quay_compatible: true,
+    },
+    RoadProfile {
+        id: profile_ids::MEDIUM_PARKING_AVENUE,
+        name: "Medium Parking Avenue",
+        class: RoadClass::Medium,
+        surface: RoadSurface::Asphalt,
+        lanes: LaneLayout::two_way(2),
+        transit: TransitWay::None,
+        bus_lanes: BusLaneAllocation::NONE,
+        access: RoadAccessPolicy::full_access_with_frontage(),
+        features: RoadFeatureSet::SIDEWALK
+            .union(RoadFeatureSet::PARKING)
+            .union(RoadFeatureSet::MEDIAN),
+        cross_section: cs(
+            LANE_W,
+            4,
+            0,
+            0,
+            0,
+            SIDEWALK_STD_MM,
+            SIDEWALK_STD_MM,
+            dimension_ranges::PARKING_MIN_MM,
+            dimension_ranges::PARKING_MIN_MM,
+            0,
+            0,
+            0,
+            0,
+            MEDIAN_STD_MM,
+            0,
+            0,
+        ),
+        cost: RoadConstructionCost {
+            cost_per_tile_minor_units: 32_000,
+        },
+        speed: SpeedClass::Medium,
+        noise: NoiseClass::Moderate,
+        maintenance: MaintenanceClass::Standard,
+        quay_compatible: false,
+    },
 ];
 
 #[cfg(test)]
@@ -1741,8 +1955,26 @@ mod profile_catalog_tests {
     use super::*;
 
     #[test]
-    fn catalog_has_at_least_24_profiles() {
-        assert!(RoadProfileCatalog::builtin().len() >= 24);
+    fn catalog_contains_all_29_builtin_profiles() {
+        assert_eq!(RoadProfileCatalog::builtin().len(), 29);
+    }
+
+    #[test]
+    fn builtin_profiles_are_sorted_by_id() {
+        let ids: Vec<_> = RoadProfileCatalog::builtin()
+            .iter()
+            .map(|profile| profile.id)
+            .collect();
+        assert!(ids.windows(2).all(|pair| pair[0] < pair[1]));
+    }
+
+    #[test]
+    fn road_profile_id_try_from_rejects_reserved_zero() {
+        assert_eq!(
+            RoadProfileId::try_from(0),
+            Err("road profile ID zero is reserved")
+        );
+        assert_eq!(RoadProfileId::try_from(1), Ok(RoadProfileId(1)));
     }
 
     #[test]
@@ -1761,6 +1993,7 @@ mod profile_catalog_tests {
         RoadProfileCatalog::builtin()
             .validate_all()
             .expect("built-in catalog must validate");
+        RoadProfileCatalog::ensure_builtin_valid().expect("cached validation must pass");
     }
 
     #[test]
@@ -2367,6 +2600,86 @@ mod profile_catalog_tests {
     }
 
     #[test]
+    fn optional_road_features_have_builtin_profiles() {
+        let catalog = RoadProfileCatalog::builtin();
+        assert!(
+            catalog
+                .get(SMALL_PARKING_STREET)
+                .unwrap()
+                .features
+                .contains(RoadFeatureSet::PARKING)
+        );
+        assert!(
+            catalog
+                .get(MEDIUM_PARKING_AVENUE)
+                .unwrap()
+                .features
+                .contains(RoadFeatureSet::PARKING)
+        );
+        assert!(
+            catalog
+                .get(SMALL_BIKE_LANE_STREET)
+                .unwrap()
+                .features
+                .contains(RoadFeatureSet::BIKE_LANE)
+        );
+        assert!(
+            catalog
+                .get(SMALL_TREE_VERGE_STREET)
+                .unwrap()
+                .features
+                .contains(RoadFeatureSet::TREE_VERGE)
+        );
+        assert!(
+            catalog
+                .get(SMALL_GRASS_VERGE_STREET)
+                .unwrap()
+                .features
+                .contains(RoadFeatureSet::GRASS_VERGE)
+        );
+    }
+
+    #[test]
+    fn builtin_profile_ids_and_names_are_a_stable_golden_contract() {
+        let expected: [(u16, &str); 29] = [
+            (1, "Dirt Local Two-Way"),
+            (2, "Gravel Local Two-Way"),
+            (3, "Gravel One-Way"),
+            (4, "Alley Two-Way"),
+            (5, "One-Way Alley"),
+            (6, "Small Two-Lane Two-Way"),
+            (7, "Small Two-Lane One-Way"),
+            (8, "Medium Four-Lane Two-Way"),
+            (9, "Medium Asymmetric 3+1"),
+            (10, "Medium Asymmetric 3+2"),
+            (11, "Large Six-Lane Two-Way"),
+            (12, "Large Asymmetric 4+2"),
+            (13, "Large Asymmetric 5+2"),
+            (14, "Highway Two-Lane"),
+            (15, "Highway Three-Lane"),
+            (16, "Highway Four-Lane"),
+            (17, "Highway Six-Lane"),
+            (18, "Highway Asymmetric 3+2"),
+            (19, "Highway Asymmetric 4+2"),
+            (20, "Highway Asymmetric 5+2"),
+            (21, "Pedestrian Path"),
+            (22, "Pedestrian Street"),
+            (23, "Bus/Service-Only"),
+            (24, "Tram-Only Alignment"),
+            (25, "Small Parking Street"),
+            (26, "Small Bike-Lane Street"),
+            (27, "Small Tree-Verge Street"),
+            (28, "Small Grass-Verge Street"),
+            (29, "Medium Parking Avenue"),
+        ];
+        let actual: Vec<_> = RoadProfileCatalog::builtin()
+            .iter()
+            .map(|profile| (profile.id.0, profile.name))
+            .collect();
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
     fn named_constants_match_table() {
         assert_eq!(DIRT_LOCAL_TWO_WAY.0, 1);
         assert_eq!(GRAVEL_LOCAL_TWO_WAY.0, 2);
@@ -2392,5 +2705,10 @@ mod profile_catalog_tests {
         assert_eq!(PEDESTRIAN_STREET.0, 22);
         assert_eq!(BUS_SERVICE_ONLY.0, 23);
         assert_eq!(TRAM_ONLY.0, 24);
+        assert_eq!(SMALL_PARKING_STREET.0, 25);
+        assert_eq!(SMALL_BIKE_LANE_STREET.0, 26);
+        assert_eq!(SMALL_TREE_VERGE_STREET.0, 27);
+        assert_eq!(SMALL_GRASS_VERGE_STREET.0, 28);
+        assert_eq!(MEDIUM_PARKING_AVENUE.0, 29);
     }
 }

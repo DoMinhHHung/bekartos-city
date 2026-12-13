@@ -37,6 +37,10 @@ impl LotId {
         roads.has_road_frontage(self.0)
     }
 
+    pub fn has_road_frontage_for(self, roads: &RoadGraph, zone: ZoneKind) -> bool {
+        roads.has_road_frontage_for(self.0, zone)
+    }
+
     pub fn developable_zone(
         self,
         map: &MapResource,
@@ -46,7 +50,7 @@ impl LotId {
             return Err(LotError::RoadOccupied);
         }
         let zone = self.zone(map)?;
-        if !self.has_road_frontage(roads) {
+        if !self.has_road_frontage_for(roads, zone) {
             return Err(LotError::NoRoadFrontage);
         }
         Ok(zone)
@@ -220,10 +224,9 @@ mod tests {
 
     fn cardinal_extension(cardinal: TileCoord) -> TileCoord {
         match (cardinal.x - 4, cardinal.y - 4) {
-            (-1, 0) => tile(cardinal.x - 1, cardinal.y),
-            (1, 0) => tile(cardinal.x + 1, cardinal.y),
-            (0, -1) => tile(cardinal.x, cardinal.y - 1),
-            _ => tile(cardinal.x, cardinal.y + 1),
+            (-1, 0) | (1, 0) => tile(cardinal.x, cardinal.y + 1),
+            (0, -1) | (0, 1) => tile(cardinal.x + 1, cardinal.y),
+            _ => unreachable!("cardinal neighbor must be one tile from lot"),
         }
     }
 
