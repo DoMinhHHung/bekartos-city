@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{
     RoadClass, RoadGeometryError, RoadPoint, RoadPolyline, RoadProfileCatalog, RoadProfileId,
-    RoadSegmentId, RoadSegmentRecord,
+    RoadSegmentId, RoadSegmentRecord, RoadSegmentSourceRange,
 };
 
 pub const BUILTIN_ROAD_PROFILE_COUNT: usize = 29;
@@ -53,6 +53,7 @@ pub enum RoadTopologyError {
     InvalidCandidateIndex,
     DuplicateCandidatePair,
     IncompleteCandidatePairs,
+    SourceParameterCollision,
     SelfIntersection(RoadSegmentId),
     IncompatibleProfiles {
         first: RoadSegmentId,
@@ -224,7 +225,8 @@ impl RoadJunction {
 pub struct RoadSegmentSplitPoint {
     point: RoadPoint,
     source_parameter: u32,
-    junction_index: usize,
+    junction_index: Option<usize>,
+    endpoint: bool,
 }
 
 impl RoadSegmentSplitPoint {
@@ -236,12 +238,38 @@ impl RoadSegmentSplitPoint {
         self.source_parameter
     }
 
-    pub const fn junction_index(self) -> usize {
+    pub const fn junction_index(self) -> Option<usize> {
         self.junction_index
     }
 
     pub const fn is_endpoint(self) -> bool {
-        self.source_parameter == 0 || self.source_parameter == u32::MAX
+        self.endpoint
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RoadTopologyEdge {
+    segment_id: RoadSegmentId,
+    source_range: RoadSegmentSourceRange,
+    start: RoadPoint,
+    end: RoadPoint,
+}
+
+impl RoadTopologyEdge {
+    pub const fn segment_id(self) -> RoadSegmentId {
+        self.segment_id
+    }
+
+    pub const fn source_range(self) -> RoadSegmentSourceRange {
+        self.source_range
+    }
+
+    pub const fn start(self) -> RoadPoint {
+        self.start
+    }
+
+    pub const fn end(self) -> RoadPoint {
+        self.end
     }
 }
 
@@ -294,6 +322,7 @@ fn bounds_overlap(first: RoadBounds, second: RoadBounds) -> bool {
 pub struct RoadTopologyPlan {
     junctions: Vec<RoadJunction>,
     segment_splits: Vec<RoadSegmentSplitPlan>,
+    topology_edges: Vec<RoadTopologyEdge>,
     candidate_pair_count: usize,
     tested_segment_pair_count: usize,
 }
@@ -531,32 +560,102 @@ impl RoadTopologyPlan {
             })
             .collect();
 
-        let mut split_points: BTreeMap<RoadSegmentId, Vec<RoadSegmentSplitPoint>> = BTreeMap::new();
+        let mut split_points: BTreeMap<
+            RoadSegmentId,
+            BTreeMap<u32, RoadSegmentSplitPoint>,
+        > = BTreeMap::new();
+        for segment in segments {
+            let parameters = segment.centerline.source_parameters();
+            let points = segment.centerline.points();
+            let segment_splits = split_points.entry(segment.id).or_default();
+            segment_splits.insert(
+                parameters[0],
+                RoadSegmentSplitPoint {
+                    point: points[0],
+                    source_parameter: parameters[0],
+                    junction_index: None,
+                    endpoint: true,
+                },
+            );
+            let last_index = parameters.len() - 1;
+            segment_splits.insert(
+                parameters[last_index],
+                RoadSegmentSplitPoint {
+                    point: points[last_index],
+                    source_parameter: parameters[last_index],
+                    junction_index: None,
+                    endpoint: true,
+                },
+            );
+        }
+
         for (junction_index, junction) in junctions.iter().enumerate() {
             for incident in &junction.incidents {
-                split_points
-                    .entry(incident.segment_id)
-                    .or_default()
-                    .push(RoadSegmentSplitPoint {
-                        point: junction.point,
-                        source_parameter: incident.source_parameter,
-                        junction_index,
-                    });
+                let Some(segment) = segment_indices
+                    .get(&incident.segment_id)
+                    .and_then(|index| segments.get(*index))
+                else {
+                    return Err(RoadTopologyError::InvalidCandidateIndex);
+                };
+                let parameters = segment.centerline.source_parameters();
+                let endpoint = incident.source_parameter == parameters[0]
+                    || incident.source_parameter == *parameters.last().unwrap();
+                let values = split_points.entry(incident.segment_id).or_default();
+                match values.get_mut(&incident.source_parameter) {
+                    Some(existing) => {
+                        if existing.point != junction.point {
+                            return Err(RoadTopologyError::SourceParameterCollision);
+                        }
+                        existing.junction_index = Some(junction_index);
+                        existing.endpoint |= endpoint;
+                    }
+                    None => {
+                        values.insert(
+                            incident.source_parameter,
+                            RoadSegmentSplitPoint {
+                                point: junction.point,
+                                source_parameter: incident.source_parameter,
+                                junction_index: Some(junction_index),
+                                endpoint,
+                            },
+                        );
+                    }
+                }
             }
         }
 
-        let segment_splits = split_points
+        let segment_splits: Vec<_> = split_points
             .into_iter()
-            .map(|(segment_id, mut points)| {
-                points.sort_by_key(|point| (point.source_parameter, point.point));
-                points.dedup_by_key(|point| point.source_parameter);
-                RoadSegmentSplitPlan { segment_id, points }
+            .map(|(segment_id, points)| RoadSegmentSplitPlan {
+                segment_id,
+                points: points.into_values().collect(),
             })
             .collect();
+
+        let mut topology_edges = Vec::new();
+        for split in &segment_splits {
+            for pair in split.points.windows(2) {
+                let source_range = RoadSegmentSourceRange::new(
+                    pair[0].source_parameter,
+                    pair[1].source_parameter,
+                )
+                .ok_or(RoadTopologyError::SourceParameterCollision)?;
+                if pair[0].point == pair[1].point {
+                    return Err(RoadTopologyError::SourceParameterCollision);
+                }
+                topology_edges.push(RoadTopologyEdge {
+                    segment_id: split.segment_id,
+                    source_range,
+                    start: pair[0].point,
+                    end: pair[1].point,
+                });
+            }
+        }
 
         Ok(Self {
             junctions,
             segment_splits,
+            topology_edges,
             candidate_pair_count: normalized_pairs.len(),
             tested_segment_pair_count,
         })
@@ -568,6 +667,10 @@ impl RoadTopologyPlan {
 
     pub fn segment_splits(&self) -> &[RoadSegmentSplitPlan] {
         &self.segment_splits
+    }
+
+    pub fn topology_edges(&self) -> &[RoadTopologyEdge] {
+        &self.topology_edges
     }
 
     pub const fn candidate_pair_count(&self) -> usize {
@@ -621,6 +724,45 @@ mod tests {
                 .unwrap()
                 .junctions()
                 .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn topology_plan_emits_edges_for_isolated_and_split_segments() {
+        let matrix = RoadConnectionMatrix::builtin().unwrap();
+        let segments = vec![
+            segment(
+                1,
+                crate::profile_ids::SMALL_TWO_LANE_TWO_WAY,
+                &[(0, 4 * 256), (8 * 256, 4 * 256)],
+            ),
+            segment(
+                2,
+                crate::profile_ids::SMALL_TWO_LANE_TWO_WAY,
+                &[(4 * 256, 0), (4 * 256, 8 * 256)],
+            ),
+            segment(
+                3,
+                crate::profile_ids::SMALL_TWO_LANE_TWO_WAY,
+                &[(20 * 256, 0), (24 * 256, 0)],
+            ),
+        ];
+        let candidates = RoadTopologyPlan::candidate_pairs_for(&segments).unwrap();
+        let plan = RoadTopologyPlan::build(&segments, &candidates, &matrix).unwrap();
+
+        assert_eq!(plan.junctions().len(), 1);
+        assert_eq!(plan.segment_splits().len(), 3);
+        assert_eq!(plan.topology_edges().len(), 5);
+        assert!(plan.segment_splits().iter().all(|split| {
+            split.points().first().is_some_and(|point| point.is_endpoint())
+                && split.points().last().is_some_and(|point| point.is_endpoint())
+        }));
+        assert_eq!(
+            plan.topology_edges()
+                .iter()
+                .filter(|edge| edge.segment_id() == RoadSegmentId::new(3).unwrap())
+                .count(),
             1
         );
     }
