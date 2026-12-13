@@ -1141,13 +1141,13 @@ fn command_queue_rejects_enqueues_after_4096_pending_commands() {
 
 #[test]
 fn command_queue_work_budget_limits_long_road_segments_and_preserves_fifo() {
-    let mut app = schedule_test_app_with_dimensions(10.0, 100, 1_000, 12);
+    let mut app = schedule_test_app_with_dimensions(10.0, 100, 1_025, 12);
     app.world_mut()
         .resource_mut::<CityBudget>()
         .available_minor_units = i64::MAX;
     let requests = [1, 3, 5, 7, 9].map(|y| RoadProfileSegmentRequested {
         start: TileCoord { x: 0, y },
-        end: TileCoord { x: 999, y },
+        end: TileCoord { x: 1_024, y },
         profile_id: profile_ids::DIRT_LOCAL_TWO_WAY,
     });
     {
@@ -1161,18 +1161,18 @@ fn command_queue_work_budget_limits_long_road_segments_and_preserves_fifo() {
     {
         let queue = app.world().resource::<CommandQueue>();
         let metrics = app.world().resource::<CommandQueueMetrics>();
-        assert_eq!(metrics.commands_processed_last_tick, 4);
-        assert_eq!(queue.len(), 1);
+        assert_eq!(metrics.commands_processed_last_tick, 3);
+        assert_eq!(queue.len(), 2);
         assert_eq!(
             queue.pending.front(),
-            Some(&SimulationCommand::RoadProfileSegment(requests[4]))
+            Some(&SimulationCommand::RoadProfileSegment(requests[3]))
         );
     }
-    assert_eq!(app.world().resource::<RoadGraph>().edge_count(), 4 * 999);
+    assert_eq!(app.world().resource::<RoadGraph>().edge_count(), 3 * 1_024);
 
     app.update();
     assert!(app.world().resource::<CommandQueue>().is_empty());
-    assert_eq!(app.world().resource::<RoadGraph>().edge_count(), 5 * 999);
+    assert_eq!(app.world().resource::<RoadGraph>().edge_count(), 5 * 1_024);
 }
 
 #[test]
