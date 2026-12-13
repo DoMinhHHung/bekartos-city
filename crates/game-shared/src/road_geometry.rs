@@ -534,10 +534,22 @@ fn point_within_segment_distance(
     end: ScaledPoint,
     tolerance: i128,
 ) -> Result<bool, RoadGeometryError> {
-    let dx = end.x.checked_sub(start.x).ok_or(RoadGeometryError::ArithmeticOverflow)?;
-    let dy = end.y.checked_sub(start.y).ok_or(RoadGeometryError::ArithmeticOverflow)?;
-    let px = point.x.checked_sub(start.x).ok_or(RoadGeometryError::ArithmeticOverflow)?;
-    let py = point.y.checked_sub(start.y).ok_or(RoadGeometryError::ArithmeticOverflow)?;
+    let dx = end
+        .x
+        .checked_sub(start.x)
+        .ok_or(RoadGeometryError::ArithmeticOverflow)?;
+    let dy = end
+        .y
+        .checked_sub(start.y)
+        .ok_or(RoadGeometryError::ArithmeticOverflow)?;
+    let px = point
+        .x
+        .checked_sub(start.x)
+        .ok_or(RoadGeometryError::ArithmeticOverflow)?;
+    let py = point
+        .y
+        .checked_sub(start.y)
+        .ok_or(RoadGeometryError::ArithmeticOverflow)?;
     let length_squared = squared_distance(dx, dy)?;
     let tolerance_squared = tolerance
         .checked_mul(tolerance)
@@ -555,8 +567,14 @@ fn point_within_segment_distance(
         return Ok(squared_distance(px, py)? <= tolerance_squared);
     }
     if projection >= length_squared {
-        let ex = point.x.checked_sub(end.x).ok_or(RoadGeometryError::ArithmeticOverflow)?;
-        let ey = point.y.checked_sub(end.y).ok_or(RoadGeometryError::ArithmeticOverflow)?;
+        let ex = point
+            .x
+            .checked_sub(end.x)
+            .ok_or(RoadGeometryError::ArithmeticOverflow)?;
+        let ey = point
+            .y
+            .checked_sub(end.y)
+            .ok_or(RoadGeometryError::ArithmeticOverflow)?;
         return Ok(squared_distance(ex, ey)? <= tolerance_squared);
     }
 
@@ -715,7 +733,10 @@ mod tests {
             x: i128::MAX / 2,
             y: 0,
         };
-        let point = ScaledPoint { x: 0, y: i128::MAX / 2 };
+        let point = ScaledPoint {
+            x: 0,
+            y: i128::MAX / 2,
+        };
         assert_eq!(
             point_within_segment_distance(point, start, end, 4),
             Err(RoadGeometryError::ArithmeticOverflow)
