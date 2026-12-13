@@ -1,142 +1,103 @@
 # P03-T02 — Road Network v2: Catalog, Curves, Tools, and Intersections
 
-Status: P03-T02A (profile catalog and migration) complete on feat/p03-t02a-road-profile-catalog; P03-T02B (curved geometry and graph) is next. The full P03-T02 milestone remains in progress until slices A–E and end-to-end acceptance gates are complete.
+Status: P03-T02A (profile catalog and migration) is complete on `main`. P03-T02B (deterministic quantized curve geometry) is being implemented on `feat/p03-t02b-quantized-curve-geometry`. P03-T02 as a whole remains in progress.
 
 ## Goal
 
-Replace the current two-type, orthogonal tile-path prototype with a data-driven road network suitable for a Cities: Skylines-style city builder. Preserve simulation authority and stable topology; do not model every road as a single enum variant or as a boolean road tile.
+Evolve the orthogonal prototype into a profile-driven road network while preserving authoritative simulation state, stable topology, deterministic behavior, and all existing Local/Collector behavior.
 
-## Reference behavior researched
+## Current baseline
 
-- Cities: Skylines (CS1) documents Straight, Curved, Freeform, and Upgrade road tools, zone-grid snapping, and one-way direction based on the drawn segment direction. Its manual also notes that road classes affect zoning suitability, noise, and nearby land value.
-- Cities: Skylines II groups roads into Small, Medium, Large, and Highway categories; supports two-way, one-way, and asymmetric lane layouts; and adds Grid, Parallel, Replace, snapping/guides, elevation, cut/fill, bridges, tunnels, ramps, pedestrian streets/paths, bus-only roads, bus lanes, tram tracks, intersections, and roundabouts.
-- CS2's later road updates add more asymmetric lane combinations, parking-road variants, one-way gravel/alley/pedestrian streets, cul-de-sacs, and route/traffic diagnostics.
+P03-T02A provides 29 stable road profiles, profile metadata on graph edges, one-way/asymmetric direction data, explicit zone frontage policies, and bounded fixed-tick profile-placement commands. The current authoritative `RoadGraph` is still an orthogonal tile-center graph. Legacy Local/Collector costs, overlap behavior, node identity, side-aligned frontage, and zone-retention behavior are compatibility contracts.
 
-References:
-- CS1 User Manual, Roads: https://shared.akamaihd.net/store_item_assets/steam/apps/255710/manuals/CitiesSkylines-UserManual_EN.pdf
-- CS2 Road Tools feature: https://www.paradoxinteractive.com/games/cities-skylines-ii/features/road-tools
-- CS2 Detailer's Patch #2: https://www.paradoxinteractive.com/games/cities-skylines-ii/news/detailers-patch-2
+The current graph has no persisted-road DTO. Persistence must remain out of scope until a versioned save format and migrations are designed.
 
-## Scope and catalog
+## P03-T02A — Profile catalog and migration
 
-### 1. Data-driven road profiles
+Status: complete.
 
-Use stable profile IDs and profile data, not a growing enum whose variants encode every combination.
+- Stable IDs and 29 validated built-in profiles.
+- Small/Medium/Large/Highway classes, surface, lane layout, transit, cross-section, features, access and frontage policy.
+- Legacy `RoadType::Local` and `RoadType::Collector` map to profile IDs 6 and 8.
+- Directional lane and cross-section accessors are correct from either endpoint.
+- Existing straight-road costs and graph behavior remain unchanged.
+- Profile placement runs through the fixed-tick FIFO queue with its existing command/work/pending limits.
+- Profile frontage is explicitly defined and pinned by golden tests.
 
-- Road class: Small, Medium, Large, Highway.
-- Surface: Dirt/gravel/asphalt/concrete.
-- Lane layout: lane count per direction, two-way, one-way, and asymmetric layouts (for example 3+1, 4+2, 5+2, 3+2).
-- Cross-section features: sidewalks, wide sidewalks, parking, bike lanes, bus lanes, tram tracks, median, grass/tree verges, and sound barriers.
-- Access policy: allowed vehicle classes, pedestrian access, service/delivery access, and whether adjacent zoning/frontage is allowed.
-- Operational metadata: speed class, width, construction cost, maintenance/noise parameters, and elevation/structure compatibility.
+## P03-T02B — Deterministic quantized curve geometry
 
-Initial profile families should include:
-- Dirt/gravel local road and one-way gravel road.
-- Alley and one-way alley.
-- Small two-lane two-way and one-way roads.
-- Medium four-lane two-way and asymmetric roads.
-- Large six-lane and asymmetric six-/seven-lane roads.
-- Highway two-/three-/four-/six-lane and asymmetric highway variants.
-- Pedestrian path, pedestrian street, bus-only/service road, and tram-only alignment.
-- Parking-road profiles and quay/shoreline-compatible profile hooks where relevant.
+Goal: establish a small, independently testable geometry kernel. This slice does not mutate `RoadGraph`, `MapResource`, budget, frontage, or simulation queues.
 
-Optional road features must be composable modifiers where possible, not duplicated profile types.
+Implementation contract:
 
-### 2. Stable road geometry and topology
+- Authoritative points use signed integer quanta: 256 quanta per tile. The unit is independent of the configured meter size and is not a render-space transform.
+- A tile center maps exactly to `tile * 256 + 128`, including negative and extreme `TileCoord` values.
+- Supported coordinates are bounded to the signed tile-coordinate domain. All geometric products use checked `i128` intermediates.
+- The first curve primitive is a cubic Bézier with four explicit control points. Open and closed curves are valid geometry inputs; topology will decide later whether a closed road loop is supported.
+- Curve parameters use a Q24 interval from 0 through 2^24. Samples are emitted in increasing parameter order; the original start and end points are preserved exactly.
+- Subdivision uses integer de Casteljau midpoint operations with round-to-nearest, ties-to-even. No floating-point arithmetic or platform-dependent trigonometry is used in authoritative sampling.
+- A leaf is accepted only when both control points lie within the configured conservative distance tolerance of the finite chord segment and the chord is within the configured maximum length.
+- Sampling is iterative and bounded by a maximum subdivision depth and maximum sample count. Invalid options, arithmetic overflow, or an unmet bound produce an error; partial sample output is never returned.
+- The returned deviation field is a conservative upper bound equal to the configured flatness tolerance plus the maximum subdivision depth, accounting for the bounded integer midpoint rounding error.
+- The defaults are 4 quanta flatness, 64 quanta maximum chord length, depth 16, and 4,097 samples. Limits are validated before work starts.
 
-- Introduce stable RoadSegmentId and explicit intersection/node identity independent from ECS Entity IDs.
-- Represent centerlines as quantized world-space points. Keep authoritative geometry deterministic and serializable; do not use render transforms as source of truth.
-- Support straight segments, quadratic/cubic curve segments, and freeform polylines.
-- Sample curves using bounded error/spacing and deterministic quantization; produce a tile/lot frontage footprint separately from the visual mesh.
-- Split segments at intersections and maintain reciprocal graph connectivity.
-- Preserve stable IDs when a segment is replaced/upgraded where topology allows.
-- Validate self-intersection, duplicate/overlapping geometry, invalid endpoints, minimum radius, width conflicts, and out-of-world coordinates atomically.
+Explicitly out of scope for T02B:
 
-### 3. Road placement tools
+- Road segment IDs, topology nodes/edges, overlap ownership, edge splitting, graph connectivity, and removal.
+- Curve/curve or curve/line intersection detection.
+- Road-width occupancy, tile footprint, zoning frontage, lot generation, and class compatibility at junctions.
+- Road construction cost and budget mutation.
+- Serialization migration, simulation queue integration, road meshes, previews, and placement tools.
+- Minimum-radius enforcement, bridges, tunnels, ramps, and roundabouts.
 
-- Straight: two-point placement.
-- Curved: start, bend/control point, end.
-- Freeform: append waypoints with cancel/finish behavior.
-- Grid: three-stage rectangular road-grid placement.
-- Parallel: generate paired centerlines at configurable spacing; maintain consistent offsets through curves.
-- Upgrade/Replace: replace profile or modifiers on existing segments while preserving compatible topology.
-- Snapping: endpoints, intersections, segment midpoints, angle increments, zone grid, and parallel alignment.
-- Road guides: length, angle, grade/slope, radius, width, cost, and invalid-placement feedback.
+These are intentionally excluded rather than approximated with an algorithm whose correctness has not been established.
 
-### 4. Structures and intersections
+## Follow-on implementation slices
 
-- Ground-level, elevated, bridge, tunnel, and cut/fill road sections with explicit clearance and grade constraints.
-- Entry/exit ramps and lane merges for highways.
-- Automatic T and cross intersections when compatible segments cross.
-- Roundabouts with configurable size and lane configuration.
-- Cul-de-sacs and supported transition pieces.
-- Intersection controls: traffic lights, stop/yield signs, crosswalks, turn-lane metadata, and pedestrian crossings.
+1. **P03-T02C — Segment identity and graph integration**
+   - Introduce stable logical segment identity separately from topology edge identity.
+   - Define an explicit polyline/curve segment DTO and canonical parameter intervals.
+   - Define ownership for shared topology edges and deterministic split/reverse/delete semantics.
+   - Preserve the existing orthogonal graph API and all legacy Local/Collector fixtures through an adapter.
+   - Establish transactional plan/apply semantics and version/revision checks before mutating map, graph, or budget.
 
-### 5. Rendering and chunk streaming
+2. **P03-T02D — Intersections, occupancy, and frontage**
+   - Choose and prove a bounded deterministic intersection algorithm; reject unresolved/ambiguous inputs rather than silently miss crossings.
+   - Define endpoint, tangent, overlap, multi-way, and near-coincident policies.
+   - Add spatial indexing with validated limits and complete candidate enumeration.
+   - Define exact integer footprint and side-based frontage algorithms, including negative chunk boundaries.
+   - Add the complete profile-pair compatibility fixture. Highway-to-local access requires explicit transition/ramp topology.
+   - Preserve zone state when road access is removed.
 
-- Generate road ribbon meshes from centerline plus profile cross-section; include lane markings, sidewalks, medians, and optional feature meshes.
-- Clip or partition long road meshes by chunk without changing authoritative segment identity.
-- Rebuild only chunks touched by topology/profile/feature changes.
-- Keep preview meshes separate from authoritative road state.
-- Batch geometry by chunk/profile where it improves measured performance; avoid per-tile entity explosion.
-- Keep visual material/mesh caches bounded and reusable.
+3. **P03-T02E — Road mesh and preview**
+   - Generate profile-aware ribbon meshes from authoritative centerline samples and cross sections.
+   - Partition geometry by chunk without changing logical segment identity.
+   - Rebuild only dirty chunk/profile outputs and bound retained render caches.
+   - Keep preview output separate from authoritative simulation state.
 
-### 6. Simulation semantics
-
-- One-way direction follows segment orientation.
-- Lane direction and allowed traffic classes are explicit data.
-- Zoning frontage is derived from road geometry and profile policy, not simply any adjacent road tile.
-- Road upgrades/replacements are atomic and have deterministic costs.
-- Bus/tram/bike/pedestrian facilities are represented now as network metadata; actual transit/traffic simulation is a later milestone.
-- Road maintenance, parking choice, traffic flow, route finding, and noise/land-value effects are later simulation systems unless explicitly added by a separate scope.
-
-## Implementation slices
-
-1. **[x] P03-T02A — Road profile catalog and migration**
-   - Define stable profile IDs, categories, cross-section and access metadata.
-   - Add built-in parking, bike-lane, tree-verge, and grass-verge presets.
-   - Store profile identity and the drawn forward endpoint on authoritative road edges; keep graph nodes topology-only so different profiles share intersections. Directional lane, bus-lane, and left/right cross-section allocations remain correct when traversing either endpoint.
-   - Map legacy Local/Collector requests to stable profile IDs 6/8 with unchanged 15,000 minor-unit per-tile costs.
-   - Apply construction cost from profile metadata and explicit per-profile `FrontageZones`: dirt/gravel and Small+ local profiles allow R/C/I; alleys and pedestrian paths allow R; pedestrian streets allow R/C; Highway, Bus-Service-Only, and Tram-Only profiles allow no zoning frontage. Industrial frontage requires both delivery and service access.
-   - Count frontage only on a road side aligned with the lot-facing side; segment end caps do not grant frontage.
-   - Add a profile-ID fixed-tick command path while preserving legacy request compatibility; cap processing at 64 commands and 4,096 work units per tick, cap pending commands at 4,096, reject/count queue-full enqueues, and expose queue depth plus last-tick processed count.
-   - Add graph, frontage, cost, migration, fixed-tick, and workspace regression tests.
-
-2. **P03-T02B — Curved geometry and road graph**
-   - Add quantized geometry, stable segment IDs, curve sampling, intersection splitting, and atomic path validation.
-   - Keep zoning frontage footprint consistent across positive/negative chunk boundaries.
-   - Add a RoadClass/profile compatibility matrix for at-grade intersections; highway connections to local roads require explicit ramp/transition topology.
-   - Keep current all-profile shared-node behavior explicitly provisional until the compatibility gate is implemented.
-
-3. **P03-T02C — Road mesh and preview**
-   - Build profile-aware ribbon meshes, lane markings, and chunk-local render cache.
-   - Add preview validation and tests for chunk clipping/dirty rebuilds.
-
-4. **P03-T02D — Road tools and UI**
+4. **P03-T02F — Road tools and UI**
    - Implement Straight, Curved, Freeform, Grid, Parallel, and Replace/Upgrade modes.
-   - Add built-in profile selection to the client; current placement still submits legacy `RoadType::Local` requests.
-   - Implement atomic profile upgrades/replacements on existing segments with deterministic cost and topology preservation.
-   - Add snap targets, road guides, keyboard/mouse/touch state machines, and cancel semantics.
+   - Add profile selection, endpoint/intersection/midpoint/angle/zone-grid snapping, and deterministic road guides.
+   - Make client placement preview a pure query; only fixed-tick simulation acceptance changes authoritative state.
+   - Preserve cancel/undo semantics and mouse/touch input behavior.
 
-5. **P03-T02E — Structures and intersections**
-   - Add elevation, bridges/tunnels/cut-fill, ramps, roundabouts, cul-de-sacs, and intersection controls.
-   - Add topology and clearance regression tests.
+5. **P03-T02G — Structures and intersection controls**
+   - Add elevation sections, bridge/tunnel/cut-fill constraints, ramps, roundabouts, cul-de-sacs, and supported intersection controls.
+   - Add topology, clearance, and chunk-boundary regression tests.
 
-## P03-T02A completion record
+## Acceptance gates for the complete P03-T02 milestone
 
-P03-T02A provides the current non-persistent orthogonal graph foundation: road edges store RoadProfileId and canonical/directional orientation; legacy RoadType requests map to profiles 6/8; profile requests apply through the fixed-tick simulation queue with a 64-command limit, a 4,096-work-unit limit, and a 4,096-command pending cap; the queue preserves FIFO order and exposes depth, per-tick processed count, and rejected-full enqueue count. Costs and explicit per-profile frontage-zone sets come from the catalog; frontage is side-based and road end caps do not count; the 29-by-3 profile frontage policy is pinned by a golden test; stale plans cannot overwrite committed graph orientation; malformed edge endpoint accessors return None; lane, bus-lane, and cross-section orientation is exposed relative to either valid endpoint; symmetric graph state is independent of draw direction; invalid profiles and stale plans fail before mutation. The client still submits legacy Local requests; profile selection is P03-T02D work. RoadGraph is not serialized, so there is no persisted graph-save migration yet. A future versioned save DTO must persist profile IDs and migrate legacy RoadType values before save/load ships.
-
-## Acceptance criteria
-
-- The immutable domain catalog contains all initial built-in profiles with valid width, lane direction, cross-section, explicit zone frontage, and cost metadata. Client profile selection and previews are delivered in P03-T02D; the current client still submits legacy `RoadType::Local` requests.
-- Straight/curved/freeform/grid/parallel placement works with deterministic previews and atomic simulation acceptance/rejection.
-- Curves render smoothly at multiple zoom levels and do not collapse into blocky tile paths.
-- Crossings produce one stable intersection and valid connected topology; removing/replacing a segment preserves unrelated connections.
-- One-way and asymmetric direction semantics are correct.
+- Straight/curved/freeform placement is deterministic and commits atomically.
+- Curves remain topologically connected through crossings and shared nodes; removal preserves unrelated segments.
+- Existing Local/Collector costs, duplicate rejection, partial-overlap behavior, frontage, and graph effects remain unchanged.
+- One-way and asymmetric direction semantics are correct along all split edges and junction approaches.
+- Highway/local transitions require explicit supported topology.
+- Zone frontage is derived from the geometric road side and profile policy; loss of frontage never silently deletes placed zones/buildings.
 - Chunk streaming does not lose, duplicate, or visually detach road geometry.
-- Existing Local/Collector test fixtures and data can be migrated without changing intended topology.
-- Desktop and WASM builds pass; native mouse/touch runtime evidence and performance measurements are recorded before completion.
+- Native and WASM checks pass; runtime evidence and performance measurements are recorded before the full milestone is marked complete.
 
-## Explicit non-goals for this milestone
+## References
 
-No per-vehicle traffic AI, citywide pathfinding, transit timetables, parking search, road maintenance simulation, or detailed traffic economics. Those depend on the stable road network and belong to the traffic/economy phases.
+- Cities: Skylines (CS1) User Manual, Roads: https://shared.akamaihd.net/store_item_assets/steam/apps/255710/manuals/CitiesSkylines-UserManual_EN.pdf
+- Cities: Skylines II Road Tools: https://www.paradoxinteractive.com/games/cities-skylines-ii/features/road-tools
+- Cities: Skylines II Detailer's Patch #2: https://www.paradoxinteractive.com/games/cities-skylines-ii/news/detailers-patch-2

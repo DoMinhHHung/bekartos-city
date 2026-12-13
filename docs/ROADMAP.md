@@ -75,20 +75,21 @@ Acceptance: graph connectivity and invariants hold; repeated commands do not dup
 
 ## Phase 3 follow-up — Road Network v2 (XL)
 
-The current road graph is intentionally a basic orthogonal Local/Collector prototype. Do not treat it as the complete CS1/CS2-style road system.
+P03-T02A is complete. P03-T02B is being implemented as a bounded, deterministic geometry kernel before any curve geometry is allowed to mutate the legacy road graph. This deliberate split avoids coupling unproven curve intersection/footprint algorithms to the stable Local/Collector path.
 
-- [x] Add a data-driven Small/Medium/Large/Highway profile catalog with surface, lane count, one-way/asymmetric direction, access rules, zoning policy, composable road features, and stable IDs. P03-T02A integrates profiles into authoritative road edges, direction-aware cross-sections, cached catalog validation, bounded fixed-tick placement, and an ignored 10,000-lot/2,000-edge frontage microbenchmark; geometry/rendering remain later slices.
-- [x] Represent pedestrian paths/streets, bus-only/service roads, bus lanes, tram tracks, bike lanes, parking, sidewalks, medians, verges, and sound barriers in validated profile metadata and built-in presets; client selection and presentation remain later work.
-- [ ] Replace axis-aligned tile-only road paths with stable segment IDs and quantized centerline geometry.
-- [ ] Implement straight, curved, and freeform placement; deterministic curve sampling and intersection splitting.
-- [ ] Implement Grid, Parallel, profile selection, Replace/Upgrade, snapping, road guides, angle/grade/radius previews. Profile selection and atomic road upgrades remain unimplemented; occupied edges reject implicit profile changes.
-- [ ] Add profile-aware road ribbon meshes, lane markings, and chunk-local rebuilds.
-- [ ] Add elevated/bridge/tunnel/cut-fill sections, highway ramps, roundabouts, cul-de-sacs, and intersection controls. Add a RoadClass/profile compatibility matrix so highway-to-local connections require supported ramps/transitions rather than arbitrary at-grade joins.
-- [ ] Add migration and regression tests for legacy Local/Collector data and signed chunk boundaries.
+- [x] Add a data-driven Small/Medium/Large/Highway profile catalog with surface, lane count, one-way/asymmetric direction, access rules, zoning policy, composable road features, and stable IDs. P03-T02A integrates 29 profiles into authoritative straight-road edges and bounded fixed-tick placement.
+- [x] Represent pedestrian paths/streets, bus-only/service roads, bus lanes, tram tracks, bike lanes, parking, sidewalks, medians, verges, and sound barriers in validated profile metadata and built-in presets.
+- [ ] **P03-T02B:** Add deterministic fixed-point geometry primitives, signed tile-center conversion, cubic Bézier sampling, exact endpoint preservation, conservative deviation bounds, and strict work/sample limits. This slice does not mutate map/graph/budget or claim curve-road construction.
+- [ ] **P03-T02C:** Add stable logical segment IDs, parameterized geometry segments, topology-edge ownership, deterministic splitting/reversal/removal, legacy adapters, and revision-checked transactional graph integration.
+- [ ] **P03-T02D:** Add bounded curve intersections, candidate-complete spatial indexing, width occupancy, frontage footprints, profile-pair junction policy, and atomic map/graph/budget commits.
+- [ ] **P03-T02E:** Add profile-aware road ribbon meshes, lane markings, chunk-local caches, and preview validation.
+- [ ] **P03-T02F:** Add Straight, Curved, Freeform, Grid, Parallel, Replace/Upgrade tools, profile selection, snapping, road guides, cancel semantics, and touch input.
+- [ ] **P03-T02G:** Add supported elevation/bridge/tunnel/cut-fill sections, ramps, roundabouts, cul-de-sacs, and intersection controls.
+- [ ] Add migration and regression tests for legacy Local/Collector data and signed chunk boundaries at each integration stage.
 
-Deliverable: a profile-driven, curved road network with a complete initial road catalog and usable road-building tools. Traffic AI, route finding, parking choice, and transit simulation remain separate systems.
+Deliverable: a profile-driven, curved road network with deterministic geometry, connected intersections, complete road-building tools, and preserved legacy road behavior. Traffic AI, route finding, parking choice, and transit simulation remain separate systems.
 
-Acceptance: profile metadata drives visible geometry and zoning/access behavior; curves render smoothly and remain topologically connected; one-way/asymmetric direction is correct; upgrades and intersections are atomic; chunk streaming preserves road geometry; desktop and WASM builds pass with native runtime evidence. Detailed implementation slices and acceptance tests are in `docs/milestones/P03-T02-road-network-v2.md`.
+Acceptance: the geometry kernel meets its documented integer/error/work bounds; graph integration is transactional; curves remain connected across intersections and chunks; one-way/asymmetric direction is correct; legacy fixtures are unchanged; desktop and WASM builds pass with native runtime evidence. Full milestone completion is not inferred from P03-T02B alone.
 
 ## Phase 4 — Simulation tick, growth, and demand (L)
 
