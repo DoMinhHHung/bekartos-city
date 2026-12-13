@@ -35,7 +35,7 @@ impl<'de> Deserialize<'de> for TileSizeMillimeters {
         D: serde::Deserializer<'de>,
     {
         let value = u64::deserialize(deserializer)?;
-        Self::new(value).map_err(serde::de::Error::custom)
+        Self::new(value).map_err(|_| serde::de::Error::custom("tile size must be in the supported positive range"))
     }
 }
 

@@ -67,9 +67,7 @@ impl LotId {
             return Err(LotError::RoadOccupied);
         }
         let zone = self.zone(map)?;
-        if !roads.has_road_frontage_for(self.0, zone)
-            && !geometry.has_frontage_for(self.0, zone)
-        {
+        if !roads.has_road_frontage_for(self.0, zone) && !geometry.has_frontage_for(self.0, zone) {
             return Err(LotError::NoRoadFrontage);
         }
         Ok(zone)

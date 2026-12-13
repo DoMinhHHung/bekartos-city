@@ -560,10 +560,8 @@ impl RoadTopologyPlan {
             })
             .collect();
 
-        let mut split_points: BTreeMap<
-            RoadSegmentId,
-            BTreeMap<u32, RoadSegmentSplitPoint>,
-        > = BTreeMap::new();
+        let mut split_points: BTreeMap<RoadSegmentId, BTreeMap<u32, RoadSegmentSplitPoint>> =
+            BTreeMap::new();
         for segment in segments {
             let parameters = segment.centerline.source_parameters();
             let points = segment.centerline.points();
@@ -635,11 +633,9 @@ impl RoadTopologyPlan {
         let mut topology_edges = Vec::new();
         for split in &segment_splits {
             for pair in split.points.windows(2) {
-                let source_range = RoadSegmentSourceRange::new(
-                    pair[0].source_parameter,
-                    pair[1].source_parameter,
-                )
-                .ok_or(RoadTopologyError::SourceParameterCollision)?;
+                let source_range =
+                    RoadSegmentSourceRange::new(pair[0].source_parameter, pair[1].source_parameter)
+                        .ok_or(RoadTopologyError::SourceParameterCollision)?;
                 if pair[0].point == pair[1].point {
                     return Err(RoadTopologyError::SourceParameterCollision);
                 }
@@ -755,8 +751,14 @@ mod tests {
         assert_eq!(plan.segment_splits().len(), 3);
         assert_eq!(plan.topology_edges().len(), 5);
         assert!(plan.segment_splits().iter().all(|split| {
-            split.points().first().is_some_and(|point| point.is_endpoint())
-                && split.points().last().is_some_and(|point| point.is_endpoint())
+            split
+                .points()
+                .first()
+                .is_some_and(|point| point.is_endpoint())
+                && split
+                    .points()
+                    .last()
+                    .is_some_and(|point| point.is_endpoint())
         }));
         assert_eq!(
             plan.topology_edges()

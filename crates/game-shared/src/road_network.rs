@@ -4,11 +4,10 @@ use bevy_ecs::prelude::Resource;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    MapResource, RoadCurve, RoadFlattenOptions, RoadFootprint, RoadFootprintError,
-    RoadGeometryError, RoadGraph, RoadPoint, RoadPolyline, RoadProfileCatalog, RoadProfileId,
-    RoadSegmentId, RoadTopologyError, RoadTopologyPlan, RoadTopologySegment, TileCoord,
-    TileSizeMillimeters, ZoneKind, DEFAULT_ROAD_FLATNESS_TOLERANCE_QUANTA,
-    DEFAULT_ROAD_MAX_CHORD_LENGTH_QUANTA,
+    DEFAULT_ROAD_FLATNESS_TOLERANCE_QUANTA, DEFAULT_ROAD_MAX_CHORD_LENGTH_QUANTA, MapResource,
+    RoadCurve, RoadFlattenOptions, RoadFootprint, RoadFootprintError, RoadGeometryError, RoadGraph,
+    RoadPoint, RoadPolyline, RoadProfileCatalog, RoadProfileId, RoadSegmentId, RoadTopologyError,
+    RoadTopologyPlan, RoadTopologySegment, TileCoord, TileSizeMillimeters, ZoneKind,
 };
 
 pub const MAX_ROAD_GEOMETRY_NETWORK_SEGMENTS: usize = 64;
@@ -214,9 +213,7 @@ impl RoadGeometryNetwork {
         curve: RoadCurve,
         profile_id: RoadProfileId,
     ) -> Result<RoadGeometryAddPlan, RoadGeometryNetworkError> {
-        if self.segments.contains_key(&segment_id)
-            || roads.segment(segment_id).is_some()
-        {
+        if self.segments.contains_key(&segment_id) || roads.segment(segment_id).is_some() {
             return Err(RoadGeometryNetworkError::DuplicateSegmentId);
         }
 
@@ -243,7 +240,10 @@ impl RoadGeometryNetwork {
         .map_err(RoadGeometryNetworkError::Geometry)?;
         let centerline = curve.flatten(options)?;
         let tile_size_mm = TileSizeMillimeters::from_meters_f32(map.tile_size_meters)?;
-        if self.tile_size_mm.is_some_and(|existing| existing != tile_size_mm) {
+        if self
+            .tile_size_mm
+            .is_some_and(|existing| existing != tile_size_mm)
+        {
             return Err(RoadGeometryNetworkError::TileSizeChanged);
         }
 
@@ -415,20 +415,13 @@ impl RoadGeometryNetwork {
         Ok(next)
     }
 
-    fn rebuild_topology(
-        &mut self,
-        roads: &RoadGraph,
-    ) -> Result<usize, RoadGeometryNetworkError> {
+    fn rebuild_topology(&mut self, roads: &RoadGraph) -> Result<usize, RoadGeometryNetworkError> {
         let mut segments: Vec<_> = roads
             .segments()
             .map(RoadTopologySegment::from_record)
             .collect();
         segments.extend(self.segments.values().map(|record| {
-            RoadTopologySegment::new(
-                record.id,
-                record.profile_id,
-                record.centerline.clone(),
-            )
+            RoadTopologySegment::new(record.id, record.profile_id, record.centerline.clone())
         }));
         segments.sort_by_key(RoadTopologySegment::id);
         if segments.len() > MAX_ROAD_GEOMETRY_NETWORK_SEGMENTS {
@@ -446,8 +439,7 @@ impl RoadGeometryNetwork {
 
     fn rebuild_indexes(&mut self) -> Result<(), RoadGeometryNetworkError> {
         let mut occupied: BTreeMap<TileCoord, BTreeSet<RoadSegmentId>> = BTreeMap::new();
-        let mut frontage: BTreeMap<TileCoord, Vec<crate::RoadFootprintFrontage>> =
-            BTreeMap::new();
+        let mut frontage: BTreeMap<TileCoord, Vec<crate::RoadFootprintFrontage>> = BTreeMap::new();
         for record in self.segments.values() {
             for tile in record.footprint.occupied_tiles() {
                 occupied.entry(*tile).or_default().insert(record.id);
@@ -473,10 +465,7 @@ impl RoadGeometryNetwork {
     }
 }
 
-fn union_index_tiles(
-    first: &RoadGeometryNetwork,
-    second: &RoadGeometryNetwork,
-) -> Vec<TileCoord> {
+fn union_index_tiles(first: &RoadGeometryNetwork, second: &RoadGeometryNetwork) -> Vec<TileCoord> {
     let mut tiles = BTreeSet::new();
     tiles.extend(first.occupied_by_tile.keys().copied());
     tiles.extend(first.frontage_by_tile.keys().copied());
