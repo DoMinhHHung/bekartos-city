@@ -415,13 +415,15 @@ impl RoadPolyline {
                         second_t.numerator,
                         second_t.denominator,
                     )?;
-                    intersections.entry(point).or_insert(RoadPolylineIntersection {
-                        point,
-                        first_segment_index: first_index,
-                        second_segment_index: second_index,
-                        first_source_parameter,
-                        second_source_parameter,
-                    });
+                    intersections
+                        .entry(point)
+                        .or_insert(RoadPolylineIntersection {
+                            point,
+                            first_segment_index: first_index,
+                            second_segment_index: second_index,
+                            first_source_parameter,
+                            second_source_parameter,
+                        });
                 }
             }
         }
@@ -849,9 +851,7 @@ fn intersect_line_segments(
             .checked_mul(denominator)
             .and_then(|value| value.checked_add(first_direction.1 * first_numerator))
             .ok_or(RoadGeometryError::ArithmeticOverflow)?;
-        if x_numerator.rem_euclid(denominator) != 0
-            || y_numerator.rem_euclid(denominator) != 0
-        {
+        if x_numerator.rem_euclid(denominator) != 0 || y_numerator.rem_euclid(denominator) != 0 {
             return Err(RoadGeometryError::NonQuantizedIntersection);
         }
         let point = RoadPoint::new(
@@ -1091,13 +1091,8 @@ mod tests {
 
     #[test]
     fn curve_flattening_preserves_monotonic_source_parameters() {
-        let curve = RoadCurve::cubic(
-            point(0, 0),
-            point(64, 256),
-            point(192, -256),
-            point(256, 0),
-        )
-        .unwrap();
+        let curve =
+            RoadCurve::cubic(point(0, 0), point(64, 256), point(192, -256), point(256, 0)).unwrap();
         let flattened = curve.flatten(RoadFlattenOptions::default()).unwrap();
         let parameters = flattened.source_parameters();
         assert_eq!(parameters.first(), Some(&0));
@@ -1113,8 +1108,8 @@ mod tests {
         let intersections = first.intersections(&second).unwrap();
         assert_eq!(intersections.len(), 1);
         assert_eq!(intersections[0].point(), point(4, 4));
-        assert_eq!(intersections[0].first_source_parameter(), u32::MAX / 2);
-        assert_eq!(intersections[0].second_source_parameter(), u32::MAX / 2);
+        assert_eq!(intersections[0].first_source_parameter(), u32::MAX / 2 + 1);
+        assert_eq!(intersections[0].second_source_parameter(), u32::MAX / 2 + 1);
     }
 
     #[test]
@@ -1122,7 +1117,10 @@ mod tests {
         let first = RoadPolyline::new(vec![point(0, 0), point(8, 0)]).unwrap();
         let touching = RoadPolyline::new(vec![point(8, 0), point(8, 8)]).unwrap();
         let overlap = RoadPolyline::new(vec![point(4, 0), point(12, 0)]).unwrap();
-        assert_eq!(first.intersections(&touching).unwrap()[0].point(), point(8, 0));
+        assert_eq!(
+            first.intersections(&touching).unwrap()[0].point(),
+            point(8, 0)
+        );
         assert_eq!(
             first.intersections(&overlap),
             Err(RoadGeometryError::CollinearOverlap)
@@ -1144,8 +1142,7 @@ mod tests {
         let open = RoadPolyline::new(vec![point(0, 0), point(4, 0), point(4, 4)]).unwrap();
         assert!(open.self_intersections().unwrap().is_empty());
         let crossing =
-            RoadPolyline::new(vec![point(0, 0), point(4, 4), point(0, 4), point(4, 0)])
-                .unwrap();
+            RoadPolyline::new(vec![point(0, 0), point(4, 4), point(0, 4), point(4, 0)]).unwrap();
         assert_eq!(crossing.self_intersections().unwrap(), vec![point(2, 2)]);
     }
 

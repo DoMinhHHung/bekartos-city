@@ -164,6 +164,14 @@ enum RoadAxis {
 pub struct RoadSegmentId(u64);
 
 impl RoadSegmentId {
+    pub const fn new(value: u64) -> Option<Self> {
+        if value == 0 {
+            None
+        } else {
+            Some(Self(value))
+        }
+    }
+
     pub const fn value(self) -> u64 {
         self.0
     }
@@ -515,19 +523,41 @@ impl RoadGraph {
             .checked_add(1)
             .ok_or(RoadGraphError::SegmentIdExhausted)?;
         let segment_id = RoadSegmentId(next_segment_id);
+        let profile = RoadProfileCatalog::builtin()
+            .get(plan.profile_id)
+            .ok_or(RoadGraphError::UnknownRoadProfile(plan.profile_id))?;
+        let cross_section = profile.cross_section;
+        let directional_cross_section = cross_section.sidewalk_left_mm
+            != cross_section.sidewalk_right_mm
+            || cross_section.parking_left_mm != cross_section.parking_right_mm
+            || cross_section.bike_left_mm != cross_section.bike_right_mm
+            || cross_section.shoulder_left_mm != cross_section.shoulder_right_mm
+            || cross_section.verge_left_mm != cross_section.verge_right_mm;
+        let directional_profile = profile.lanes.forward != profile.lanes.reverse
+            || profile.bus_lanes.forward != profile.bus_lanes.reverse
+            || directional_cross_section;
+
+        let mut segment_path = plan.path.clone();
+        if !directional_profile
+            && segment_path.first().zip(segment_path.last()).is_some_and(
+                |(first, last)| first > last,
+            )
+        {
+            segment_path.reverse();
+        }
+
         let centerline = RoadPolyline::new(
-            plan.path
+            segment_path
                 .iter()
                 .map(|node| RoadPoint::from_tile(node.0))
                 .collect(),
         )
         .map_err(RoadGraphError::Geometry)?;
-        let edge_count = plan.path.len().saturating_sub(1);
+        let edge_count = segment_path.len().saturating_sub(1);
         if edge_count == 0 {
             return Err(RoadGraphError::StalePlan);
         }
-        let parts = plan
-            .path
+        let parts = segment_path
             .windows(2)
             .enumerate()
             .map(|(index, pair)| RoadSegmentPart {
