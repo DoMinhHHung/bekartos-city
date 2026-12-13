@@ -1226,6 +1226,52 @@ fn command_queue_processes_first_oversized_command_to_avoid_starvation() {
 }
 
 #[test]
+fn command_queue_accepts_exact_work_budget_and_reports_the_next_idle_tick() {
+    let mut app = schedule_test_app_with_dimensions(10.0, 100, 1_025, 12);
+    let point = |x, y| TileCoord { x, y };
+    // Three 1,025-tile commands and one 1,021-tile removal use exactly 4,096 units.
+    {
+        let mut queue = app.world_mut().resource_mut::<CommandQueue>();
+        for y in [1, 3, 5] {
+            assert!(queue.enqueue(profile_road_cmd(
+                point(0, y),
+                point(1_024, y),
+                profile_ids::DIRT_LOCAL_TWO_WAY,
+            )));
+        }
+        assert!(queue.enqueue_road_removal(RoadSegmentRemovalRequested {
+            start: point(0, 1),
+            end: point(1_020, 1),
+        }));
+        assert!(queue.enqueue_build(BuildRequested {
+            position: point(0, 0),
+            kind: BuildKind::Clear,
+        }));
+    }
+    app.world_mut()
+        .resource_mut::<CityBudget>()
+        .available_minor_units = i64::MAX;
+
+    app.update();
+    let metrics = app.world().resource::<CommandQueueMetrics>();
+    assert_eq!(metrics.commands_processed_last_tick, 4);
+    assert_eq!(metrics.command_queue_depth, 1);
+    let roads = app.world().resource::<RoadGraph>();
+    assert!(!roads.has_road_tile(point(0, 1)));
+    assert!(roads.has_road_tile(point(1_024, 1)));
+
+    app.update();
+    let metrics = app.world().resource::<CommandQueueMetrics>();
+    assert_eq!(metrics.commands_processed_last_tick, 1);
+    assert_eq!(metrics.command_queue_depth, 0);
+
+    app.update();
+    let metrics = app.world().resource::<CommandQueueMetrics>();
+    assert_eq!(metrics.commands_processed_last_tick, 0);
+    assert_eq!(metrics.command_queue_depth, 0);
+}
+
+#[test]
 fn simulation_plugin_initializes_an_empty_building_registry_headlessly() {
     let mut app = App::new();
     app.add_plugins((TimePlugin, SimulationPlugin));

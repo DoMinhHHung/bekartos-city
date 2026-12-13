@@ -1077,6 +1077,91 @@ mod tests {
     }
 
     #[test]
+    fn repeated_queue_rejections_refresh_feedback_but_success_does_not() {
+        let mut queue = CommandQueue::default();
+        let mut feedback = QueueFullFeedback::default();
+        let position = TileCoord { x: 2, y: 3 };
+        let duration = COMMAND_QUEUE_FULL_FEEDBACK_SECONDS;
+
+        enqueue_selected_tool(
+            &mut queue,
+            &mut feedback,
+            BuildTool::PlaceBuilding,
+            position,
+        );
+        assert_eq!(queue.len(), 1);
+        assert!(!feedback.tick(0.0));
+        while queue.len() < simulation::MAX_PENDING_COMMANDS {
+            assert!(queue.enqueue_build(BuildRequested {
+                position,
+                kind: BuildKind::Clear,
+            }));
+        }
+
+        enqueue_selected_tool(&mut queue, &mut feedback, BuildTool::Clear, position);
+        assert!(feedback.tick(duration - 1.0));
+        enqueue_selected_tool(
+            &mut queue,
+            &mut feedback,
+            BuildTool::PlaceBuilding,
+            position,
+        );
+        assert_eq!(queue.len(), simulation::MAX_PENDING_COMMANDS);
+        assert!(feedback.tick(duration - 1.0));
+
+        let mut available_queue = CommandQueue::default();
+        enqueue_selected_tool(
+            &mut available_queue,
+            &mut feedback,
+            BuildTool::Clear,
+            position,
+        );
+        assert_eq!(available_queue.len(), 1);
+        assert!(feedback.tick(0.0));
+        assert!(!feedback.tick(1.0));
+    }
+
+    #[test]
+    fn queue_full_feedback_system_shows_and_clears_the_banner() {
+        use std::time::Duration;
+
+        fn banner(world: &mut World) -> (Display, String) {
+            let display = world
+                .query_filtered::<&Node, With<QueueFullFeedbackRoot>>()
+                .single(world)
+                .expect("one feedback banner")
+                .display;
+            let label = world
+                .query_filtered::<&Text, With<QueueFullFeedbackText>>()
+                .single(world)
+                .expect("one feedback label");
+            (display, label.0.clone())
+        }
+
+        let mut app = App::new();
+        app.init_resource::<Time>()
+            .init_resource::<QueueFullFeedback>()
+            .add_systems(Startup, spawn_queue_full_feedback)
+            .add_systems(Update, update_queue_full_feedback);
+        app.update();
+        assert_eq!(banner(app.world_mut()), (Display::None, String::new()));
+
+        app.world_mut()
+            .resource_mut::<QueueFullFeedback>()
+            .record_enqueue_result(false);
+        app.update();
+        let (display, label) = banner(app.world_mut());
+        assert_eq!(display, Display::Flex);
+        assert!(label.contains("Command queue is full"));
+
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_secs_f32(COMMAND_QUEUE_FULL_FEEDBACK_SECONDS));
+        app.update();
+        assert_eq!(banner(app.world_mut()), (Display::None, String::new()));
+    }
+
+    #[test]
     fn dialog_activation_suppresses_only_the_world_input_frame_that_closes_it() {
         let mut gate = WorldInputGate::default();
         gate.suppress_next_world_action();

@@ -90,6 +90,36 @@ mod tests {
     }
 
     #[test]
+    fn development_requires_frontage_for_the_lots_stored_zone() {
+        let position = tile(4, 4);
+        let lot = LotId::from_tile(position);
+        let mut map = map_with_zone(10, 10, position, ZoneKind::Residential);
+        let mut roads = RoadGraph::default();
+        let plan = roads
+            .plan_profile_segment(
+                &map,
+                tile(2, 3),
+                tile(6, 3),
+                crate::profile_ids::PEDESTRIAN_PATH,
+            )
+            .expect("path should validate");
+        roads.apply_segment(&mut map, plan).expect("place path");
+
+        assert_eq!(
+            lot.developable_zone(&map, &roads),
+            Ok(ZoneKind::Residential)
+        );
+
+        // A previously zoned lot can retain its zone after the neighboring road changes.
+        map.get_mut(position).expect("lot tile").zone = ZoneKind::Commercial;
+        assert_eq!(lot.zone(&map), Ok(ZoneKind::Commercial));
+        assert_eq!(
+            lot.developable_zone(&map, &roads),
+            Err(LotError::NoRoadFrontage)
+        );
+    }
+
+    #[test]
     fn lot_id_does_not_depend_on_row_major_map_index() {
         let narrow = MapResource::new(8, 8, 16.0);
         let wide = MapResource::new(20, 8, 16.0);

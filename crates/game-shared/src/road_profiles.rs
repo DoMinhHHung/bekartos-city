@@ -2056,6 +2056,21 @@ mod profile_catalog_tests {
     }
 
     #[test]
+    fn profile_id_deserialization_rejects_zero_and_preserves_stable_nonzero_ids() {
+        use serde::de::value::{Error, U16Deserializer};
+
+        assert!(RoadProfileId::deserialize(U16Deserializer::<Error>::new(0)).is_err());
+        assert_eq!(
+            RoadProfileId::deserialize(U16Deserializer::<Error>::new(25)).unwrap(),
+            profile_ids::SMALL_PARKING_STREET
+        );
+        assert_eq!(
+            RoadProfileId::deserialize(U16Deserializer::<Error>::new(u16::MAX)).unwrap(),
+            RoadProfileId(u16::MAX)
+        );
+    }
+
+    #[test]
     fn every_builtin_id_is_unique_and_non_zero() {
         let catalog = RoadProfileCatalog::builtin();
         let mut seen = BTreeSet::new();

@@ -1323,6 +1323,57 @@ mod road_profile_integration_tests {
     }
 
     #[test]
+    fn joining_existing_road_endpoints_charges_for_the_new_edge() {
+        let mut map = test_map();
+        let mut graph = RoadGraph::default();
+        let profile = profile_ids::DIRT_LOCAL_TWO_WAY;
+        let west = TileCoord { x: 2, y: 3 };
+        let east = TileCoord { x: 3, y: 3 };
+        for (start, end) in [
+            (TileCoord { x: 1, y: 3 }, west),
+            (east, TileCoord { x: 4, y: 3 }),
+        ] {
+            let plan = graph
+                .plan_profile_segment(&map, start, end, profile)
+                .unwrap();
+            graph.apply_segment(&mut map, plan).unwrap();
+        }
+        assert_eq!(graph.connected_component_count(), 2);
+        let before = map.clone();
+
+        let plan = graph
+            .plan_profile_segment(&map, west, east, profile)
+            .unwrap();
+        assert_eq!(plan.cost_minor_units(), 5_000);
+        assert!(graph.apply_segment(&mut map, plan).unwrap().is_empty());
+        assert_eq!(graph.connected_component_count(), 1);
+        assert_eq!(graph.edge_count(), 3);
+        assert_eq!(map, before);
+        assert!(graph.is_valid_for_map(&map));
+    }
+
+    #[test]
+    fn stale_profile_plan_cannot_build_through_a_newly_zoned_tile() {
+        let mut map = test_map();
+        let mut graph = RoadGraph::default();
+        let start = TileCoord { x: 2, y: 3 };
+        let middle = TileCoord { x: 3, y: 3 };
+        let end = TileCoord { x: 4, y: 3 };
+        let plan = graph
+            .plan_profile_segment(&map, start, end, profile_ids::DIRT_LOCAL_TWO_WAY)
+            .unwrap();
+        map.get_mut(middle).expect("interior tile").zone = ZoneKind::Residential;
+        let before = map.clone();
+
+        assert_eq!(
+            graph.apply_segment(&mut map, plan),
+            Err(RoadGraphError::StalePlan)
+        );
+        assert_eq!(graph, RoadGraph::default());
+        assert_eq!(map, before);
+    }
+
+    #[test]
     fn mixed_profiles_can_share_an_intersection() {
         let mut map = test_map();
         let mut graph = RoadGraph::default();
@@ -1680,6 +1731,25 @@ mod road_profile_integration_tests {
             None
         );
         assert_eq!(malformed.cross_section_from(edge.id.start, profile), None);
+    }
+
+    #[test]
+    fn edge_direction_accessors_reject_an_unrelated_catalog_profile() {
+        let start = RoadNodeId(TileCoord { x: 2, y: 2 });
+        let end = RoadNodeId(TileCoord { x: 2, y: 3 });
+        let edge = RoadEdge {
+            id: RoadEdgeId::new(start, end),
+            profile_id: profile_ids::SMALL_TWO_LANE_TWO_WAY,
+            profile_forward_from: start,
+        };
+        let unrelated = RoadProfileCatalog::builtin()
+            .get(profile_ids::MEDIUM_FOUR_LANE_TWO_WAY)
+            .unwrap();
+        for endpoint in [start, end] {
+            assert_eq!(edge.lane_layout_from(endpoint, unrelated), None);
+            assert_eq!(edge.bus_lane_allocation_from(endpoint, unrelated), None);
+            assert_eq!(edge.cross_section_from(endpoint, unrelated), None);
+        }
     }
 
     #[test]
