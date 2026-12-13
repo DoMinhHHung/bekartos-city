@@ -1,6 +1,6 @@
 # P03-T02 — Road Network v2: Catalog, Curves, Tools, and Intersections
 
-Status: P03-T02A (profile catalog and migration) complete on feat/p03-t02a-road-profile-catalog; P03-T02B (curved geometry and graph) is next. The full P03-T02 milestone remains in progress until slices A–E and end-to-end acceptance gates are complete.
+Status: P03-T02A (profile catalog and migration) is complete. P03-T02B-1 (deterministic fixed-point geometry kernel) is delivered; P03-T02B-2 through B6 (segment identity, intersections, footprints, atomic simulation integration, and regression/migration gates) remain open. The full P03-T02 milestone remains in progress until slices A–E and end-to-end acceptance gates are complete.
 
 ## Goal
 
@@ -103,9 +103,12 @@ Optional road features must be composable modifiers where possible, not duplicat
    - Add graph, frontage, cost, migration, fixed-tick, and workspace regression tests.
 
 2. **P03-T02B — Curved geometry and road graph**
-   - Add quantized geometry, stable segment IDs, curve sampling, intersection splitting, and atomic path validation.
-   - Keep zoning frontage footprint consistent across positive/negative chunk boundaries.
-   - Add a RoadClass/profile compatibility matrix for at-grade intersections; highway connections to local roads require explicit ramp/transition topology.
+   - [x] B1: add quantized geometry values and a deterministic bounded line/quadratic/cubic flattening kernel. See docs/milestones/P03-T02B-road-geometry-kernel.md and ADR-0010. This slice does not mutate the live graph.
+   - [ ] B2: add stable logical segment IDs, source-parameter intervals, and a legacy orthogonal graph adapter.
+   - [ ] B3: add deterministic curve/line intersection isolation, splitting, multiway-junction clustering, and the profile compatibility matrix.
+   - [ ] B4: add integer profile-width occupancy and frontage footprints, preserving the current side-aligned legacy adapter.
+   - [ ] B5: integrate bounded fixed-tick geometry commands with complete read sets and atomic graph/map/budget commit.
+   - [ ] B6: add adversarial geometry, delete-order/shared-ownership, stale-plan, legacy migration, and coordinate/work-bound regressions.
    - Keep current all-profile shared-node behavior explicitly provisional until the compatibility gate is implemented.
 
 3. **P03-T02C — Road mesh and preview**

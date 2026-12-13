@@ -1,6 +1,6 @@
 # Bekartos-City Roadmap
 
-Date: 2026-12-08
+Date: 2026-12-13
 
 Effort: XS = hours; S = 1-2 focused days; M = 3-5 days; L = 1-2 focused weeks for one experienced contributor. Estimates exclude major art/UX work and are planning ranges, not commitments.
 
@@ -79,8 +79,12 @@ The current road graph is intentionally a basic orthogonal Local/Collector proto
 
 - [x] Add a data-driven Small/Medium/Large/Highway profile catalog with surface, lane count, one-way/asymmetric direction, access rules, zoning policy, composable road features, and stable IDs. P03-T02A integrates profiles into authoritative road edges, direction-aware cross-sections, cached catalog validation, bounded fixed-tick placement, and an ignored 10,000-lot/2,000-edge frontage microbenchmark; geometry/rendering remain later slices.
 - [x] Represent pedestrian paths/streets, bus-only/service roads, bus lanes, tram tracks, bike lanes, parking, sidewalks, medians, verges, and sound barriers in validated profile metadata and built-in presets; client selection and presentation remain later work.
-- [ ] Replace axis-aligned tile-only road paths with stable segment IDs and quantized centerline geometry.
-- [ ] Implement straight, curved, and freeform placement; deterministic curve sampling and intersection splitting.
+- [x] Add the first P03-T02B geometry foundation: quantized RoadPoint, validated line/quadratic/cubic curve values, deterministic bounded Bézier flattening, and ADR-0010. This is a standalone kernel only; it does not yet alter or drive the live road graph.
+- [ ] Replace axis-aligned tile-only road paths with stable logical segment IDs and quantized centerline geometry (P03-T02B-2).
+- [ ] Implement deterministic intersection splitting, profile-compatible junctions, and stable source-parameter remapping (P03-T02B-3).
+- [ ] Derive profile-aware occupancy/frontage footprints while preserving the current legacy cardinal frontage contract (P03-T02B-4).
+- [ ] Integrate geometry with bounded fixed-tick commands and atomic graph/map/budget commits (P03-T02B-5).
+- [ ] Implement straight, curved, and freeform placement over the authoritative geometry; rendering and input tools remain later slices.
 - [ ] Implement Grid, Parallel, profile selection, Replace/Upgrade, snapping, road guides, angle/grade/radius previews. Profile selection and atomic road upgrades remain unimplemented; occupied edges reject implicit profile changes.
 - [ ] Add profile-aware road ribbon meshes, lane markings, and chunk-local rebuilds.
 - [ ] Add elevated/bridge/tunnel/cut-fill sections, highway ramps, roundabouts, cul-de-sacs, and intersection controls. Add a RoadClass/profile compatibility matrix so highway-to-local connections require supported ramps/transitions rather than arbitrary at-grade joins.
@@ -88,7 +92,7 @@ The current road graph is intentionally a basic orthogonal Local/Collector proto
 
 Deliverable: a profile-driven, curved road network with a complete initial road catalog and usable road-building tools. Traffic AI, route finding, parking choice, and transit simulation remain separate systems.
 
-Acceptance: profile metadata drives visible geometry and zoning/access behavior; curves render smoothly and remain topologically connected; one-way/asymmetric direction is correct; upgrades and intersections are atomic; chunk streaming preserves road geometry; desktop and WASM builds pass with native runtime evidence. Detailed implementation slices and acceptance tests are in `docs/milestones/P03-T02-road-network-v2.md`.
+Acceptance: profile metadata drives visible geometry and zoning/access behavior; curves render smoothly and remain topologically connected; one-way/asymmetric direction is correct; upgrades and intersections are atomic; chunk streaming preserves road geometry; desktop and WASM builds pass with native runtime evidence. Detailed implementation slices and acceptance tests are in `docs/milestones/P03-T02-road-network-v2.md`; the delivered geometry-kernel slice is tracked in `docs/milestones/P03-T02B-road-geometry-kernel.md`.
 
 ## Phase 4 — Simulation tick, growth, and demand (L)
 
