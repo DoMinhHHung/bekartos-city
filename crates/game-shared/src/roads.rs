@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     BuildingId, BusLaneAllocation, LaneLayout, LotError, LotId, MapResource, RoadCrossSectionMm,
-    RoadProfile, RoadProfileCatalog, RoadProfileError, RoadProfileId, TileChanged, TileCoord,
-    ZoneDensity, ZoneKind,
+    RoadGeometryError, RoadPoint, RoadPolyline, RoadProfile, RoadProfileCatalog, RoadProfileError,
+    RoadProfileId, TileChanged, TileCoord, ZoneDensity, ZoneKind,
 };
 
 /// Backward-compatible alias; new placement costs come from the selected profile.
@@ -601,8 +601,7 @@ impl RoadGraph {
                 let points = segment.centerline.points();
                 let first = points.first()?.to_tile_coord().ok()?;
                 let last = points.last()?.to_tile_coord().ok()?;
-                ((first == start && last == end) || (first == end && last == start))
-                    .then_some(*id)
+                ((first == start && last == end) || (first == end && last == start)).then_some(*id)
             })
             .ok_or(RoadGraphError::SegmentNotFound)?;
         let record = self
@@ -1203,7 +1202,9 @@ mod tests {
                     RoadType::Local,
                 )
                 .unwrap();
-            let (second_id, _) = graph.apply_segment_with_identity(&mut map, extension).unwrap();
+            let (second_id, _) = graph
+                .apply_segment_with_identity(&mut map, extension)
+                .unwrap();
 
             assert_eq!(first_id.value(), 1);
             assert_eq!(second_id.value(), 2);
