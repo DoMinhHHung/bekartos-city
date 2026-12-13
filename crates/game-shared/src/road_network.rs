@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     DEFAULT_ROAD_FLATNESS_TOLERANCE_QUANTA, DEFAULT_ROAD_MAX_CHORD_LENGTH_QUANTA, MapResource,
     RoadCurve, RoadFlattenOptions, RoadFootprint, RoadFootprintError, RoadGeometryError, RoadGraph,
-    RoadPoint, RoadPolyline, RoadProfileCatalog, RoadProfileId, RoadSegmentId, RoadTopologyError,
+    RoadPolyline, RoadProfileCatalog, RoadProfileId, RoadSegmentId, RoadTopologyError,
     RoadTopologyPlan, RoadTopologySegment, TileCoord, TileSizeMillimeters, ZoneKind,
 };
 
@@ -291,7 +291,7 @@ impl RoadGeometryNetwork {
         }
 
         let footprint = RoadFootprint::build(segment_id, profile, &centerline, tile_size_mm)?;
-        let mut map_read_set = Vec::with_capacity(footprint.occupied_tiles().len());
+        let mut map_read_set = Vec::new();
         for tile in footprint.occupied_tiles() {
             if !map.is_in_bounds(*tile) {
                 return Err(RoadGeometryNetworkError::OutOfBounds);
