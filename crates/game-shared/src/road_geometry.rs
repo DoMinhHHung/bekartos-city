@@ -84,6 +84,7 @@ pub enum RoadGeometryError {
     InvalidPolyline,
     InvalidFlattenOptions,
     SamplingLimitExceeded,
+    ArithmeticOverflow,
 }
 
 impl std::fmt::Display for RoadGeometryError {
@@ -430,12 +431,12 @@ impl WorkingCurve {
     fn is_degenerate(&self) -> bool {
         match self {
             Self::Line { points, .. } => points[0].x == points[1].x && points[0].y == points[1].y,
-            Self::Quadratic { points, .. } => points.iter().all(|point| {
-                point.x == points[0].x && point.y == points[0].y
-            }),
-            Self::Cubic { points, .. } => points.iter().all(|point| {
-                point.x == points[0].x && point.y == points[0].y
-            }),
+            Self::Quadratic { points, .. } => points
+                .iter()
+                .all(|point| point.x == points[0].x && point.y == points[0].y),
+            Self::Cubic { points, .. } => points
+                .iter()
+                .all(|point| point.x == points[0].x && point.y == points[0].y),
         }
     }
 
@@ -461,7 +462,7 @@ impl WorkingCurve {
         };
         let tolerance = i128::from(options.flatness_tolerance_quanta) * scale;
         for control in self.control_points() {
-            if !point_within_segment_distance(*control, scaled_start, scaled_end, tolerance) {
+            if !point_within_segment_distance(*control, scaled_start, scaled_end, tolerance)? {
                 return Ok(false);
             }
         }
@@ -486,9 +487,7 @@ impl WorkingCurve {
             }
             Self::Quadratic { points, shift } => {
                 let [start, control, end] = *points;
-                let middle = start
-                    .add(control.scaled(2))
-                    .add(end);
+                let middle = start.add(control.scaled(2)).add(end);
                 let left_control = start.add(control).scaled(2);
                 let right_control = control.add(end).scaled(2);
                 let next_shift = shift + 2;
@@ -506,18 +505,12 @@ impl WorkingCurve {
             Self::Cubic { points, shift } => {
                 let [start, control1, control2, end] = *points;
                 let first = start.add(control1).scaled(4);
-                let second = start
-                    .add(control1.scaled(2))
-                    .add(control2)
-                    .scaled(2);
+                let second = start.add(control1.scaled(2)).add(control2).scaled(2);
                 let middle = start
                     .add(control1.scaled(3))
                     .add(control2.scaled(3))
                     .add(end);
-                let second_right = control1
-                    .add(control2.scaled(2))
-                    .add(end)
-                    .scaled(2);
+                let second_right = control1.add(control2.scaled(2)).add(end).scaled(2);
                 let first_right = control2.add(end).scaled(4);
                 let next_shift = shift + 3;
                 (
@@ -540,31 +533,50 @@ fn point_within_segment_distance(
     start: ScaledPoint,
     end: ScaledPoint,
     tolerance: i128,
-) -> bool {
-    let dx = end.x - start.x;
-    let dy = end.y - start.y;
-    let px = point.x - start.x;
-    let py = point.y - start.y;
-    let length_squared = dx * dx + dy * dy;
-    let tolerance_squared = tolerance * tolerance;
+) -> Result<bool, RoadGeometryError> {
+    let dx = end.x.checked_sub(start.x).ok_or(RoadGeometryError::ArithmeticOverflow)?;
+    let dy = end.y.checked_sub(start.y).ok_or(RoadGeometryError::ArithmeticOverflow)?;
+    let px = point.x.checked_sub(start.x).ok_or(RoadGeometryError::ArithmeticOverflow)?;
+    let py = point.y.checked_sub(start.y).ok_or(RoadGeometryError::ArithmeticOverflow)?;
+    let length_squared = squared_distance(dx, dy)?;
+    let tolerance_squared = tolerance
+        .checked_mul(tolerance)
+        .ok_or(RoadGeometryError::ArithmeticOverflow)?;
 
     if length_squared == 0 {
-        return px * px + py * py <= tolerance_squared;
+        return Ok(squared_distance(px, py)? <= tolerance_squared);
     }
 
-    let projection = px * dx + py * dy;
+    let projection = px
+        .checked_mul(dx)
+        .and_then(|x| py.checked_mul(dy).and_then(|y| x.checked_add(y)))
+        .ok_or(RoadGeometryError::ArithmeticOverflow)?;
     if projection <= 0 {
-        return px * px + py * py <= tolerance_squared;
+        return Ok(squared_distance(px, py)? <= tolerance_squared);
     }
     if projection >= length_squared {
-        let ex = point.x - end.x;
-        let ey = point.y - end.y;
-        return ex * ex + ey * ey <= tolerance_squared;
+        let ex = point.x.checked_sub(end.x).ok_or(RoadGeometryError::ArithmeticOverflow)?;
+        let ey = point.y.checked_sub(end.y).ok_or(RoadGeometryError::ArithmeticOverflow)?;
+        return Ok(squared_distance(ex, ey)? <= tolerance_squared);
     }
 
-    let cross = (dx * py - dy * px).abs();
-    let length_floor = integer_sqrt(length_squared as u128) as i128;
-    cross <= tolerance * length_floor
+    let cross = dx
+        .checked_mul(py)
+        .and_then(|x| dy.checked_mul(px).and_then(|y| x.checked_sub(y)))
+        .and_then(i128::checked_abs)
+        .ok_or(RoadGeometryError::ArithmeticOverflow)?;
+    let length_floor = i128::try_from(integer_sqrt(length_squared as u128))
+        .map_err(|_| RoadGeometryError::ArithmeticOverflow)?;
+    let maximum_cross = tolerance
+        .checked_mul(length_floor)
+        .ok_or(RoadGeometryError::ArithmeticOverflow)?;
+    Ok(cross <= maximum_cross)
+}
+
+fn squared_distance(x: i128, y: i128) -> Result<i128, RoadGeometryError> {
+    x.checked_mul(x)
+        .and_then(|xx| y.checked_mul(y).and_then(|yy| xx.checked_add(yy)))
+        .ok_or(RoadGeometryError::ArithmeticOverflow)
 }
 
 fn integer_sqrt(value: u128) -> u128 {
@@ -661,23 +673,14 @@ mod tests {
 
     #[test]
     fn cubic_flattening_is_deterministic_and_reverses_exactly() {
-        let curve = RoadCurve::cubic(
-            point(0, 0),
-            point(64, 256),
-            point(192, -256),
-            point(256, 0),
-        )
-        .unwrap();
+        let curve =
+            RoadCurve::cubic(point(0, 0), point(64, 256), point(192, -256), point(256, 0)).unwrap();
         let forward = curve.flatten(RoadFlattenOptions::default()).unwrap();
-        let reverse = RoadCurve::cubic(
-            curve.end(),
-            point(192, -256),
-            point(64, 256),
-            curve.start(),
-        )
-        .unwrap()
-        .flatten(RoadFlattenOptions::default())
-        .unwrap();
+        let reverse =
+            RoadCurve::cubic(curve.end(), point(192, -256), point(64, 256), curve.start())
+                .unwrap()
+                .flatten(RoadFlattenOptions::default())
+                .unwrap();
         let mut expected = forward.points().to_vec();
         expected.reverse();
         assert_eq!(reverse.points(), expected);
@@ -702,6 +705,20 @@ mod tests {
         assert_eq!(
             RoadFlattenOptions::new(4, 64, 17, 100),
             Err(RoadGeometryError::InvalidFlattenOptions)
+        );
+    }
+
+    #[test]
+    fn geometric_predicate_reports_arithmetic_overflow_instead_of_wrapping() {
+        let start = ScaledPoint { x: 0, y: 0 };
+        let end = ScaledPoint {
+            x: i128::MAX / 2,
+            y: 0,
+        };
+        let point = ScaledPoint { x: 0, y: i128::MAX / 2 };
+        assert_eq!(
+            point_within_segment_distance(point, start, end, 4),
+            Err(RoadGeometryError::ArithmeticOverflow)
         );
     }
 

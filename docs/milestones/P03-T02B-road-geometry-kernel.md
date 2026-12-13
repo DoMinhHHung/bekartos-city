@@ -16,7 +16,7 @@ Land a small, independently verifiable foundation for the curved-road work witho
 - Conservative finite-segment flatness checks using integer arithmetic and a floor integer square root.
 - Ties-to-even conversion for emitted points.
 - Configurable flatness, chord-length, subdivision-depth, and point-count limits. Invalid options are rejected. Curves that cannot meet the requested limits are rejected rather than returned at insufficient quality.
-- Unit tests for signed tile-coordinate round trips, out-of-range coordinates, tile alignment, line spacing, deterministic quadratic/cubic sampling, exact reverse symmetry, budget rejection, and degenerate input.
+- Unit tests for signed tile-coordinate round trips, out-of-range coordinates, tile alignment, line spacing, deterministic quadratic/cubic sampling, exact reverse symmetry, budget rejection, arithmetic-overflow rejection, and degenerate input.
 - ADR-0010 records the fixed-point unit, flattening predicate, bounded-work behavior, compatibility boundary, and follow-up requirements.
 
 ## Deliberately not implemented
