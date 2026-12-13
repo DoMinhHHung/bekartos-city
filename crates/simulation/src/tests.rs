@@ -404,7 +404,7 @@ fn zone_remains_after_adjacent_road_segment_removal() {
         map.get(zone_pos).map(|t| t.zone),
         Some(ZoneKind::Residential)
     );
-    assert!(!roads.has_road_frontage(zone_pos));
+    assert!(!roads.has_road_frontage_for(zone_pos, ZoneKind::Residential));
 }
 
 #[test]
