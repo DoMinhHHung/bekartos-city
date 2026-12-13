@@ -1,6 +1,5 @@
 
 use std::collections::{BTreeMap, BTreeSet};
-
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -102,7 +101,10 @@ impl RoadConnectionMatrix {
         let Some(first_index) = first.0.checked_sub(1).map(usize::from) else {
             return false;
         };
-        if first_index >= self.rows.len() || second.0 == 0 || usize::from(second.0) > self.rows.len() {
+        if first_index >= self.rows.len()
+            || second.0 == 0
+            || usize::from(second.0) > self.rows.len()
+        {
             return false;
         }
         (self.rows[first_index] & (1_u32 << u32::from(second.0 - 1))) != 0
@@ -152,11 +154,7 @@ pub struct RoadTopologySegment {
 }
 
 impl RoadTopologySegment {
-    pub fn new(
-        id: RoadSegmentId,
-        profile_id: RoadProfileId,
-        centerline: RoadPolyline,
-    ) -> Self {
+    pub fn new(id: RoadSegmentId, profile_id: RoadProfileId, centerline: RoadPolyline) -> Self {
         Self {
             id,
             profile_id,
@@ -263,7 +261,10 @@ impl RoadSegmentSplitPlan {
     }
 
     pub fn interior_split_count(&self) -> usize {
-        self.points.iter().filter(|point| !point.is_endpoint()).count()
+        self.points
+            .iter()
+            .filter(|point| !point.is_endpoint())
+            .count()
     }
 }
 
@@ -297,7 +298,9 @@ impl RoadTopologyPlan {
             if segment_indices.insert(segment.id, index).is_some() {
                 return Err(RoadTopologyError::DuplicateSegmentId(segment.id));
             }
-            if !segment.centerline.self_intersections()
+            if !segment
+                .centerline
+                .self_intersections()
                 .map_err(RoadTopologyError::Geometry)?
                 .is_empty()
             {
@@ -375,15 +378,17 @@ impl RoadTopologyPlan {
                 incidents
                     .entry(first.id)
                     .and_modify(|existing| {
-                        existing.source_parameter =
-                            existing.source_parameter.min(first_incident.source_parameter);
+                        existing.source_parameter = existing
+                            .source_parameter
+                            .min(first_incident.source_parameter);
                     })
                     .or_insert(first_incident);
                 incidents
                     .entry(second.id)
                     .and_modify(|existing| {
-                        existing.source_parameter =
-                            existing.source_parameter.min(second_incident.source_parameter);
+                        existing.source_parameter = existing
+                            .source_parameter
+                            .min(second_incident.source_parameter);
                     })
                     .or_insert(second_incident);
             }
@@ -399,8 +404,7 @@ impl RoadTopologyPlan {
             })
             .collect();
 
-        let mut split_points: BTreeMap<RoadSegmentId, Vec<RoadSegmentSplitPoint>> =
-            BTreeMap::new();
+        let mut split_points: BTreeMap<RoadSegmentId, Vec<RoadSegmentSplitPoint>> = BTreeMap::new();
         for (junction_index, junction) in junctions.iter().enumerate() {
             for incident in &junction.incidents {
                 split_points
@@ -527,21 +531,18 @@ mod tests {
         assert_eq!(plan.junctions()[0].point(), point(4, 4));
         assert_eq!(plan.junctions()[0].incidents().len(), 3);
         assert_eq!(plan.segment_splits().len(), 3);
-        assert!(plan
-            .segment_splits()
-            .iter()
-            .all(|split| split.interior_split_count() == 1));
+        assert!(
+            plan.segment_splits()
+                .iter()
+                .all(|split| split.interior_split_count() == 1)
+        );
     }
 
     #[test]
     fn incompatible_profiles_are_rejected_before_a_junction_plan_is_returned() {
         let matrix = RoadConnectionMatrix::builtin().unwrap();
         let segments = vec![
-            segment(
-                1,
-                crate::profile_ids::HIGHWAY_TWO_LANE,
-                &[(0, 4), (8, 4)],
-            ),
+            segment(1, crate::profile_ids::HIGHWAY_TWO_LANE, &[(0, 4), (8, 4)]),
             segment(
                 2,
                 crate::profile_ids::SMALL_TWO_LANE_TWO_WAY,

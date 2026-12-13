@@ -165,11 +165,7 @@ pub struct RoadSegmentId(u64);
 
 impl RoadSegmentId {
     pub const fn new(value: u64) -> Option<Self> {
-        if value == 0 {
-            None
-        } else {
-            Some(Self(value))
-        }
+        if value == 0 { None } else { Some(Self(value)) }
     }
 
     pub const fn value(self) -> u64 {
@@ -539,9 +535,10 @@ impl RoadGraph {
 
         let mut segment_path = plan.path.clone();
         if !directional_profile
-            && segment_path.first().zip(segment_path.last()).is_some_and(
-                |(first, last)| first > last,
-            )
+            && segment_path
+                .first()
+                .zip(segment_path.last())
+                .is_some_and(|(first, last)| first > last)
         {
             segment_path.reverse();
         }
@@ -755,8 +752,7 @@ impl RoadGraph {
                     next_segment_id += 1;
                     RoadSegmentId(next_segment_id)
                 };
-                let centerline =
-                    RoadPolyline::new(run).map_err(RoadGraphError::Geometry)?;
+                let centerline = RoadPolyline::new(run).map_err(RoadGraphError::Geometry)?;
                 let edge_count = centerline.points().len().saturating_sub(1);
                 let parts = centerline
                     .points()
@@ -819,7 +815,11 @@ impl RoadGraph {
         let mut affected_nodes = BTreeSet::new();
         let mut edges_to_remove = Vec::new();
         for edge_id in edge_ids {
-            if self.edge_owners.get(edge_id).is_some_and(|owners| !owners.is_empty()) {
+            if self
+                .edge_owners
+                .get(edge_id)
+                .is_some_and(|owners| !owners.is_empty())
+            {
                 continue;
             }
             self.edge_owners.remove(edge_id);
@@ -1430,11 +1430,7 @@ mod tests {
         let (original_id, _) = graph.apply_segment_with_identity(&mut map, plan).unwrap();
 
         graph
-            .remove_segment(
-                &mut map,
-                TileCoord { x: 3, y: 2 },
-                TileCoord { x: 5, y: 2 },
-            )
+            .remove_segment(&mut map, TileCoord { x: 3, y: 2 }, TileCoord { x: 5, y: 2 })
             .unwrap();
 
         assert_eq!(graph.segment_count(), 2);
