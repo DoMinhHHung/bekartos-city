@@ -223,15 +223,17 @@ fn road_command_work_units(start: TileCoord, end: TileCoord) -> usize {
 }
 
 fn command_work_units(command: &SimulationCommand, has_curved_geometry: bool) -> usize {
-    if has_curved_geometry
-        && matches!(
-            command,
-            SimulationCommand::RoadSegment(_)
-                | SimulationCommand::RoadProfileSegment(_)
-                | SimulationCommand::RoadRemoval(_)
-                | SimulationCommand::Build(_)
-        )
-    {
+    let changes_road_topology = matches!(
+        command,
+        SimulationCommand::RoadSegment(_)
+            | SimulationCommand::RoadProfileSegment(_)
+            | SimulationCommand::RoadRemoval(_)
+            | SimulationCommand::Build(BuildRequested {
+                kind: BuildKind::Clear | BuildKind::Remove,
+                ..
+            })
+    );
+    if has_curved_geometry && changes_road_topology {
         return game_shared::MAX_CURVED_ROAD_COMMAND_WORK_UNITS;
     }
     match command {

@@ -528,6 +528,17 @@ impl RoadPolyline {
     ) -> Result<bool, RoadGeometryError> {
         let count = self.points.len() - 1;
         let is_closed = self.points.first() == self.points.last();
+        let pair_count = count
+            .saturating_sub(1)
+            .checked_mul(count.saturating_sub(2))
+            .and_then(|value| value.checked_div(2))
+            .ok_or(RoadGeometryError::IntersectionWorkLimitExceeded)?;
+        if pair_count > MAX_ROAD_INTERSECTION_TEST_PAIRS {
+            return Err(RoadGeometryError::IntersectionWorkLimitExceeded);
+        }
+        let tolerance = i128::from(maximum_distance_quanta)
+            .checked_add(2)
+            .ok_or(RoadGeometryError::ArithmeticOverflow)?;
         for first_index in 0..count {
             let first_start = ScaledPoint::from_road_point(self.points[first_index]);
             let first_end = ScaledPoint::from_road_point(self.points[first_index + 1]);
@@ -537,9 +548,6 @@ impl RoadPolyline {
                 }
                 let second_start = ScaledPoint::from_road_point(self.points[second_index]);
                 let second_end = ScaledPoint::from_road_point(self.points[second_index + 1]);
-                let tolerance = i128::from(maximum_distance_quanta)
-                    .checked_add(2)
-                    .ok_or(RoadGeometryError::ArithmeticOverflow)?;
                 if point_within_segment_distance(
                     first_start,
                     second_start,

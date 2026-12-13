@@ -403,6 +403,7 @@ impl RoadTopologyPlan {
             .saturating_sub(1)
             .checked_mul(target_line_count.saturating_sub(2))
             .and_then(|value| value.checked_div(2))
+            .and_then(|value| value.checked_mul(2))
             .ok_or(RoadTopologyError::CandidateWorkLimitExceeded)?;
         let mut work = segments
             .len()
@@ -443,6 +444,7 @@ impl RoadTopologyPlan {
                 .saturating_sub(1)
                 .checked_mul(line_count.saturating_sub(2))
                 .and_then(|value| value.checked_div(2))
+                .and_then(|value| value.checked_mul(2))
                 .ok_or(RoadTopologyError::CandidateWorkLimitExceeded)?;
             work = work
                 .checked_add(self_pairs)
