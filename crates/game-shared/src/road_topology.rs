@@ -526,9 +526,11 @@ impl RoadTopologyPlan {
                 .checked_mul(second.centerline.points().len() - 1)
                 .ok_or(RoadTopologyError::CandidateWorkLimitExceeded)?;
             tested_segment_pair_count = tested_segment_pair_count
-                .checked_add(pair_work.checked_mul(2).ok_or(
-                    RoadTopologyError::CandidateWorkLimitExceeded,
-                )?)
+                .checked_add(
+                    pair_work
+                        .checked_mul(2)
+                        .ok_or(RoadTopologyError::CandidateWorkLimitExceeded)?,
+                )
                 .filter(|work| *work <= MAX_ROAD_TOPOLOGY_TOTAL_PAIR_WORK)
                 .ok_or(RoadTopologyError::CandidateWorkLimitExceeded)?;
         }

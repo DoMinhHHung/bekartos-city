@@ -494,27 +494,21 @@ impl RoadPolyline {
             for second_index in 0..second_count {
                 let second_start = ScaledPoint::from_road_point(other.points[second_index]);
                 let second_end = ScaledPoint::from_road_point(other.points[second_index + 1]);
-                if point_within_segment_distance(
-                    first_start,
-                    second_start,
-                    second_end,
-                    tolerance,
-                )? || point_within_segment_distance(
-                    first_end,
-                    second_start,
-                    second_end,
-                    tolerance,
-                )? || point_within_segment_distance(
-                    second_start,
-                    first_start,
-                    first_end,
-                    tolerance,
-                )? || point_within_segment_distance(
-                    second_end,
-                    first_start,
-                    first_end,
-                    tolerance,
-                )? {
+                if point_within_segment_distance(first_start, second_start, second_end, tolerance)?
+                    || point_within_segment_distance(
+                        first_end,
+                        second_start,
+                        second_end,
+                        tolerance,
+                    )?
+                    || point_within_segment_distance(
+                        second_start,
+                        first_start,
+                        first_end,
+                        tolerance,
+                    )?
+                    || point_within_segment_distance(second_end, first_start, first_end, tolerance)?
+                {
                     return Ok(true);
                 }
             }
@@ -548,27 +542,21 @@ impl RoadPolyline {
                 }
                 let second_start = ScaledPoint::from_road_point(self.points[second_index]);
                 let second_end = ScaledPoint::from_road_point(self.points[second_index + 1]);
-                if point_within_segment_distance(
-                    first_start,
-                    second_start,
-                    second_end,
-                    tolerance,
-                )? || point_within_segment_distance(
-                    first_end,
-                    second_start,
-                    second_end,
-                    tolerance,
-                )? || point_within_segment_distance(
-                    second_start,
-                    first_start,
-                    first_end,
-                    tolerance,
-                )? || point_within_segment_distance(
-                    second_end,
-                    first_start,
-                    first_end,
-                    tolerance,
-                )? {
+                if point_within_segment_distance(first_start, second_start, second_end, tolerance)?
+                    || point_within_segment_distance(
+                        first_end,
+                        second_start,
+                        second_end,
+                        tolerance,
+                    )?
+                    || point_within_segment_distance(
+                        second_start,
+                        first_start,
+                        first_end,
+                        tolerance,
+                    )?
+                    || point_within_segment_distance(second_end, first_start, first_end, tolerance)?
+                {
                     return Ok(true);
                 }
             }
@@ -1323,13 +1311,9 @@ mod tests {
 
     #[test]
     fn near_self_contact_detects_non_adjacent_segments_within_error_envelope() {
-        let near_hairpin = RoadPolyline::new(vec![
-            point(0, 0),
-            point(256, 0),
-            point(256, 8),
-            point(0, 8),
-        ])
-        .unwrap();
+        let near_hairpin =
+            RoadPolyline::new(vec![point(0, 0), point(256, 0), point(256, 8), point(0, 8)])
+                .unwrap();
         assert!(near_hairpin.has_near_self_contact(8).unwrap());
 
         let open_path = RoadPolyline::new(vec![
