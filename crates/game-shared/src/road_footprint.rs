@@ -203,12 +203,12 @@ impl RoadFootprint {
         let points = centerline.points();
         let source_parameters = centerline.source_parameters();
         let frontage_zones = profile.access.frontage_zones;
+        let mut segment_occupied_tiles = Vec::with_capacity(points.len() - 1);
 
-        for segment_index in 0..(points.len() - 1) {
-            let start = points[segment_index];
-            let end = points[segment_index + 1];
-            let (min_x, max_x, min_y, max_y) =
-                candidate_tile_bounds(start, end, expansion)?;
+        for pair in points.windows(2) {
+            let start = pair[0];
+            let end = pair[1];
+            let (min_x, max_x, min_y, max_y) = candidate_tile_bounds(start, end, expansion)?;
             let width = usize::try_from(i64::from(max_x) - i64::from(min_x) + 1)
                 .map_err(|_| RoadFootprintError::ArithmeticOverflow)?;
             let height = usize::try_from(i64::from(max_y) - i64::from(min_y) + 1)
@@ -225,28 +225,29 @@ impl RoadFootprint {
             for y in i64::from(min_y)..=i64::from(max_y) {
                 for x in i64::from(min_x)..=i64::from(max_x) {
                     let position = TileCoord {
-                        x: i32::try_from(x).map_err(|_| RoadFootprintError::CoordinateOutOfRange)?,
-                        y: i32::try_from(y).map_err(|_| RoadFootprintError::CoordinateOutOfRange)?,
+                        x: i32::try_from(x)
+                            .map_err(|_| RoadFootprintError::CoordinateOutOfRange)?,
+                        y: i32::try_from(y)
+                            .map_err(|_| RoadFootprintError::CoordinateOutOfRange)?,
                     };
                     let center_x = i128::from(position.x) * TILE_QUANTA;
                     let center_y = i128::from(position.y) * TILE_QUANTA;
-                    if segment_intersects_expanded_tile(
-                        start,
-                        end,
-                        center_x,
-                        center_y,
-                        expansion,
-                    ) {
+                    if segment_intersects_expanded_tile(start, end, center_x, center_y, expansion) {
                         segment_occupied.insert(position);
                         occupied_tiles.insert(position);
                     }
                 }
             }
+            segment_occupied_tiles.push(segment_occupied);
+        }
 
-            if !frontage_zones.is_empty() {
+        if !frontage_zones.is_empty() {
+            for (segment_index, segment_occupied) in segment_occupied_tiles.iter().enumerate() {
+                let start = points[segment_index];
+                let end = points[segment_index + 1];
                 let source_start = source_parameters[segment_index];
                 let source_end = source_parameters[segment_index + 1];
-                for occupied in &segment_occupied {
+                for occupied in segment_occupied {
                     for neighbor in cardinal_neighbors(*occupied).into_iter().flatten() {
                         if occupied_tiles.contains(&neighbor) {
                             continue;

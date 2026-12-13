@@ -37,7 +37,7 @@ The repository CI also runs native checks on Ubuntu, Windows, and macOS, the dec
 
 ## B2 delivery record
 
-B2 adds monotonic RoadSegmentId, RoadSegmentRecord, quantized legacy centerlines, deterministic source intervals for each ordered topology edge, and reciprocal edge-owner indexes. Partial extensions now create distinct segment records while sharing compatible topology. Removing either logical segment removes only that owner's references; edges remain until their final owner is removed. Explicit road-tile demolition removes incident parts from affected records and prunes empty records. Tests verify both delete orders for a partially overlapping pair and check reciprocal ownership/map invariants.
+B2 adds monotonic RoadSegmentId, RoadSegmentRecord, quantized legacy centerlines, deterministic source intervals for each ordered topology edge, and reciprocal edge-owner indexes. Partial extensions now create distinct segment records while sharing compatible topology. Removing either logical segment removes only that owner's references; edges remain until their final owner is removed. Explicit road-tile demolition removes incident parts from affected records, preserves source parameter subranges on surviving runs, and prunes empty records. Tests verify both delete orders for a partially overlapping pair and check reciprocal ownership/map invariants.
 
 The legacy RoadGraph remains authoritative for orthogonal Local/Collector placement. The existing apply_segment API remains compatible; apply_segment_with_identity exposes the new stable ID. Profile conflicts, direction conflicts, duplicate rejection, construction costs, frontage, and map flags are retained.
 
@@ -51,7 +51,7 @@ B3 now includes a golden 29-profile at-grade compatibility matrix, deterministic
 
 ## B4 delivery record
 
-B4 adds TileSizeMillimeters conversion from finite f32 map scale using exact bit decomposition and ties-to-even rounding; checked profile cross-section decomposition into left/right widths; conservative closed-boundary integer segment/AABB footprint rasterization; a 65,536-candidate cap; and side-based frontage candidates with source parameters and end-cap exclusion. The current RoadGraph cardinal frontage API is unchanged. The new footprint is a pure derived view and does not mutate map occupancy or zoning; B5 integrates it atomically.
+B4 adds TileSizeMillimeters conversion from finite f32 map scale using exact bit decomposition and ties-to-even rounding; checked profile cross-section decomposition into left/right widths; conservative closed-boundary integer segment/AABB footprint rasterization; a 65,536-candidate cap; and side-based frontage candidates with source parameters and end-cap exclusion. Occupancy is fully unioned across every segment before any frontage is emitted, so junction arms cannot claim frontage on another arm's occupied cells. The current RoadGraph cardinal frontage API is unchanged. The new footprint is a pure derived view and does not mutate map occupancy or zoning; B5 integrates it atomically.
 
 ## Remaining P03-T02B work
 

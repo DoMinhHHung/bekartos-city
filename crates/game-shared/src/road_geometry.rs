@@ -350,15 +350,13 @@ impl RoadPolyline {
         Self::with_source_parameters(points, source_parameters)
     }
 
-    fn with_source_parameters(
+    pub fn with_source_parameters(
         points: Vec<RoadPoint>,
         source_parameters: Vec<u32>,
     ) -> Result<Self, RoadGeometryError> {
         if points.len() < 2
             || points.len() != source_parameters.len()
             || points.windows(2).any(|pair| pair[0] == pair[1])
-            || source_parameters.first() != Some(&0)
-            || source_parameters.last() != Some(&u32::MAX)
             || source_parameters.windows(2).any(|pair| pair[0] >= pair[1])
         {
             return Err(RoadGeometryError::InvalidPolyline);

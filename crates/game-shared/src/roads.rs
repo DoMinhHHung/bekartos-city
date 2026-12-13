@@ -707,9 +707,10 @@ impl RoadGraph {
                 .map(|part| part.edge_id)
                 .collect();
 
-            let mut runs: Vec<Vec<RoadPoint>> = Vec::new();
+            let source_parameters = record.centerline.source_parameters();
+            let mut runs: Vec<Vec<(RoadPoint, u32)>> = Vec::new();
             let mut current_run = Vec::new();
-            for pair in record.centerline.points().windows(2) {
+            for (index, pair) in record.centerline.points().windows(2).enumerate() {
                 let start = pair[0];
                 let end = pair[1];
                 let start_tile = start.to_tile_coord().map_err(RoadGraphError::Geometry)?;
@@ -717,16 +718,16 @@ impl RoadGraph {
                 let edge_id = RoadEdgeId::new(RoadNodeId(start_tile), RoadNodeId(end_tile));
                 if active_edges.contains(&edge_id) {
                     if current_run.is_empty() {
-                        current_run.push(start);
-                    } else if current_run.last().copied() != Some(start) {
+                        current_run.push((start, source_parameters[index]));
+                    } else if current_run.last().is_some_and(|item| item.0 != start) {
                         if current_run.len() >= 2 {
                             runs.push(std::mem::take(&mut current_run));
                         } else {
                             current_run.clear();
                         }
-                        current_run.push(start);
+                        current_run.push((start, source_parameters[index]));
                     }
-                    current_run.push(end);
+                    current_run.push((end, source_parameters[index + 1]));
                 } else if current_run.len() >= 2 {
                     runs.push(std::mem::take(&mut current_run));
                 } else {
@@ -752,8 +753,11 @@ impl RoadGraph {
                     next_segment_id += 1;
                     RoadSegmentId(next_segment_id)
                 };
-                let centerline = RoadPolyline::new(run).map_err(RoadGraphError::Geometry)?;
-                let edge_count = centerline.points().len().saturating_sub(1);
+                let centerline = RoadPolyline::with_source_parameters(
+                    run.iter().map(|(point, _)| *point).collect(),
+                    run.iter().map(|(_, parameter)| *parameter).collect(),
+                )
+                .map_err(RoadGraphError::Geometry)?;
                 let parts = centerline
                     .points()
                     .windows(2)
@@ -763,7 +767,10 @@ impl RoadGraph {
                         let second = pair[1].to_tile_coord().map_err(RoadGraphError::Geometry)?;
                         Ok(RoadSegmentPart {
                             edge_id: RoadEdgeId::new(RoadNodeId(first), RoadNodeId(second)),
-                            source_range: source_range_for_edge(index, edge_count),
+                            source_range: RoadSegmentSourceRange {
+                                start: centerline.source_parameters()[index],
+                                end: centerline.source_parameters()[index + 1],
+                            },
                         })
                     })
                     .collect::<Result<Vec<_>, RoadGraphError>>()?;
@@ -823,17 +830,16 @@ impl RoadGraph {
                 continue;
             }
             self.edge_owners.remove(edge_id);
-            if self.edges.remove(edge_id).is_some() {
-                affected_nodes.insert(edge_id.start);
-                affected_nodes.insert(edge_id.end);
-                if let Some(node) = self.nodes.get_mut(&edge_id.start) {
-                    node.connected_edges.remove(edge_id);
-                }
-                if let Some(node) = self.nodes.get_mut(&edge_id.end) {
-                    node.connected_edges.remove(edge_id);
-                }
-                edges_to_remove.push(*edge_id);
+            self.edges.remove(edge_id);
+            affected_nodes.insert(edge_id.start);
+            affected_nodes.insert(edge_id.end);
+            if let Some(node) = self.nodes.get_mut(&edge_id.start) {
+                node.connected_edges.remove(edge_id);
             }
+            if let Some(node) = self.nodes.get_mut(&edge_id.end) {
+                node.connected_edges.remove(edge_id);
+            }
+            edges_to_remove.push(*edge_id);
         }
 
         let orphaned_nodes: Vec<_> = affected_nodes
