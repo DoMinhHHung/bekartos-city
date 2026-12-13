@@ -27,7 +27,7 @@ Floating-point render transforms are unsuitable as authoritative geometry. A geo
 
 ### Deterministic flattening
 
-- Subdivision uses exact dyadic de Casteljau arithmetic. At subdivision depth d, working coordinates are represented as integer numerators over 2^d; the subdivision itself introduces no floating-point or per-level coordinate rounding.
+- Subdivision uses exact dyadic de Casteljau arithmetic. At subdivision depth d, a degree-k curve uses integer coordinate numerators over 2^(k*d). Each midpoint split is converted to a common denominator for the full curve degree; the subdivision introduces no floating-point or per-level coordinate rounding.
 - A leaf is accepted only when its quantized endpoint chord is no longer than the configured maximum and every interior Bézier control point is within the configured Euclidean distance of that finite chord segment.
 - The distance predicate uses integer dot/cross products and a floor integer square root. Using the floor root makes the cross-product threshold conservative; endpoint regions are checked by exact squared distance.
 - The Bézier curve lies in the convex hull of its control points. Since the finite chord segment plus its tolerance-radius disk is convex, the control-point test bounds the entire leaf curve against that chord. Final integer endpoint conversion uses round-to-nearest, ties-to-even and the flatness predicate is evaluated against those quantized endpoints.

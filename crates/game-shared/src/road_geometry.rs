@@ -1,4 +1,4 @@
-use serde::{de, Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, de};
 
 use crate::TileCoord;
 
@@ -251,10 +251,7 @@ impl RoadCurve {
         }
     }
 
-    pub fn flatten(
-        &self,
-        options: RoadFlattenOptions,
-    ) -> Result<RoadPolyline, RoadGeometryError> {
+    pub fn flatten(&self, options: RoadFlattenOptions) -> Result<RoadPolyline, RoadGeometryError> {
         if !options.is_valid() {
             return Err(RoadGeometryError::InvalidFlattenOptions);
         }
@@ -327,17 +324,17 @@ impl ScaledPoint {
         }
     }
 
-    fn doubled(self) -> Self {
+    fn scaled(self, factor: i128) -> Self {
         Self {
-            x: self.x * 2,
-            y: self.y * 2,
+            x: self.x * factor,
+            y: self.y * factor,
         }
     }
 
-    fn midpoint_sum(first: Self, second: Self) -> Self {
+    fn add(self, other: Self) -> Self {
         Self {
-            x: first.x + second.x,
-            y: first.y + second.y,
+            x: self.x + other.x,
+            y: self.y + other.y,
         }
     }
 
@@ -354,18 +351,9 @@ impl ScaledPoint {
 
 #[derive(Clone)]
 enum WorkingCurve {
-    Line {
-        points: [ScaledPoint; 2],
-        shift: u8,
-    },
-    Quadratic {
-        points: [ScaledPoint; 3],
-        shift: u8,
-    },
-    Cubic {
-        points: [ScaledPoint; 4],
-        shift: u8,
-    },
+    Line { points: [ScaledPoint; 2], shift: u8 },
+    Quadratic { points: [ScaledPoint; 3], shift: u8 },
+    Cubic { points: [ScaledPoint; 4], shift: u8 },
 }
 
 impl WorkingCurve {
@@ -451,10 +439,7 @@ impl WorkingCurve {
         }
     }
 
-    fn is_flat_enough(
-        &self,
-        options: RoadFlattenOptions,
-    ) -> Result<bool, RoadGeometryError> {
+    fn is_flat_enough(&self, options: RoadFlattenOptions) -> Result<bool, RoadGeometryError> {
         let shift = self.shift();
         let start = self.start().to_road_point(shift)?;
         let end = self.end().to_road_point(shift)?;
@@ -484,60 +469,64 @@ impl WorkingCurve {
     }
 
     fn split_half(&self) -> (Self, Self) {
-        let next_shift = self.shift() + 1;
         match self {
-            Self::Line { points, .. } => {
-                let middle = ScaledPoint::midpoint_sum(points[0], points[1]);
+            Self::Line { points, shift } => {
+                let middle = points[0].add(points[1]);
+                let next_shift = shift + 1;
                 (
                     Self::Line {
-                        points: [points[0].doubled(), middle],
+                        points: [points[0].scaled(2), middle],
                         shift: next_shift,
                     },
                     Self::Line {
-                        points: [middle, points[1].doubled()],
+                        points: [middle, points[1].scaled(2)],
                         shift: next_shift,
                     },
                 )
             }
-            Self::Quadratic { points, .. } => {
-                let first = ScaledPoint::midpoint_sum(points[0], points[1]);
-                let second = ScaledPoint::midpoint_sum(points[1], points[2]);
-                let middle = ScaledPoint::midpoint_sum(first, second);
+            Self::Quadratic { points, shift } => {
+                let [start, control, end] = *points;
+                let middle = start
+                    .add(control.scaled(2))
+                    .add(end);
+                let left_control = start.add(control).scaled(2);
+                let right_control = control.add(end).scaled(2);
+                let next_shift = shift + 2;
                 (
                     Self::Quadratic {
-                        points: [points[0].doubled(), first, middle],
+                        points: [start.scaled(4), left_control, middle],
                         shift: next_shift,
                     },
                     Self::Quadratic {
-                        points: [middle, second, points[2].doubled()],
+                        points: [middle, right_control, end.scaled(4)],
                         shift: next_shift,
                     },
                 )
             }
-            Self::Cubic { points, .. } => {
-                let first = ScaledPoint::midpoint_sum(points[0], points[1]);
-                let second = ScaledPoint::midpoint_sum(points[1], points[2]);
-                let third = ScaledPoint::midpoint_sum(points[2], points[3]);
-                let first_middle = ScaledPoint::midpoint_sum(first, second);
-                let second_middle = ScaledPoint::midpoint_sum(second, third);
-                let middle = ScaledPoint::midpoint_sum(first_middle, second_middle);
+            Self::Cubic { points, shift } => {
+                let [start, control1, control2, end] = *points;
+                let first = start.add(control1).scaled(4);
+                let second = start
+                    .add(control1.scaled(2))
+                    .add(control2)
+                    .scaled(2);
+                let middle = start
+                    .add(control1.scaled(3))
+                    .add(control2.scaled(3))
+                    .add(end);
+                let second_right = control1
+                    .add(control2.scaled(2))
+                    .add(end)
+                    .scaled(2);
+                let first_right = control2.add(end).scaled(4);
+                let next_shift = shift + 3;
                 (
                     Self::Cubic {
-                        points: [
-                            points[0].doubled(),
-                            first,
-                            first_middle,
-                            middle,
-                        ],
+                        points: [start.scaled(8), first, second, middle],
                         shift: next_shift,
                     },
                     Self::Cubic {
-                        points: [
-                            middle,
-                            second_middle,
-                            third,
-                            points[3].doubled(),
-                        ],
+                        points: [middle, second_right, first_right, end.scaled(8)],
                         shift: next_shift,
                     },
                 )
