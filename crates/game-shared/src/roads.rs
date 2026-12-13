@@ -160,8 +160,18 @@ enum RoadAxis {
     Vertical,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 pub struct RoadSegmentId(u64);
+
+impl<'de> Deserialize<'de> for RoadSegmentId {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = u64::deserialize(deserializer)?;
+        Self::new(value).ok_or_else(|| serde::de::Error::custom("road segment ID must be non-zero"))
+    }
+}
 
 impl RoadSegmentId {
     pub const fn new(value: u64) -> Option<Self> {
@@ -173,13 +183,37 @@ impl RoadSegmentId {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct RoadSegmentSourceRange {
     start: u32,
     end: u32,
 }
 
+impl<'de> Deserialize<'de> for RoadSegmentSourceRange {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        struct Repr {
+            start: u32,
+            end: u32,
+        }
+        let value = Repr::deserialize(deserializer)?;
+        Self::new(value.start, value.end)
+            .ok_or_else(|| serde::de::Error::custom("road source range must be increasing"))
+    }
+}
+
 impl RoadSegmentSourceRange {
+    pub const fn new(start: u32, end: u32) -> Option<Self> {
+        if start < end {
+            Some(Self { start, end })
+        } else {
+            None
+        }
+    }
+
     pub const fn start(self) -> u32 {
         self.start
     }

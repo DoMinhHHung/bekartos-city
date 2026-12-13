@@ -306,6 +306,23 @@ pub struct RoadPolyline {
     source_parameters: Vec<u32>,
 }
 
+#[derive(Deserialize)]
+struct RoadPolylineRepr {
+    points: Vec<RoadPoint>,
+    source_parameters: Vec<u32>,
+}
+
+impl<'de> Deserialize<'de> for RoadPolyline {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let value = RoadPolylineRepr::deserialize(deserializer)?;
+        Self::with_source_parameters(value.points, value.source_parameters)
+            .map_err(de::Error::custom)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RoadPolylineIntersection {
     point: RoadPoint,
@@ -465,8 +482,12 @@ impl RoadPolyline {
         }
 
         let mut intersections = std::collections::BTreeSet::new();
+        let is_closed = self.points.first() == self.points.last();
         for first_index in 0..count {
             for second_index in (first_index + 2)..count {
+                if is_closed && first_index == 0 && second_index + 1 == count {
+                    continue;
+                }
                 if let Some((point, _, _)) = intersect_line_segments(
                     self.points[first_index],
                     self.points[first_index + 1],
@@ -1168,6 +1189,34 @@ mod tests {
         let crossing =
             RoadPolyline::new(vec![point(0, 0), point(4, 4), point(0, 4), point(4, 0)]).unwrap();
         assert_eq!(crossing.self_intersections().unwrap(), vec![point(2, 2)]);
+    }
+
+    #[test]
+    fn malformed_serde_polyline_cannot_bypass_constructor_invariants() {
+        let mismatched = serde_json::json!({
+            "points": [{"x": 0, "y": 0}, {"x": 256, "y": 0}],
+            "source_parameters": [0]
+        });
+        assert!(serde_json::from_value::<RoadPolyline>(mismatched).is_err());
+
+        let non_monotonic = serde_json::json!({
+            "points": [{"x": 0, "y": 0}, {"x": 256, "y": 0}, {"x": 512, "y": 0}],
+            "source_parameters": [0, 7, 7]
+        });
+        assert!(serde_json::from_value::<RoadPolyline>(non_monotonic).is_err());
+    }
+
+    #[test]
+    fn closed_polylines_ignore_only_their_expected_closing_vertex_contact() {
+        let closed = RoadPolyline::new(vec![
+            point(0, 0),
+            point(256, 0),
+            point(256, 256),
+            point(0, 256),
+            point(0, 0),
+        ])
+        .unwrap();
+        assert!(closed.self_intersections().unwrap().is_empty());
     }
 
     #[test]

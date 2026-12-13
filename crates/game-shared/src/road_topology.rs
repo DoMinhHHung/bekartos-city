@@ -52,6 +52,7 @@ pub enum RoadTopologyError {
     InvalidSegmentProfile(RoadProfileId),
     InvalidCandidateIndex,
     DuplicateCandidatePair,
+    IncompleteCandidatePairs,
     SelfIntersection(RoadSegmentId),
     IncompatibleProfiles {
         first: RoadSegmentId,
@@ -333,11 +334,11 @@ impl RoadTopologyPlan {
 
         let target_bounds = segment_bounds(&segments[target_index]);
         let mut candidates = Vec::new();
-        for index in 0..segments.len() {
+        for (index, segment) in segments.iter().enumerate() {
             if index == target_index {
                 continue;
             }
-            if bounds_overlap(target_bounds, segment_bounds(&segments[index])) {
+            if bounds_overlap(target_bounds, segment_bounds(segment)) {
                 if candidates.len() >= MAX_ROAD_TOPOLOGY_CANDIDATE_PAIRS {
                     return Err(RoadTopologyError::TooManyCandidatePairs);
                 }
@@ -455,6 +456,12 @@ impl RoadTopologyPlan {
                 .checked_add(pair_work)
                 .filter(|work| *work <= MAX_ROAD_TOPOLOGY_TOTAL_PAIR_WORK)
                 .ok_or(RoadTopologyError::CandidateWorkLimitExceeded)?;
+        }
+
+        let expected_pairs = Self::candidate_pairs_for(segments)?;
+        let supplied_pairs: Vec<_> = normalized_pairs.iter().copied().collect();
+        if supplied_pairs != expected_pairs {
+            return Err(RoadTopologyError::IncompleteCandidatePairs);
         }
 
         let mut junction_incidents: BTreeMap<
@@ -586,6 +593,36 @@ mod tests {
             profile_id,
             RoadPolyline::new(points.iter().map(|(x, y)| point(*x, *y)).collect()).unwrap(),
         )
+    }
+
+    #[test]
+    fn incomplete_candidate_pairs_cannot_silently_skip_intersections() {
+        let matrix = RoadConnectionMatrix::builtin().unwrap();
+        let segments = vec![
+            segment(
+                1,
+                crate::profile_ids::SMALL_TWO_LANE_TWO_WAY,
+                &[(0, 0), (2 * 256, 2 * 256)],
+            ),
+            segment(
+                2,
+                crate::profile_ids::SMALL_TWO_LANE_TWO_WAY,
+                &[(0, 2 * 256), (2 * 256, 0)],
+            ),
+        ];
+        assert_eq!(
+            RoadTopologyPlan::build(&segments, &[], &matrix),
+            Err(RoadTopologyError::IncompleteCandidatePairs)
+        );
+        let complete = RoadTopologyPlan::candidate_pairs_for(&segments).unwrap();
+        assert_eq!(complete, vec![(0, 1)]);
+        assert_eq!(
+            RoadTopologyPlan::build(&segments, &complete, &matrix)
+                .unwrap()
+                .junctions()
+                .len(),
+            1
+        );
     }
 
     #[test]

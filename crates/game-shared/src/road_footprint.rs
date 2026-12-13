@@ -26,8 +26,18 @@ pub enum RoadFootprintError {
     ArithmeticOverflow,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 pub struct TileSizeMillimeters(u64);
+
+impl<'de> Deserialize<'de> for TileSizeMillimeters {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = u64::deserialize(deserializer)?;
+        Self::new(value).map_err(serde::de::Error::custom)
+    }
+}
 
 impl TileSizeMillimeters {
     pub fn new(value: u64) -> Result<Self, RoadFootprintError> {
@@ -91,7 +101,7 @@ fn round_div_ties_even_u128(
     Ok(match twice_remainder.cmp(&denominator) {
         std::cmp::Ordering::Less => quotient,
         std::cmp::Ordering::Greater => quotient + 1,
-        std::cmp::Ordering::Equal if quotient % 2 == 0 => quotient,
+        std::cmp::Ordering::Equal if quotient & 1 == 0 => quotient,
         std::cmp::Ordering::Equal => quotient + 1,
     })
 }
@@ -666,7 +676,7 @@ fn round_div_ties_even_i128(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{RoadProfileCatalog, profile_ids};
+    use crate::RoadProfileCatalog;
 
     fn point(x: i64, y: i64) -> RoadPoint {
         RoadPoint::new(x, y).unwrap()
@@ -691,6 +701,16 @@ mod tests {
         )
         .unwrap();
         assert_eq!(estimated, built.candidate_tiles_tested());
+    }
+
+    #[test]
+    fn malformed_serde_tile_sizes_cannot_bypass_validation() {
+        assert!(serde_json::from_str::<TileSizeMillimeters>("0").is_err());
+        assert!(serde_json::from_str::<TileSizeMillimeters>("1000000001").is_err());
+        assert_eq!(
+            serde_json::from_str::<TileSizeMillimeters>("16000").unwrap().get(),
+            16_000
+        );
     }
 
     #[test]
