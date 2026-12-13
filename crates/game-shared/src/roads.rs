@@ -1127,9 +1127,7 @@ mod tests {
         assert_eq!(forward.cost_minor_units(), expected_cost);
 
         graph
-
             .apply_segment(&mut map, forward)
-
             .expect("validated road plan should apply");
         assert_eq!(graph.node_count(), expected_nodes);
         assert_eq!(graph.edge_count(), expected_edges);
@@ -1229,9 +1227,7 @@ mod segment_overflow_tests {
         assert_eq!(plan.edge_count(), 4);
 
         let changed = graph
-
             .apply_segment(&mut map, plan)
-
             .expect("validated road plan should apply");
         assert_eq!(changed.len(), 5);
         assert_eq!(graph.node_count(), 5);
