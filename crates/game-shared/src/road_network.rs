@@ -598,6 +598,123 @@ mod tests {
     use crate::{AppConfig, profile_ids};
 
     #[test]
+    fn add_plan_rejects_map_changes_to_its_footprint_read_set() {
+        let mut map = MapResource::from_config(&AppConfig {
+            map_width_tiles: 12,
+            map_height_tiles: 12,
+            infinite_world: false,
+            ..AppConfig::default()
+        });
+        let mut roads = RoadGraph::default();
+        let segment_id = roads.reserve_segment_id().unwrap();
+        let curve = RoadCurve::line(
+            RoadPoint::from_tile(TileCoord { x: 2, y: 4 }),
+            RoadPoint::from_tile(TileCoord { x: 8, y: 4 }),
+        )
+        .unwrap();
+        let mut network = RoadGeometryNetwork::default();
+        let plan = network
+            .prepare_add(
+                &map,
+                &roads,
+                segment_id,
+                curve,
+                profile_ids::SMALL_TWO_LANE_TWO_WAY,
+            )
+            .unwrap();
+        let position = plan.map_read_set[0].0;
+        {
+            let mut tile = map.get_mut(position).unwrap();
+            tile.zone = ZoneKind::Residential;
+        }
+
+        assert_eq!(
+            network.commit_add(&map, &roads, plan),
+            Err(RoadGeometryNetworkError::StalePlan)
+        );
+        assert!(network.is_empty());
+    }
+
+    #[test]
+    fn add_plan_rejects_a_changed_shared_segment_allocator() {
+        let map = MapResource::from_config(&AppConfig {
+            map_width_tiles: 12,
+            map_height_tiles: 12,
+            infinite_world: false,
+            ..AppConfig::default()
+        });
+        let mut roads = RoadGraph::default();
+        let segment_id = roads.reserve_segment_id().unwrap();
+        let curve = RoadCurve::line(
+            RoadPoint::from_tile(TileCoord { x: 2, y: 4 }),
+            RoadPoint::from_tile(TileCoord { x: 8, y: 4 }),
+        )
+        .unwrap();
+        let mut network = RoadGeometryNetwork::default();
+        let plan = network
+            .prepare_add(
+                &map,
+                &roads,
+                segment_id,
+                curve,
+                profile_ids::SMALL_TWO_LANE_TWO_WAY,
+            )
+            .unwrap();
+        roads.reserve_segment_id().unwrap();
+
+        assert_eq!(
+            network.commit_add(&map, &roads, plan),
+            Err(RoadGeometryNetworkError::StalePlan)
+        );
+        assert!(network.is_empty());
+    }
+
+    #[test]
+    fn remove_plan_rejects_a_changed_legacy_graph_snapshot() {
+        let mut map = MapResource::from_config(&AppConfig {
+            map_width_tiles: 12,
+            map_height_tiles: 12,
+            infinite_world: false,
+            ..AppConfig::default()
+        });
+        let mut roads = RoadGraph::default();
+        let segment_id = roads.reserve_segment_id().unwrap();
+        let curve = RoadCurve::line(
+            RoadPoint::from_tile(TileCoord { x: 2, y: 4 }),
+            RoadPoint::from_tile(TileCoord { x: 8, y: 4 }),
+        )
+        .unwrap();
+        let mut network = RoadGeometryNetwork::default();
+        let add = network
+            .prepare_add(
+                &map,
+                &roads,
+                segment_id,
+                curve,
+                profile_ids::SMALL_TWO_LANE_TWO_WAY,
+            )
+            .unwrap();
+        network.commit_add(&map, &roads, add).unwrap();
+
+        let remove = network.prepare_remove(&roads, segment_id).unwrap();
+        let legacy = roads
+            .plan_profile_segment(
+                &map,
+                TileCoord { x: 2, y: 2 },
+                TileCoord { x: 8, y: 2 },
+                profile_ids::SMALL_TWO_LANE_TWO_WAY,
+            )
+            .unwrap();
+        roads.apply_segment_with_identity(&mut map, legacy).unwrap();
+
+        assert_eq!(
+            network.commit_remove(&roads, remove),
+            Err(RoadGeometryNetworkError::StalePlan)
+        );
+        assert_eq!(network.segment_count(), 1);
+    }
+
+    #[test]
     fn curve_segment_identity_must_be_reserved_from_the_shared_allocator() {
         let map = MapResource::from_config(&AppConfig {
             map_width_tiles: 12,
@@ -626,14 +743,16 @@ mod tests {
 
         let reserved = roads.reserve_segment_id().unwrap();
         assert_eq!(reserved, id);
-        assert!(RoadGeometryNetwork::default()
-            .prepare_add(
-                &map,
-                &roads,
-                reserved,
-                curve,
-                profile_ids::SMALL_TWO_LANE_TWO_WAY,
-            )
-            .is_ok());
+        assert!(
+            RoadGeometryNetwork::default()
+                .prepare_add(
+                    &map,
+                    &roads,
+                    reserved,
+                    curve,
+                    profile_ids::SMALL_TWO_LANE_TWO_WAY,
+                )
+                .is_ok()
+        );
     }
 }
