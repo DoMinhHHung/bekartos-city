@@ -522,6 +522,52 @@ impl RoadPolyline {
         Ok(false)
     }
 
+    pub fn has_near_self_contact(
+        &self,
+        maximum_distance_quanta: u32,
+    ) -> Result<bool, RoadGeometryError> {
+        let count = self.points.len() - 1;
+        let is_closed = self.points.first() == self.points.last();
+        for first_index in 0..count {
+            let first_start = ScaledPoint::from_road_point(self.points[first_index]);
+            let first_end = ScaledPoint::from_road_point(self.points[first_index + 1]);
+            for second_index in (first_index + 2)..count {
+                if is_closed && first_index == 0 && second_index + 1 == count {
+                    continue;
+                }
+                let second_start = ScaledPoint::from_road_point(self.points[second_index]);
+                let second_end = ScaledPoint::from_road_point(self.points[second_index + 1]);
+                let tolerance = i128::from(maximum_distance_quanta)
+                    .checked_add(2)
+                    .ok_or(RoadGeometryError::ArithmeticOverflow)?;
+                if point_within_segment_distance(
+                    first_start,
+                    second_start,
+                    second_end,
+                    tolerance,
+                )? || point_within_segment_distance(
+                    first_end,
+                    second_start,
+                    second_end,
+                    tolerance,
+                )? || point_within_segment_distance(
+                    second_start,
+                    first_start,
+                    first_end,
+                    tolerance,
+                )? || point_within_segment_distance(
+                    second_end,
+                    first_start,
+                    first_end,
+                    tolerance,
+                )? {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
     pub fn self_intersections(&self) -> Result<Vec<RoadPoint>, RoadGeometryError> {
         let count = self.points.len() - 1;
         let pair_count = count
@@ -1265,6 +1311,27 @@ mod tests {
             "source_parameters": [0, 7, 7]
         });
         assert!(serde_json::from_value::<RoadPolyline>(non_monotonic).is_err());
+    }
+
+    #[test]
+    fn near_self_contact_detects_non_adjacent_segments_within_error_envelope() {
+        let near_hairpin = RoadPolyline::new(vec![
+            point(0, 0),
+            point(256, 0),
+            point(256, 8),
+            point(0, 8),
+        ])
+        .unwrap();
+        assert!(near_hairpin.has_near_self_contact(8).unwrap());
+
+        let open_path = RoadPolyline::new(vec![
+            point(0, 0),
+            point(256, 0),
+            point(256, 32),
+            point(0, 32),
+        ])
+        .unwrap();
+        assert!(!open_path.has_near_self_contact(8).unwrap());
     }
 
     #[test]

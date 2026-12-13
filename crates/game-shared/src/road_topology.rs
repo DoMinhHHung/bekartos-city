@@ -55,6 +55,7 @@ pub enum RoadTopologyError {
     IncompleteCandidatePairs,
     SourceParameterCollision,
     SelfIntersection(RoadSegmentId),
+    AmbiguousSelfContact(RoadSegmentId),
     AmbiguousNearContact {
         first: RoadSegmentId,
         second: RoadSegmentId,
@@ -403,7 +404,11 @@ impl RoadTopologyPlan {
             .checked_mul(target_line_count.saturating_sub(2))
             .and_then(|value| value.checked_div(2))
             .ok_or(RoadTopologyError::CandidateWorkLimitExceeded)?;
-        let mut work = segments.len().saturating_sub(1).saturating_add(self_work);
+        let mut work = segments
+            .len()
+            .saturating_sub(1)
+            .saturating_mul(3)
+            .saturating_add(self_work);
         for (first, second) in candidates {
             let first_segments = segments[first].centerline.points().len() - 1;
             let second_segments = segments[second].centerline.points().len() - 1;
@@ -448,6 +453,7 @@ impl RoadTopologyPlan {
             let second_segments = segments[second].centerline.points().len() - 1;
             let pair_work = first_segments
                 .checked_mul(second_segments)
+                .and_then(|value| value.checked_mul(2))
                 .ok_or(RoadTopologyError::CandidateWorkLimitExceeded)?;
             work = work
                 .checked_add(pair_work)
@@ -484,6 +490,13 @@ impl RoadTopologyPlan {
                 .is_empty()
             {
                 return Err(RoadTopologyError::SelfIntersection(segment.id));
+            }
+            if segment
+                .centerline
+                .has_near_self_contact(8)
+                .map_err(RoadTopologyError::Geometry)?
+            {
+                return Err(RoadTopologyError::AmbiguousSelfContact(segment.id));
             }
         }
 
@@ -843,6 +856,22 @@ mod tests {
             crate::profile_ids::TRAM_ONLY,
             crate::profile_ids::PEDESTRIAN_PATH,
         ));
+    }
+
+    #[test]
+    fn topology_rejects_near_self_contacts_that_flattening_cannot_resolve() {
+        let matrix = RoadConnectionMatrix::builtin().unwrap();
+        let segments = vec![segment(
+            1,
+            crate::profile_ids::SMALL_TWO_LANE_TWO_WAY,
+            &[(0, 0), (256, 0), (256, 8), (0, 8)],
+        )];
+        assert_eq!(
+            RoadTopologyPlan::build(&segments, &[], &matrix),
+            Err(RoadTopologyError::AmbiguousSelfContact(
+                RoadSegmentId::new(1).unwrap()
+            ))
+        );
     }
 
     #[test]
