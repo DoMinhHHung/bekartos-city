@@ -7,14 +7,15 @@ use crate::TileCoord;
 pub const ROAD_GEOMETRY_QUANTA_PER_TILE: i64 = 256;
 pub const ROAD_GEOMETRY_PARAMETER_ONE: u32 = 1 << 24;
 pub const ROAD_GEOMETRY_MAX_COORDINATE_QUANTA: i64 =
-    (i32::MAX as i64 + 1) * ROAD_GEOMETRY_QUANTA_PER_TILE
-        - ROAD_GEOMETRY_QUANTA_PER_TILE / 2;
+    (i32::MAX as i64 + 1) * ROAD_GEOMETRY_QUANTA_PER_TILE - ROAD_GEOMETRY_QUANTA_PER_TILE / 2;
 pub const MAX_CURVE_SUBDIVISION_DEPTH: u8 = 16;
 pub const MAX_CURVE_SAMPLES: usize = 4_097;
 pub const MAX_CURVE_FLATNESS_QUANTA: u32 = 256;
 pub const MAX_CURVE_CHORD_QUANTA: u32 = 1 << 20;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 pub struct RoadPoint {
     pub x: i64,
     pub y: i64,
