@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod buildings;
 pub mod lots;
+pub mod road_footprint;
 pub mod road_geometry;
 pub mod road_profiles;
 pub mod road_topology;
@@ -16,6 +17,7 @@ pub mod roads;
 
 pub use buildings::*;
 pub use lots::*;
+pub use road_footprint::*;
 pub use road_geometry::*;
 pub use road_profiles::*;
 pub use road_topology::*;

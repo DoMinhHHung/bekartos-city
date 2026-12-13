@@ -49,6 +49,10 @@ The geometry module now retains source parameters for every flattened vertex and
 
 B3 now includes a golden 29-profile at-grade compatibility matrix, deterministic bounded candidate-pair planning, exact intersection clustering into multiway junctions, per-segment source-parameter split plans, and self-intersection rejection. Incompatible profile crossings are rejected before a topology plan is returned. The planner is pure and does not mutate RoadGraph; B5 owns the simulation commit path.
 
+## B4 delivery record
+
+B4 adds TileSizeMillimeters conversion from finite f32 map scale using exact bit decomposition and ties-to-even rounding; checked profile cross-section decomposition into left/right widths; conservative closed-boundary integer segment/AABB footprint rasterization; a 65,536-candidate cap; and side-based frontage candidates with source parameters and end-cap exclusion. The current RoadGraph cardinal frontage API is unchanged. The new footprint is a pure derived view and does not mutate map occupancy or zoning; B5 integrates it atomically.
+
 ## Remaining P03-T02B work
 
 ### B2 — Segment identity and legacy graph adapter
