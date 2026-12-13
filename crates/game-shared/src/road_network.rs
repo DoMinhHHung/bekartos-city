@@ -24,6 +24,7 @@ pub enum RoadGeometryNetworkError {
     TooManySegments,
     WorkLimitExceeded,
     DuplicateSegmentId,
+    InvalidSegmentReservation,
     SegmentNotFound,
     StalePlan,
     TileSizeChanged,
@@ -250,6 +251,9 @@ impl RoadGeometryNetwork {
     ) -> Result<RoadGeometryAddPlan, RoadGeometryNetworkError> {
         if self.segments.contains_key(&segment_id) || roads.segment(segment_id).is_some() {
             return Err(RoadGeometryNetworkError::DuplicateSegmentId);
+        }
+        if !roads.is_latest_reserved_segment_id(segment_id) {
+            return Err(RoadGeometryNetworkError::InvalidSegmentReservation);
         }
 
         let resulting_count = roads
@@ -553,4 +557,50 @@ fn union_index_tiles(first: &RoadGeometryNetwork, second: &RoadGeometryNetwork) 
     tiles.extend(second.occupied_by_tile.keys().copied());
     tiles.extend(second.frontage_by_tile.keys().copied());
     tiles.into_iter().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{AppConfig, profile_ids};
+
+    #[test]
+    fn curve_segment_identity_must_be_reserved_from_the_shared_allocator() {
+        let map = MapResource::from_config(&AppConfig {
+            map_width_tiles: 12,
+            map_height_tiles: 12,
+            infinite_world: false,
+            ..AppConfig::default()
+        });
+        let mut roads = RoadGraph::default();
+        let id = RoadSegmentId::new(1).unwrap();
+        let curve = RoadCurve::line(
+            RoadPoint::from_tile(TileCoord { x: 2, y: 4 }),
+            RoadPoint::from_tile(TileCoord { x: 8, y: 4 }),
+        )
+        .unwrap();
+        let result = RoadGeometryNetwork::default().prepare_add(
+            &map,
+            &roads,
+            id,
+            curve.clone(),
+            profile_ids::SMALL_TWO_LANE_TWO_WAY,
+        );
+        assert_eq!(
+            result.unwrap_err(),
+            RoadGeometryNetworkError::InvalidSegmentReservation
+        );
+
+        let reserved = roads.reserve_segment_id().unwrap();
+        assert_eq!(reserved, id);
+        assert!(RoadGeometryNetwork::default()
+            .prepare_add(
+                &map,
+                &roads,
+                reserved,
+                curve,
+                profile_ids::SMALL_TWO_LANE_TWO_WAY,
+            )
+            .is_ok());
+    }
 }

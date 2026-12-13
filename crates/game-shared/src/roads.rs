@@ -362,6 +362,10 @@ impl RoadGraph {
         RoadSegmentId::new(next).ok_or(RoadGraphError::SegmentIdExhausted)
     }
 
+    pub const fn is_latest_reserved_segment_id(&self, id: RoadSegmentId) -> bool {
+        self.next_segment_id == id.value()
+    }
+
     pub fn edge_owners(
         &self,
         id: RoadEdgeId,

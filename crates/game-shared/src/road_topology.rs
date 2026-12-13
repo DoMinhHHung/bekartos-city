@@ -417,6 +417,7 @@ impl RoadTopologyPlan {
             .len()
             .checked_mul(segments.len().saturating_sub(1))
             .and_then(|value| value.checked_div(2))
+            .and_then(|value| value.checked_mul(3))
             .ok_or(RoadTopologyError::CandidateWorkLimitExceeded)?;
         let candidates = Self::candidate_pairs_for(segments)?;
         let mut work = comparisons;
