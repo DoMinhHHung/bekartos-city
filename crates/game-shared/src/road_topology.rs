@@ -1,0 +1,620 @@
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    RoadClass, RoadGeometryError, RoadPoint, RoadPolyline, RoadProfileCatalog, RoadProfileId,
+    RoadSegmentId, RoadSegmentRecord,
+};
+
+pub const BUILTIN_ROAD_PROFILE_COUNT: usize = 29;
+pub const MAX_ROAD_TOPOLOGY_SEGMENTS: usize = 256;
+pub const MAX_ROAD_TOPOLOGY_CANDIDATE_PAIRS: usize = 4_096;
+pub const MAX_ROAD_TOPOLOGY_TOTAL_PAIR_WORK: usize = 262_144;
+
+const BUILTIN_COMPATIBILITY_MASKS: [u32; BUILTIN_ROAD_PROFILE_COUNT] = [
+    527_441_919,
+    527_441_919,
+    527_441_919,
+    523_247_615,
+    523_247_615,
+    527_441_919,
+    527_441_919,
+    527_441_919,
+    527_441_919,
+    527_441_919,
+    527_441_919,
+    527_441_919,
+    527_441_919,
+    1_040_384,
+    1_040_384,
+    1_040_384,
+    1_040_384,
+    1_040_384,
+    1_040_384,
+    1_040_384,
+    535_830_527,
+    535_830_527,
+    527_441_895,
+    11_534_336,
+    527_441_919,
+    527_441_919,
+    527_441_919,
+    527_441_919,
+    527_441_919,
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RoadTopologyError {
+    TooManySegments,
+    TooManyCandidatePairs,
+    CandidateWorkLimitExceeded,
+    DuplicateSegmentId(RoadSegmentId),
+    InvalidSegmentProfile(RoadProfileId),
+    InvalidCandidateIndex,
+    DuplicateCandidatePair,
+    SelfIntersection(RoadSegmentId),
+    IncompatibleProfiles {
+        first: RoadSegmentId,
+        second: RoadSegmentId,
+    },
+    Geometry(RoadGeometryError),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RoadConnectionMatrix {
+    rows: [u32; BUILTIN_ROAD_PROFILE_COUNT],
+}
+
+impl RoadConnectionMatrix {
+    pub fn builtin() -> Result<Self, RoadTopologyError> {
+        RoadProfileCatalog::ensure_builtin_valid()
+            .map_err(|_| RoadTopologyError::InvalidSegmentProfile(RoadProfileId(0)))?;
+        let catalog = RoadProfileCatalog::builtin();
+        let profiles: Vec<_> = catalog.iter().collect();
+        if profiles.len() != BUILTIN_ROAD_PROFILE_COUNT {
+            return Err(RoadTopologyError::InvalidSegmentProfile(RoadProfileId(0)));
+        }
+
+        let mut rows = [0_u32; BUILTIN_ROAD_PROFILE_COUNT];
+        for first in &profiles {
+            let first_index = usize::from(first.id.0.saturating_sub(1));
+            if first.id.0 == 0 || first_index >= BUILTIN_ROAD_PROFILE_COUNT {
+                return Err(RoadTopologyError::InvalidSegmentProfile(first.id));
+            }
+            let mut mask = 0_u32;
+            for second in &profiles {
+                if profiles_are_at_grade_compatible(first, second) {
+                    mask |= 1_u32 << u32::from(second.id.0 - 1);
+                }
+            }
+            rows[first_index] = mask;
+        }
+
+        if rows != BUILTIN_COMPATIBILITY_MASKS {
+            return Err(RoadTopologyError::InvalidSegmentProfile(RoadProfileId(0)));
+        }
+        Ok(Self { rows })
+    }
+
+    pub fn allows(&self, first: RoadProfileId, second: RoadProfileId) -> bool {
+        let Some(first_index) = first.0.checked_sub(1).map(usize::from) else {
+            return false;
+        };
+        if first_index >= self.rows.len() || second.0 == 0 || usize::from(second.0) > self.rows.len() {
+            return false;
+        }
+        (self.rows[first_index] & (1_u32 << u32::from(second.0 - 1))) != 0
+    }
+
+    pub fn row_mask(&self, profile_id: RoadProfileId) -> Option<u32> {
+        let index = usize::from(profile_id.0.checked_sub(1)?);
+        self.rows.get(index).copied()
+    }
+
+    pub fn rows(&self) -> &[u32; BUILTIN_ROAD_PROFILE_COUNT] {
+        &self.rows
+    }
+}
+
+fn profiles_are_at_grade_compatible(
+    first: &crate::RoadProfile,
+    second: &crate::RoadProfile,
+) -> bool {
+    if first.class == RoadClass::Highway || second.class == RoadClass::Highway {
+        return first.class == RoadClass::Highway && second.class == RoadClass::Highway;
+    }
+
+    if first.class == RoadClass::Pedestrian || second.class == RoadClass::Pedestrian {
+        return true;
+    }
+
+    if first.class == RoadClass::Transit || second.class == RoadClass::Transit {
+        return (first.access.allows_bus && second.access.allows_bus)
+            || (first.access.allows_tram && second.access.allows_tram);
+    }
+
+    matches!(
+        first.class,
+        RoadClass::Small | RoadClass::Medium | RoadClass::Large
+    ) && matches!(
+        second.class,
+        RoadClass::Small | RoadClass::Medium | RoadClass::Large
+    )
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RoadTopologySegment {
+    id: RoadSegmentId,
+    profile_id: RoadProfileId,
+    centerline: RoadPolyline,
+}
+
+impl RoadTopologySegment {
+    pub fn new(
+        id: RoadSegmentId,
+        profile_id: RoadProfileId,
+        centerline: RoadPolyline,
+    ) -> Self {
+        Self {
+            id,
+            profile_id,
+            centerline,
+        }
+    }
+
+    pub fn from_record(record: &RoadSegmentRecord) -> Self {
+        Self {
+            id: record.id(),
+            profile_id: record.profile_id(),
+            centerline: record.centerline().clone(),
+        }
+    }
+
+    pub const fn id(&self) -> RoadSegmentId {
+        self.id
+    }
+
+    pub const fn profile_id(&self) -> RoadProfileId {
+        self.profile_id
+    }
+
+    pub fn centerline(&self) -> &RoadPolyline {
+        &self.centerline
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RoadJunctionIncident {
+    segment_id: RoadSegmentId,
+    profile_id: RoadProfileId,
+    source_parameter: u32,
+}
+
+impl RoadJunctionIncident {
+    pub const fn segment_id(self) -> RoadSegmentId {
+        self.segment_id
+    }
+
+    pub const fn profile_id(self) -> RoadProfileId {
+        self.profile_id
+    }
+
+    pub const fn source_parameter(self) -> u32 {
+        self.source_parameter
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RoadJunction {
+    point: RoadPoint,
+    incidents: Vec<RoadJunctionIncident>,
+}
+
+impl RoadJunction {
+    pub const fn point(&self) -> RoadPoint {
+        self.point
+    }
+
+    pub fn incidents(&self) -> &[RoadJunctionIncident] {
+        &self.incidents
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RoadSegmentSplitPoint {
+    point: RoadPoint,
+    source_parameter: u32,
+    junction_index: usize,
+}
+
+impl RoadSegmentSplitPoint {
+    pub const fn point(self) -> RoadPoint {
+        self.point
+    }
+
+    pub const fn source_parameter(self) -> u32 {
+        self.source_parameter
+    }
+
+    pub const fn junction_index(self) -> usize {
+        self.junction_index
+    }
+
+    pub const fn is_endpoint(self) -> bool {
+        self.source_parameter == 0 || self.source_parameter == u32::MAX
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RoadSegmentSplitPlan {
+    segment_id: RoadSegmentId,
+    points: Vec<RoadSegmentSplitPoint>,
+}
+
+impl RoadSegmentSplitPlan {
+    pub const fn segment_id(&self) -> RoadSegmentId {
+        self.segment_id
+    }
+
+    pub fn points(&self) -> &[RoadSegmentSplitPoint] {
+        &self.points
+    }
+
+    pub fn interior_split_count(&self) -> usize {
+        self.points.iter().filter(|point| !point.is_endpoint()).count()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RoadTopologyPlan {
+    junctions: Vec<RoadJunction>,
+    segment_splits: Vec<RoadSegmentSplitPlan>,
+    candidate_pair_count: usize,
+    tested_segment_pair_count: usize,
+}
+
+impl RoadTopologyPlan {
+    pub fn build(
+        segments: &[RoadTopologySegment],
+        candidate_pairs: &[(usize, usize)],
+        matrix: &RoadConnectionMatrix,
+    ) -> Result<Self, RoadTopologyError> {
+        if segments.len() > MAX_ROAD_TOPOLOGY_SEGMENTS {
+            return Err(RoadTopologyError::TooManySegments);
+        }
+        if candidate_pairs.len() > MAX_ROAD_TOPOLOGY_CANDIDATE_PAIRS {
+            return Err(RoadTopologyError::TooManyCandidatePairs);
+        }
+
+        let catalog = RoadProfileCatalog::builtin();
+        let mut segment_indices = BTreeMap::new();
+        for (index, segment) in segments.iter().enumerate() {
+            if catalog.get(segment.profile_id).is_none() {
+                return Err(RoadTopologyError::InvalidSegmentProfile(segment.profile_id));
+            }
+            if segment_indices.insert(segment.id, index).is_some() {
+                return Err(RoadTopologyError::DuplicateSegmentId(segment.id));
+            }
+            if !segment.centerline.self_intersections()
+                .map_err(RoadTopologyError::Geometry)?
+                .is_empty()
+            {
+                return Err(RoadTopologyError::SelfIntersection(segment.id));
+            }
+        }
+
+        let mut normalized_pairs = BTreeSet::new();
+        let mut tested_segment_pair_count = 0_usize;
+        for &(first_index, second_index) in candidate_pairs {
+            if first_index >= segments.len()
+                || second_index >= segments.len()
+                || first_index == second_index
+            {
+                return Err(RoadTopologyError::InvalidCandidateIndex);
+            }
+            let pair = if first_index < second_index {
+                (first_index, second_index)
+            } else {
+                (second_index, first_index)
+            };
+            if !normalized_pairs.insert(pair) {
+                return Err(RoadTopologyError::DuplicateCandidatePair);
+            }
+
+            let first = &segments[pair.0];
+            let second = &segments[pair.1];
+            let pair_work = (first.centerline.points().len() - 1)
+                .checked_mul(second.centerline.points().len() - 1)
+                .ok_or(RoadTopologyError::CandidateWorkLimitExceeded)?;
+            tested_segment_pair_count = tested_segment_pair_count
+                .checked_add(pair_work)
+                .filter(|work| *work <= MAX_ROAD_TOPOLOGY_TOTAL_PAIR_WORK)
+                .ok_or(RoadTopologyError::CandidateWorkLimitExceeded)?;
+        }
+
+        let mut junction_incidents: BTreeMap<
+            RoadPoint,
+            BTreeMap<RoadSegmentId, RoadJunctionIncident>,
+        > = BTreeMap::new();
+
+        for (first_index, second_index) in &normalized_pairs {
+            let first = &segments[*first_index];
+            let second = &segments[*second_index];
+            if !matrix.allows(first.profile_id, second.profile_id) {
+                let intersections = first
+                    .centerline
+                    .intersections(&second.centerline)
+                    .map_err(RoadTopologyError::Geometry)?;
+                if !intersections.is_empty() {
+                    return Err(RoadTopologyError::IncompatibleProfiles {
+                        first: first.id,
+                        second: second.id,
+                    });
+                }
+                continue;
+            }
+
+            let intersections = first
+                .centerline
+                .intersections(&second.centerline)
+                .map_err(RoadTopologyError::Geometry)?;
+            for intersection in intersections {
+                let first_incident = RoadJunctionIncident {
+                    segment_id: first.id,
+                    profile_id: first.profile_id,
+                    source_parameter: intersection.first_source_parameter(),
+                };
+                let second_incident = RoadJunctionIncident {
+                    segment_id: second.id,
+                    profile_id: second.profile_id,
+                    source_parameter: intersection.second_source_parameter(),
+                };
+                let incidents = junction_incidents.entry(intersection.point()).or_default();
+                incidents
+                    .entry(first.id)
+                    .and_modify(|existing| {
+                        existing.source_parameter =
+                            existing.source_parameter.min(first_incident.source_parameter);
+                    })
+                    .or_insert(first_incident);
+                incidents
+                    .entry(second.id)
+                    .and_modify(|existing| {
+                        existing.source_parameter =
+                            existing.source_parameter.min(second_incident.source_parameter);
+                    })
+                    .or_insert(second_incident);
+            }
+        }
+
+        let junctions: Vec<_> = junction_incidents
+            .into_iter()
+            .filter_map(|(point, incidents)| {
+                (incidents.len() >= 2).then_some(RoadJunction {
+                    point,
+                    incidents: incidents.into_values().collect(),
+                })
+            })
+            .collect();
+
+        let mut split_points: BTreeMap<RoadSegmentId, Vec<RoadSegmentSplitPoint>> =
+            BTreeMap::new();
+        for (junction_index, junction) in junctions.iter().enumerate() {
+            for incident in &junction.incidents {
+                split_points
+                    .entry(incident.segment_id)
+                    .or_default()
+                    .push(RoadSegmentSplitPoint {
+                        point: junction.point,
+                        source_parameter: incident.source_parameter,
+                        junction_index,
+                    });
+            }
+        }
+
+        let segment_splits = split_points
+            .into_iter()
+            .map(|(segment_id, mut points)| {
+                points.sort_by_key(|point| (point.source_parameter, point.point));
+                points.dedup_by_key(|point| point.source_parameter);
+                RoadSegmentSplitPlan { segment_id, points }
+            })
+            .collect();
+
+        Ok(Self {
+            junctions,
+            segment_splits,
+            candidate_pair_count: normalized_pairs.len(),
+            tested_segment_pair_count,
+        })
+    }
+
+    pub fn junctions(&self) -> &[RoadJunction] {
+        &self.junctions
+    }
+
+    pub fn segment_splits(&self) -> &[RoadSegmentSplitPlan] {
+        &self.segment_splits
+    }
+
+    pub const fn candidate_pair_count(&self) -> usize {
+        self.candidate_pair_count
+    }
+
+    pub const fn tested_segment_pair_count(&self) -> usize {
+        self.tested_segment_pair_count
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn point(x: i64, y: i64) -> RoadPoint {
+        RoadPoint::new(x, y).unwrap()
+    }
+
+    fn segment(id: u64, profile_id: RoadProfileId, points: &[(i64, i64)]) -> RoadTopologySegment {
+        RoadTopologySegment::new(
+            RoadSegmentId::new(id).unwrap(),
+            profile_id,
+            RoadPolyline::new(points.iter().map(|(x, y)| point(*x, *y)).collect()).unwrap(),
+        )
+    }
+
+    #[test]
+    fn compatibility_matrix_matches_all_29_golden_rows_and_is_symmetric() {
+        let matrix = RoadConnectionMatrix::builtin().unwrap();
+        assert_eq!(matrix.rows(), &BUILTIN_COMPATIBILITY_MASKS);
+        for first in 1..=BUILTIN_ROAD_PROFILE_COUNT {
+            for second in 1..=BUILTIN_ROAD_PROFILE_COUNT {
+                let first = RoadProfileId(first as u16);
+                let second = RoadProfileId(second as u16);
+                assert_eq!(matrix.allows(first, second), matrix.allows(second, first));
+            }
+        }
+    }
+
+    #[test]
+    fn matrix_restricts_highway_and_transit_transitions() {
+        let matrix = RoadConnectionMatrix::builtin().unwrap();
+        assert!(!matrix.allows(
+            crate::profile_ids::HIGHWAY_TWO_LANE,
+            crate::profile_ids::SMALL_TWO_LANE_TWO_WAY,
+        ));
+        assert!(matrix.allows(
+            crate::profile_ids::BUS_SERVICE_ONLY,
+            crate::profile_ids::SMALL_TWO_LANE_TWO_WAY,
+        ));
+        assert!(!matrix.allows(
+            crate::profile_ids::BUS_SERVICE_ONLY,
+            crate::profile_ids::ALLEY_TWO_WAY,
+        ));
+        assert!(!matrix.allows(
+            crate::profile_ids::TRAM_ONLY,
+            crate::profile_ids::SMALL_TWO_LANE_TWO_WAY,
+        ));
+        assert!(matrix.allows(
+            crate::profile_ids::TRAM_ONLY,
+            crate::profile_ids::PEDESTRIAN_PATH,
+        ));
+    }
+
+    #[test]
+    fn topology_plan_clusters_three_arms_into_one_multiway_junction() {
+        let matrix = RoadConnectionMatrix::builtin().unwrap();
+        let segments = vec![
+            segment(
+                1,
+                crate::profile_ids::SMALL_TWO_LANE_TWO_WAY,
+                &[(0, 4), (8, 4)],
+            ),
+            segment(
+                2,
+                crate::profile_ids::SMALL_TWO_LANE_TWO_WAY,
+                &[(4, 0), (4, 8)],
+            ),
+            segment(
+                3,
+                crate::profile_ids::SMALL_TWO_LANE_TWO_WAY,
+                &[(0, 0), (8, 8)],
+            ),
+        ];
+        let plan = RoadTopologyPlan::build(&segments, &[(0, 1), (0, 2), (1, 2)], &matrix).unwrap();
+        assert_eq!(plan.junctions().len(), 1);
+        assert_eq!(plan.junctions()[0].point(), point(4, 4));
+        assert_eq!(plan.junctions()[0].incidents().len(), 3);
+        assert_eq!(plan.segment_splits().len(), 3);
+        assert!(plan
+            .segment_splits()
+            .iter()
+            .all(|split| split.interior_split_count() == 1));
+    }
+
+    #[test]
+    fn incompatible_profiles_are_rejected_before_a_junction_plan_is_returned() {
+        let matrix = RoadConnectionMatrix::builtin().unwrap();
+        let segments = vec![
+            segment(
+                1,
+                crate::profile_ids::HIGHWAY_TWO_LANE,
+                &[(0, 4), (8, 4)],
+            ),
+            segment(
+                2,
+                crate::profile_ids::SMALL_TWO_LANE_TWO_WAY,
+                &[(4, 0), (4, 8)],
+            ),
+        ];
+        assert_eq!(
+            RoadTopologyPlan::build(&segments, &[(0, 1)], &matrix),
+            Err(RoadTopologyError::IncompatibleProfiles {
+                first: RoadSegmentId::new(1).unwrap(),
+                second: RoadSegmentId::new(2).unwrap(),
+            })
+        );
+    }
+
+    #[test]
+    fn self_intersecting_segments_are_rejected_before_pair_processing() {
+        let matrix = RoadConnectionMatrix::builtin().unwrap();
+        let segments = vec![
+            segment(
+                1,
+                crate::profile_ids::SMALL_TWO_LANE_TWO_WAY,
+                &[(0, 0), (8, 8), (0, 8), (8, 0)],
+            ),
+            segment(
+                2,
+                crate::profile_ids::SMALL_TWO_LANE_TWO_WAY,
+                &[(10, 0), (10, 8)],
+            ),
+        ];
+        assert_eq!(
+            RoadTopologyPlan::build(&segments, &[(0, 1)], &matrix),
+            Err(RoadTopologyError::SelfIntersection(
+                RoadSegmentId::new(1).unwrap()
+            ))
+        );
+    }
+
+    #[test]
+    fn topology_plan_rejects_invalid_indices_duplicates_and_excess_work() {
+        let matrix = RoadConnectionMatrix::builtin().unwrap();
+        let segments = vec![
+            segment(
+                1,
+                crate::profile_ids::SMALL_TWO_LANE_TWO_WAY,
+                &[(0, 0), (2, 2)],
+            ),
+            segment(
+                2,
+                crate::profile_ids::SMALL_TWO_LANE_TWO_WAY,
+                &[(0, 2), (2, 0)],
+            ),
+        ];
+        assert_eq!(
+            RoadTopologyPlan::build(&segments, &[(0, 2)], &matrix),
+            Err(RoadTopologyError::InvalidCandidateIndex)
+        );
+        assert_eq!(
+            RoadTopologyPlan::build(&segments, &[(0, 1), (1, 0)], &matrix),
+            Err(RoadTopologyError::DuplicateCandidatePair)
+        );
+
+        let too_many_segments = vec![
+            segment(
+                3,
+                crate::profile_ids::SMALL_TWO_LANE_TWO_WAY,
+                &[(0, 0), (1, 1)],
+            );
+            MAX_ROAD_TOPOLOGY_SEGMENTS + 1
+        ];
+        assert_eq!(
+            RoadTopologyPlan::build(&too_many_segments, &[], &matrix),
+            Err(RoadTopologyError::TooManySegments)
+        );
+    }
+}

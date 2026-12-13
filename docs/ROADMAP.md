@@ -81,7 +81,7 @@ The current road graph is intentionally a basic orthogonal Local/Collector proto
 - [x] Represent pedestrian paths/streets, bus-only/service roads, bus lanes, tram tracks, bike lanes, parking, sidewalks, medians, verges, and sound barriers in validated profile metadata and built-in presets; client selection and presentation remain later work.
 - [x] Add the first P03-T02B geometry foundation: quantized RoadPoint, validated line/quadratic/cubic curve values, deterministic bounded Bézier flattening, and ADR-0010. This is a standalone kernel only; it does not yet alter or drive the live road graph.
 - [x] Add logical RoadSegmentId records, deterministic source-parameter ranges, reciprocal topology-edge ownership, and a legacy orthogonal graph adapter (P03-T02B-2).
-- [ ] Implement deterministic intersection splitting, profile-compatible junctions, and stable source-parameter remapping (P03-T02B-3).
+- [ ] Integrate the exact polyline intersection kernel, source-parameter remapping, all-29-profile compatibility matrix, multiway-junction clustering, and topology split plans into the authoritative graph (P03-T02B-3).
 - [ ] Derive profile-aware occupancy/frontage footprints while preserving the current legacy cardinal frontage contract (P03-T02B-4).
 - [ ] Integrate geometry with bounded fixed-tick commands and atomic graph/map/budget commits (P03-T02B-5).
 - [ ] Implement straight, curved, and freeform placement over the authoritative geometry; rendering and input tools remain later slices.

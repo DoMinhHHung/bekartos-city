@@ -45,6 +45,10 @@ The legacy RoadGraph remains authoritative for orthogonal Local/Collector placem
 
 The geometry module now retains source parameters for every flattened vertex and provides deterministic exact integer segment intersection for quantized polylines. Endpoint contacts are preserved; non-quantized intersection coordinates and positive-length collinear overlaps are rejected. Pair work is capped at 65,536 segment pairs, and self-intersection detection excludes only adjacent segments. This is the pure geometry kernel only; profile compatibility, multiway-junction clustering, topology split plans, and graph commit are not marked complete.
 
+## B3 delivery record
+
+B3 now includes a golden 29-profile at-grade compatibility matrix, deterministic bounded candidate-pair planning, exact intersection clustering into multiway junctions, per-segment source-parameter split plans, and self-intersection rejection. Incompatible profile crossings are rejected before a topology plan is returned. The planner is pure and does not mutate RoadGraph; B5 owns the simulation commit path.
+
 ## Remaining P03-T02B work
 
 ### B2 — Segment identity and legacy graph adapter

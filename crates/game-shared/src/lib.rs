@@ -12,12 +12,16 @@ pub mod lots;
 pub mod road_geometry;
 pub mod road_profiles;
 pub mod roads;
+pub mod road_topology;
+pub mod road_topology;
 
 pub use buildings::*;
 pub use lots::*;
 pub use road_geometry::*;
 pub use road_profiles::*;
 pub use roads::*;
+pub use road_topology::*;
+pub use road_topology::*;
 
 pub const DEFAULT_MAP_WIDTH_TILES: usize = 64;
 pub const DEFAULT_MAP_HEIGHT_TILES: usize = 64;
