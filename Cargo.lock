@@ -2795,6 +2795,7 @@ dependencies = [
  "bevy_ecs",
  "bevy_math",
  "serde",
+ "serde_json",
 ]
 
 [[package]]

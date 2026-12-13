@@ -708,7 +708,9 @@ mod tests {
         assert!(serde_json::from_str::<TileSizeMillimeters>("0").is_err());
         assert!(serde_json::from_str::<TileSizeMillimeters>("1000000001").is_err());
         assert_eq!(
-            serde_json::from_str::<TileSizeMillimeters>("16000").unwrap().get(),
+            serde_json::from_str::<TileSizeMillimeters>("16000")
+                .unwrap()
+                .get(),
             16_000
         );
     }
