@@ -1826,7 +1826,8 @@ fn curved_road_footprint_blocks_tile_clear_and_removes_by_logical_id() {
         .world()
         .resource::<RoadGeometryNetwork>()
         .occupied_tiles()
-        .find_map(|(position, _)| Some(*position))
+        .map(|(position, _)| *position)
+        .next()
         .expect("curve must have an occupied tile");
     let segment_id = app
         .world()

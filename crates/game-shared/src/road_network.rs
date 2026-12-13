@@ -595,7 +595,7 @@ fn union_index_tiles(first: &RoadGeometryNetwork, second: &RoadGeometryNetwork) 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{AppConfig, profile_ids};
+    use crate::{AppConfig, RoadPoint, profile_ids};
 
     #[test]
     fn add_plan_rejects_map_changes_to_its_footprint_read_set() {

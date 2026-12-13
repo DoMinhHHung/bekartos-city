@@ -115,6 +115,7 @@ impl BuildingRegistry {
         self.insert_new_with_policy(lot, state, RemovalPolicy::default(), map, roads)
     }
 
+    #[cfg(test)]
     pub fn insert_new_with_policy(
         &mut self,
         lot: LotId,

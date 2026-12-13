@@ -378,6 +378,7 @@ fn process_command_queue(
     queue_metrics.commands_rejected_queue_full = queue.commands_rejected_queue_full;
 }
 
+#[allow(clippy::too_many_arguments)]
 fn apply_one_road_segment(
     request: RoadSegmentRequested,
     map: &mut MapResource,
@@ -410,6 +411,7 @@ fn apply_one_road_segment(
     );
 }
 
+#[allow(clippy::too_many_arguments)]
 fn apply_one_road_profile_segment(
     request: RoadProfileSegmentRequested,
     map: &mut MapResource,
@@ -654,6 +656,7 @@ fn apply_one_road_curve_removal(
     });
 }
 
+#[allow(clippy::too_many_arguments)]
 fn apply_one_build(
     request: BuildRequested,
     map: &mut MapResource,
@@ -903,6 +906,7 @@ pub(crate) fn apply_road_segment(
     )
 }
 
+#[cfg(test)]
 pub(crate) fn apply_road_profile_segment(
     map: &mut MapResource,
     roads: &mut RoadGraph,
@@ -949,6 +953,7 @@ fn apply_road_profile_segment_with_geometry(
 ///
 /// Crate-private on purpose: the occupied-lot guard for rezone/clear lives in
 /// `apply_one_build`, so callers outside the command queue would bypass it.
+#[cfg(test)]
 pub(crate) fn apply_build_request(
     map: &mut MapResource,
     roads: &mut RoadGraph,
