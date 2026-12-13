@@ -147,7 +147,10 @@ fn zoning_requests_respect_profile_specific_pedestrian_frontage() {
             ),
             Err(BuildRejectionReason::NoRoadAccess)
         );
-        assert_eq!(map, unchanged_map, "rejected {zone:?} zoning must be atomic");
+        assert_eq!(
+            map, unchanged_map,
+            "rejected {zone:?} zoning must be atomic"
+        );
     }
 
     let changes = apply_build_request(
@@ -160,7 +163,10 @@ fn zoning_requests_respect_profile_specific_pedestrian_frontage() {
     )
     .expect("pedestrian paths retain Residential frontage");
     assert_eq!(changes.len(), 1);
-    assert_eq!(map.get(zone_position).map(|tile| tile.zone), Some(ZoneKind::Residential));
+    assert_eq!(
+        map.get(zone_position).map(|tile| tile.zone),
+        Some(ZoneKind::Residential)
+    );
 }
 
 #[test]
