@@ -1136,7 +1136,9 @@ fn command_queue_rejects_enqueues_after_4096_pending_commands() {
 #[test]
 fn command_queue_work_budget_limits_long_road_segments_and_preserves_fifo() {
     let mut app = schedule_test_app_with_dimensions(10.0, 100, 1_000, 12);
-    app.world_mut().resource_mut::<CityBudget>().available_minor_units = i64::MAX;
+    app.world_mut()
+        .resource_mut::<CityBudget>()
+        .available_minor_units = i64::MAX;
     let requests = [1, 3, 5, 7, 9].map(|y| RoadProfileSegmentRequested {
         start: TileCoord { x: 0, y },
         end: TileCoord { x: 999, y },
@@ -1170,7 +1172,9 @@ fn command_queue_work_budget_limits_long_road_segments_and_preserves_fifo() {
 #[test]
 fn command_queue_processes_first_oversized_command_to_avoid_starvation() {
     let mut app = schedule_test_app_with_dimensions(10.0, 100, 5_000, 4);
-    app.world_mut().resource_mut::<CityBudget>().available_minor_units = i64::MAX;
+    app.world_mut()
+        .resource_mut::<CityBudget>()
+        .available_minor_units = i64::MAX;
     let oversized = RoadProfileSegmentRequested {
         start: TileCoord { x: 0, y: 1 },
         end: TileCoord { x: 4_999, y: 1 },
