@@ -1,6 +1,6 @@
 # P03-T02 — Road Network v2: Catalog, Curves, Tools, and Intersections
 
-Status: P03-T02A (profile catalog and migration) is complete on `main`. P03-T02B (deterministic quantized curve geometry) is being implemented on `feat/p03-t02b-quantized-curve-geometry`. P03-T02 as a whole remains in progress.
+Status: P03-T02A (profile catalog and migration) is complete on `main`. The P03-T02B geometry-kernel candidate is pushed on `feat/p03-t02b-quantized-curve-geometry` and is awaiting CI plus independent review. P03-T02 as a whole remains in progress.
 
 ## Goal
 

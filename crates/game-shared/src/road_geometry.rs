@@ -340,6 +340,29 @@ mod tests {
         );
     }
 
+
+    #[test]
+    fn supported_coordinate_range_matches_signed_tile_center_extremes() {
+        let minimum = RoadPoint::from_tile_center(TileCoord {
+            x: i32::MIN,
+            y: i32::MIN,
+        });
+        let maximum = RoadPoint::from_tile_center(TileCoord {
+            x: i32::MAX,
+            y: i32::MAX,
+        });
+        let limit = ROAD_GEOMETRY_MAX_COORDINATE_QUANTA;
+
+        assert_eq!(minimum.x, -limit);
+        assert_eq!(minimum.y, -limit);
+        assert_eq!(maximum.x, limit);
+        assert_eq!(maximum.y, limit);
+        assert!(minimum.is_within_supported_range());
+        assert!(maximum.is_within_supported_range());
+        assert!(!point(limit + 1, 0).is_within_supported_range());
+        assert!(!point(-limit - 1, 0).is_within_supported_range());
+    }
+
     #[test]
     fn straight_curve_with_short_chords_uses_only_endpoints() {
         let curve = CubicBezier {

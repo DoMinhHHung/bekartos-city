@@ -75,7 +75,7 @@ Acceptance: graph connectivity and invariants hold; repeated commands do not dup
 
 ## Phase 3 follow-up — Road Network v2 (XL)
 
-P03-T02A is complete. P03-T02B is being implemented as a bounded, deterministic geometry kernel before any curve geometry is allowed to mutate the legacy road graph. This deliberate split avoids coupling unproven curve intersection/footprint algorithms to the stable Local/Collector path.
+P03-T02A is complete. The P03-T02B bounded, deterministic geometry-kernel candidate is pushed for validation; curve geometry is not yet allowed to mutate the legacy road graph. This deliberate split avoids coupling unproven curve intersection/footprint algorithms to the stable Local/Collector path.
 
 - [x] Add a data-driven Small/Medium/Large/Highway profile catalog with surface, lane count, one-way/asymmetric direction, access rules, zoning policy, composable road features, and stable IDs. P03-T02A integrates 29 profiles into authoritative straight-road edges and bounded fixed-tick placement.
 - [x] Represent pedestrian paths/streets, bus-only/service roads, bus lanes, tram tracks, bike lanes, parking, sidewalks, medians, verges, and sound barriers in validated profile metadata and built-in presets.
