@@ -928,7 +928,10 @@ fn apply_road_profile_segment_with_geometry(
         .apply_segment(&mut staged_map, plan)
         .map_err(BuildRejectionReason::RoadGraph)?;
     let staged_geometry = geometry
-        .prepare_topology_refresh(&staged_roads)
+        .prepare_topology_refresh(
+            &staged_roads,
+            road_command_work_units(request.start, request.end),
+        )
         .map_err(BuildRejectionReason::RoadGeometry)?;
     *map = staged_map;
     *roads = staged_roads;
