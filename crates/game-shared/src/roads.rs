@@ -1015,8 +1015,8 @@ mod tests {
             .expect("road should validate");
         graph.apply_segment(&mut map, plan).expect("validated road plan should apply");
 
-        assert!(graph.has_road_frontage(TileCoord { x: 3, y: 3 }, ZoneKind::Residential));
-        assert!(!graph.has_road_frontage(TileCoord { x: 8, y: 8 }, ZoneKind::Residential));
+        assert!(graph.has_road_frontage_for(TileCoord { x: 3, y: 3 }, ZoneKind::Residential));
+        assert!(!graph.has_road_frontage_for(TileCoord { x: 8, y: 8 }, ZoneKind::Residential));
         map.get_mut(TileCoord { x: 3, y: 3 })
             .expect("tile exists")
             .zone = ZoneKind::Residential;
@@ -1334,11 +1334,11 @@ mod road_profile_integration_tests {
         );
         assert!(graph.is_valid_for_map(&map));
         assert!(
-            !graph.has_road_frontage(TileCoord { x: 6, y: 5 }, ZoneKind::Residential),
+            !graph.has_road_frontage_for(TileCoord { x: 6, y: 5 }, ZoneKind::Residential),
             "the vertical highway must not borrow the horizontal local road's frontage policy"
         );
         assert!(
-            graph.has_road_frontage(TileCoord { x: 5, y: 6 }, ZoneKind::Residential),
+            graph.has_road_frontage_for(TileCoord { x: 5, y: 6 }, ZoneKind::Residential),
             "the horizontal local road grants frontage on its north side"
         );
     }
@@ -1450,10 +1450,10 @@ mod road_profile_integration_tests {
             .unwrap();
         graph.apply_segment(&mut map, plan).expect("validated road plan should apply");
         for endpoint in [TileCoord { x: 1, y: 4 }, TileCoord { x: 7, y: 4 }] {
-            assert!(!graph.has_road_frontage(endpoint, ZoneKind::Residential), "endpoint {endpoint:?}");
+            assert!(!graph.has_road_frontage_for(endpoint, ZoneKind::Residential), "endpoint {endpoint:?}");
         }
         for side in [TileCoord { x: 4, y: 3 }, TileCoord { x: 4, y: 5 }] {
-            assert!(graph.has_road_frontage(side, ZoneKind::Residential), "side {side:?}");
+            assert!(graph.has_road_frontage_for(side, ZoneKind::Residential), "side {side:?}");
         }
     }
 
@@ -1479,8 +1479,8 @@ mod road_profile_integration_tests {
             )
             .unwrap();
         graph.apply_segment(&mut map, vertical).expect("validated road plan should apply");
-        assert!(graph.has_road_frontage(TileCoord { x: 3, y: 3 }, ZoneKind::Residential));
-        assert!(graph.has_road_frontage(TileCoord { x: 5, y: 3 }, ZoneKind::Residential));
+        assert!(graph.has_road_frontage_for(TileCoord { x: 3, y: 3 }, ZoneKind::Residential));
+        assert!(graph.has_road_frontage_for(TileCoord { x: 5, y: 3 }, ZoneKind::Residential));
     }
 
     #[test]
@@ -1524,8 +1524,8 @@ mod road_profile_integration_tests {
             )
             .unwrap();
         graph.apply_segment(&mut map, highway).expect("validated road plan should apply");
-        assert!(!graph.has_road_frontage(TileCoord { x: 6, y: 5 }, ZoneKind::Residential));
-        assert!(graph.has_road_frontage(TileCoord { x: 5, y: 6 }, ZoneKind::Residential));
+        assert!(!graph.has_road_frontage_for(TileCoord { x: 6, y: 5 }, ZoneKind::Residential));
+        assert!(graph.has_road_frontage_for(TileCoord { x: 5, y: 6 }, ZoneKind::Residential));
     }
 
     #[test]
@@ -1541,7 +1541,7 @@ mod road_profile_integration_tests {
             )
             .unwrap();
         graph.apply_segment(&mut map, plan).expect("validated road plan should apply");
-        assert!(!graph.has_road_frontage(TileCoord { x: 6, y: 5 }, ZoneKind::Residential));
+        assert!(!graph.has_road_frontage_for(TileCoord { x: 6, y: 5 }, ZoneKind::Residential));
     }
 
     #[test]
@@ -1733,7 +1733,7 @@ mod road_profile_integration_tests {
         let started = Instant::now();
         let frontage_count = lots
             .iter()
-            .filter(|position| graph.has_road_frontage(**position, ZoneKind::Residential))
+            .filter(|position| graph.has_road_frontage_for(**position, ZoneKind::Residential))
             .count();
         let elapsed = started.elapsed();
 
