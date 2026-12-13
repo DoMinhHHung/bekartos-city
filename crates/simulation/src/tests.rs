@@ -4,9 +4,9 @@ use bevy_ecs::prelude::{MessageReader, Resource};
 use bevy_time::{Fixed, Time, TimePlugin, TimeUpdateStrategy};
 use game_shared::{
     AppConfig, DEFAULT_CITY_BUDGET_MINOR_UNITS, DEFAULT_SIMULATION_TICK_HZ, MAX_SIMULATION_TICK_HZ,
-    MIN_SIMULATION_TICK_HZ, ROAD_COST_PER_TILE_MINOR_UNITS, RoadCurve, RoadCurveSegmentRequested,
-    RoadCurveSegmentRemovalRequested, RoadPoint, RoadProfileId, RoadProfileSegmentRequested,
-    RoadType, TileCoord, TimeResource, ZoneKind, profile_ids,
+    MIN_SIMULATION_TICK_HZ, ROAD_COST_PER_TILE_MINOR_UNITS, RoadCurve,
+    RoadCurveSegmentRemovalRequested, RoadCurveSegmentRequested, RoadPoint, RoadProfileId,
+    RoadProfileSegmentRequested, RoadType, TileCoord, TimeResource, ZoneKind, profile_ids,
 };
 use std::time::Duration;
 
@@ -1716,7 +1716,6 @@ fn remove_kind_on_road_emits_road_graph_changed_and_works_across_negative_chunks
     );
 }
 
-
 fn test_quadratic_road_curve() -> RoadCurve {
     RoadCurve::quadratic(
         RoadPoint::from_tile(TileCoord { x: 2, y: 4 }),
@@ -1730,13 +1729,14 @@ fn test_quadratic_road_curve() -> RoadCurve {
 fn curved_road_command_commits_geometry_and_budget_on_fixed_tick() {
     let mut app = schedule_test_app(10.0, 100);
     let curve = test_quadratic_road_curve();
-    assert!(app
-        .world_mut()
-        .resource_mut::<CommandQueue>()
-        .enqueue_road_curve_segment(RoadCurveSegmentRequested {
-            curve,
-            profile_id: profile_ids::SMALL_TWO_LANE_TWO_WAY,
-        }));
+    assert!(
+        app.world_mut()
+            .resource_mut::<CommandQueue>()
+            .enqueue_road_curve_segment(RoadCurveSegmentRequested {
+                curve,
+                profile_id: profile_ids::SMALL_TWO_LANE_TWO_WAY,
+            })
+    );
 
     app.update();
 
@@ -1747,8 +1747,10 @@ fn curved_road_command_commits_geometry_and_budget_on_fixed_tick() {
     assert!(geometry.frontage_tiles().next().is_some());
     assert_eq!(app.world().resource::<RoadGraph>().segment_count(), 0);
     assert!(app.world().resource::<CommandQueue>().is_empty());
-    assert!(app.world().resource::<CityBudget>().available_minor_units
-        < DEFAULT_CITY_BUDGET_MINOR_UNITS);
+    assert!(
+        app.world().resource::<CityBudget>().available_minor_units
+            < DEFAULT_CITY_BUDGET_MINOR_UNITS
+    );
     let counts = app.world().resource::<OutputMessageCounts>();
     assert_eq!(counts.build_outcome, 1);
     assert!(counts.last_accepted_cost.unwrap_or_default() > 0);
@@ -1758,14 +1760,15 @@ fn curved_road_command_commits_geometry_and_budget_on_fixed_tick() {
 #[test]
 fn incompatible_curve_junction_is_rejected_without_mutating_any_state() {
     let mut app = schedule_test_app(10.0, 100);
-    assert!(app
-        .world_mut()
-        .resource_mut::<CommandQueue>()
-        .enqueue_road_profile_segment(RoadProfileSegmentRequested {
-            start: TileCoord { x: 2, y: 6 },
-            end: TileCoord { x: 8, y: 6 },
-            profile_id: profile_ids::SMALL_TWO_LANE_TWO_WAY,
-        }));
+    assert!(
+        app.world_mut()
+            .resource_mut::<CommandQueue>()
+            .enqueue_road_profile_segment(RoadProfileSegmentRequested {
+                start: TileCoord { x: 2, y: 6 },
+                end: TileCoord { x: 8, y: 6 },
+                profile_id: profile_ids::SMALL_TWO_LANE_TWO_WAY,
+            })
+    );
     app.update();
 
     let budget_before = app.world().resource::<CityBudget>().available_minor_units;
@@ -1777,13 +1780,14 @@ fn incompatible_curve_junction_is_rejected_without_mutating_any_state() {
         RoadPoint::from_tile(TileCoord { x: 5, y: 10 }),
     )
     .expect("valid crossing line");
-    assert!(app
-        .world_mut()
-        .resource_mut::<CommandQueue>()
-        .enqueue_road_curve_segment(RoadCurveSegmentRequested {
-            curve: crossing,
-            profile_id: profile_ids::HIGHWAY_TWO_LANE,
-        }));
+    assert!(
+        app.world_mut()
+            .resource_mut::<CommandQueue>()
+            .enqueue_road_curve_segment(RoadCurveSegmentRequested {
+                curve: crossing,
+                profile_id: profile_ids::HIGHWAY_TWO_LANE,
+            })
+    );
     app.update();
 
     assert_eq!(
@@ -1791,7 +1795,9 @@ fn incompatible_curve_junction_is_rejected_without_mutating_any_state() {
         road_segments_before
     );
     assert_eq!(
-        app.world().resource::<RoadGeometryNetwork>().segment_count(),
+        app.world()
+            .resource::<RoadGeometryNetwork>()
+            .segment_count(),
         0
     );
     assert_eq!(

@@ -287,7 +287,10 @@ impl RoadGeometryNetwork {
             if !map.is_in_bounds(*tile) {
                 return Err(RoadGeometryNetworkError::OutOfBounds);
             }
-            if map.tile(*tile).is_some_and(|data| data.zone != ZoneKind::None) {
+            if map
+                .tile(*tile)
+                .is_some_and(|data| data.zone != ZoneKind::None)
+            {
                 return Err(RoadGeometryNetworkError::ZoneOccupiesRoad);
             }
         }
@@ -497,15 +500,22 @@ impl RoadGeometryNetwork {
     }
 
     fn index_work_units(&self) -> Result<usize, RoadGeometryNetworkError> {
-        let occupied = self.occupied_by_tile.values().try_fold(
-            self.occupied_by_tile.len(),
-            |total, owners| total.checked_add(owners.len()),
-        ).ok_or(RoadGeometryNetworkError::WorkLimitExceeded)?;
-        self.frontage_by_tile.values().try_fold(
-            occupied.checked_add(self.frontage_by_tile.len())
-                .ok_or(RoadGeometryNetworkError::WorkLimitExceeded)?,
-            |total, contacts| total.checked_add(contacts.len()),
-        ).ok_or(RoadGeometryNetworkError::WorkLimitExceeded)
+        let occupied = self
+            .occupied_by_tile
+            .values()
+            .try_fold(self.occupied_by_tile.len(), |total, owners| {
+                total.checked_add(owners.len())
+            })
+            .ok_or(RoadGeometryNetworkError::WorkLimitExceeded)?;
+        self.frontage_by_tile
+            .values()
+            .try_fold(
+                occupied
+                    .checked_add(self.frontage_by_tile.len())
+                    .ok_or(RoadGeometryNetworkError::WorkLimitExceeded)?,
+                |total, contacts| total.checked_add(contacts.len()),
+            )
+            .ok_or(RoadGeometryNetworkError::WorkLimitExceeded)
     }
 
     fn rebuild_indexes(&mut self, roads: &RoadGraph) -> Result<(), RoadGeometryNetworkError> {

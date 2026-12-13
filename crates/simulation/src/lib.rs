@@ -13,10 +13,10 @@ use game_shared::{
     AppConfig, BuildAction, BuildKind, BuildOutcome, BuildOutcomeStatus, BuildRejectionReason,
     BuildRequested, BuildingChangeKind, BuildingChanged, BuildingIdError, BuildingSnapshot,
     BuildingState, CityBudget, CreateBuildingRequested, DemolishBuildingRequested,
-    DemolitionApproval, LotError, LotId, MapResource, RemovalPolicy, RoadCurveSegmentRemovalRequested,
-    RoadCurveSegmentRequested, RoadGeometryNetwork, RoadGraph, RoadGraphChanged, RoadGraphError,
-    RoadProfileSegmentRequested, RoadSegmentRemovalRequested, RoadSegmentRequested, TileChanged,
-    TileCoord, TimeResource, build_request_changes_zone,
+    DemolitionApproval, LotError, LotId, MapResource, RemovalPolicy,
+    RoadCurveSegmentRemovalRequested, RoadCurveSegmentRequested, RoadGeometryNetwork, RoadGraph,
+    RoadGraphChanged, RoadGraphError, RoadProfileSegmentRequested, RoadSegmentRemovalRequested,
+    RoadSegmentRequested, TileChanged, TileCoord, TimeResource, build_request_changes_zone,
 };
 
 pub const MAX_COMMANDS_PER_TICK: usize = 64;
@@ -88,7 +88,10 @@ impl CommandQueue {
         self.enqueue(SimulationCommand::RoadCurveSegment(request))
     }
 
-    pub fn enqueue_road_curve_removal(&mut self, request: RoadCurveSegmentRemovalRequested) -> bool {
+    pub fn enqueue_road_curve_removal(
+        &mut self,
+        request: RoadCurveSegmentRemovalRequested,
+    ) -> bool {
         self.enqueue(SimulationCommand::RoadCurveRemoval(request))
     }
 
@@ -784,8 +787,7 @@ fn apply_one_create_building(
         map,
         roads,
         geometry,
-    )
-    {
+    ) {
         Ok(id) => {
             building_changes.write(BuildingChanged {
                 id,
