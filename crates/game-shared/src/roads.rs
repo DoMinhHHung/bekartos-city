@@ -624,22 +624,40 @@ impl RoadGraph {
         start: TileCoord,
         end: TileCoord,
     ) -> Result<Vec<TileChanged>, RoadGraphError> {
-        let segment_id = self
-            .segments
-            .iter()
-            .find_map(|(id, segment)| {
-                let points = segment.centerline.points();
-                let first = points.first()?.to_tile_coord().ok()?;
-                let last = points.last()?.to_tile_coord().ok()?;
-                ((first == start && last == end) || (first == end && last == start)).then_some(*id)
-            })
-            .ok_or(RoadGraphError::SegmentNotFound)?;
+        let exact_segment = self.segments.iter().find_map(|(id, segment)| {
+            let points = segment.centerline.points();
+            let first = points.first()?.to_tile_coord().ok()?;
+            let last = points.last()?.to_tile_coord().ok()?;
+            ((first == start && last == end) || (first == end && last == start)).then_some(*id)
+        });
+
+        if let Some(segment_id) = exact_segment {
+            return self.remove_logical_segment(map, segment_id);
+        }
+
+        let path = segment_path(map, start, end)?;
+        let edge_ids: Vec<_> = path
+            .windows(2)
+            .map(|pair| RoadEdgeId::new(pair[0], pair[1]))
+            .collect();
+        if edge_ids.iter().any(|edge_id| {
+            !self.edges.contains_key(edge_id) || !self.edge_owners.contains_key(edge_id)
+        }) {
+            return Err(RoadGraphError::SegmentNotFound);
+        }
+
+        self.remove_topology_edges_and_rebuild(map, &edge_ids)
+    }
+
+    fn remove_logical_segment(
+        &mut self,
+        map: &mut MapResource,
+        segment_id: RoadSegmentId,
+    ) -> Result<Vec<TileChanged>, RoadGraphError> {
         let record = self
             .segments
             .remove(&segment_id)
             .ok_or(RoadGraphError::SegmentNotFound)?;
-
-        let mut affected_nodes = BTreeSet::new();
         let mut edges_to_remove = Vec::new();
         for part in record.parts {
             let remove_edge = if let Some(owners) = self.edge_owners.get_mut(&part.edge_id) {
@@ -654,15 +672,167 @@ impl RoadGraph {
             }
         }
 
-        for edge_id in edges_to_remove {
-            self.edges.remove(&edge_id);
-            affected_nodes.insert(edge_id.start);
-            affected_nodes.insert(edge_id.end);
-            if let Some(node) = self.nodes.get_mut(&edge_id.start) {
-                node.connected_edges.remove(&edge_id);
+        self.remove_unowned_topology_edges(map, &edges_to_remove)
+    }
+
+    fn remove_topology_edges_and_rebuild(
+        &mut self,
+        map: &mut MapResource,
+        edge_ids: &[RoadEdgeId],
+    ) -> Result<Vec<TileChanged>, RoadGraphError> {
+        let selected_edges: BTreeSet<_> = edge_ids.iter().copied().collect();
+        let mut affected_segments = BTreeSet::new();
+        for edge_id in &selected_edges {
+            let owners = self
+                .edge_owners
+                .get(edge_id)
+                .ok_or(RoadGraphError::SegmentNotFound)?;
+            affected_segments.extend(owners.keys().copied());
+        }
+
+        let mut remainder_records = Vec::new();
+        let mut next_segment_id = self.next_segment_id;
+        for segment_id in &affected_segments {
+            let record = self
+                .segments
+                .get(segment_id)
+                .ok_or(RoadGraphError::SegmentNotFound)?;
+            let active_edges: BTreeSet<_> = record
+                .parts
+                .iter()
+                .filter(|part| {
+                    !selected_edges.contains(&part.edge_id)
+                        && self
+                            .edge_owners
+                            .get(&part.edge_id)
+                            .is_some_and(|owners| owners.contains_key(segment_id))
+                })
+                .map(|part| part.edge_id)
+                .collect();
+
+            let mut runs: Vec<Vec<RoadPoint>> = Vec::new();
+            let mut current_run = Vec::new();
+            for pair in record.centerline.points().windows(2) {
+                let start = pair[0];
+                let end = pair[1];
+                let start_tile = start.to_tile_coord().map_err(RoadGraphError::Geometry)?;
+                let end_tile = end.to_tile_coord().map_err(RoadGraphError::Geometry)?;
+                let edge_id = RoadEdgeId::new(RoadNodeId(start_tile), RoadNodeId(end_tile));
+                if active_edges.contains(&edge_id) {
+                    if current_run.is_empty() {
+                        current_run.push(start);
+                    } else if current_run.last().copied() != Some(start) {
+                        if current_run.len() >= 2 {
+                            runs.push(std::mem::take(&mut current_run));
+                        } else {
+                            current_run.clear();
+                        }
+                        current_run.push(start);
+                    }
+                    current_run.push(end);
+                } else if current_run.len() >= 2 {
+                    runs.push(std::mem::take(&mut current_run));
+                } else {
+                    current_run.clear();
+                }
             }
-            if let Some(node) = self.nodes.get_mut(&edge_id.end) {
-                node.connected_edges.remove(&edge_id);
+            if current_run.len() >= 2 {
+                runs.push(current_run);
+            }
+
+            let extra_ids = runs.len().saturating_sub(1);
+            let extra_ids =
+                u64::try_from(extra_ids).map_err(|_| RoadGraphError::SegmentIdExhausted)?;
+            let last_id = next_segment_id
+                .checked_add(extra_ids)
+                .ok_or(RoadGraphError::SegmentIdExhausted)?;
+
+            let mut rebuilt = Vec::with_capacity(runs.len());
+            for (run_index, run) in runs.into_iter().enumerate() {
+                let id = if run_index == 0 {
+                    *segment_id
+                } else {
+                    next_segment_id += 1;
+                    RoadSegmentId(next_segment_id)
+                };
+                let centerline =
+                    RoadPolyline::new(run).map_err(RoadGraphError::Geometry)?;
+                let edge_count = centerline.points().len().saturating_sub(1);
+                let parts = centerline
+                    .points()
+                    .windows(2)
+                    .enumerate()
+                    .map(|(index, pair)| {
+                        let first = pair[0].to_tile_coord().map_err(RoadGraphError::Geometry)?;
+                        let second = pair[1].to_tile_coord().map_err(RoadGraphError::Geometry)?;
+                        Ok(RoadSegmentPart {
+                            edge_id: RoadEdgeId::new(RoadNodeId(first), RoadNodeId(second)),
+                            source_range: source_range_for_edge(index, edge_count),
+                        })
+                    })
+                    .collect::<Result<Vec<_>, RoadGraphError>>()?;
+                rebuilt.push(RoadSegmentRecord {
+                    id,
+                    profile_id: record.profile_id,
+                    centerline,
+                    parts,
+                });
+            }
+
+            next_segment_id = next_segment_id.max(last_id);
+            remainder_records.push((*segment_id, record.parts.clone(), rebuilt));
+        }
+
+        for edge_id in &selected_edges {
+            self.edges.remove(edge_id);
+            self.edge_owners.remove(edge_id);
+        }
+
+        for (old_segment_id, old_parts, rebuilt_records) in remainder_records {
+            self.segments.remove(&old_segment_id);
+            for part in old_parts {
+                if let Some(owners) = self.edge_owners.get_mut(&part.edge_id) {
+                    owners.remove(&old_segment_id);
+                }
+            }
+
+            for record in rebuilt_records {
+                for part in &record.parts {
+                    self.edge_owners
+                        .entry(part.edge_id)
+                        .or_default()
+                        .insert(record.id, part.source_range);
+                }
+                self.segments.insert(record.id, record);
+            }
+        }
+        self.next_segment_id = next_segment_id;
+
+        self.remove_unowned_topology_edges(map, &selected_edges.iter().copied().collect::<Vec<_>>())
+    }
+
+    fn remove_unowned_topology_edges(
+        &mut self,
+        map: &mut MapResource,
+        edge_ids: &[RoadEdgeId],
+    ) -> Result<Vec<TileChanged>, RoadGraphError> {
+        let mut affected_nodes = BTreeSet::new();
+        let mut edges_to_remove = Vec::new();
+        for edge_id in edge_ids {
+            if self.edge_owners.get(edge_id).is_some_and(|owners| !owners.is_empty()) {
+                continue;
+            }
+            self.edge_owners.remove(edge_id);
+            if self.edges.remove(edge_id).is_some() {
+                affected_nodes.insert(edge_id.start);
+                affected_nodes.insert(edge_id.end);
+                if let Some(node) = self.nodes.get_mut(&edge_id.start) {
+                    node.connected_edges.remove(edge_id);
+                }
+                if let Some(node) = self.nodes.get_mut(&edge_id.end) {
+                    node.connected_edges.remove(edge_id);
+                }
+                edges_to_remove.push(*edge_id);
             }
         }
 
@@ -692,6 +862,7 @@ impl RoadGraph {
         }
         Ok(changes)
     }
+
     pub fn remove_road_tile(
         &mut self,
         map: &mut MapResource,
@@ -704,8 +875,6 @@ impl RoadGraph {
         let id = RoadNodeId(position);
         let node = self.nodes.get(&id).ok_or(RoadGraphError::NodeNotFound)?;
         let incident_edges: Vec<_> = node.connected_edges.iter().copied().collect();
-        let mut affected_nodes = BTreeSet::new();
-
         for edge_id in &incident_edges {
             let neighbor = if edge_id.start == id {
                 edge_id.end
@@ -715,64 +884,23 @@ impl RoadGraph {
             if !map.is_in_bounds(neighbor.0) {
                 return Err(RoadGraphError::OutOfBounds);
             }
-            affected_nodes.insert(neighbor);
         }
 
-        self.nodes.remove(&id);
-        for edge_id in &incident_edges {
-            self.edges.remove(edge_id);
-            self.edge_owners.remove(edge_id);
-            for segment in self.segments.values_mut() {
-                segment.parts.retain(|part| part.edge_id != *edge_id);
-            }
-            let neighbor = if edge_id.start == id {
-                edge_id.end
-            } else {
-                edge_id.start
-            };
-
-            if let Some(neighbor_node) = self.nodes.get_mut(&neighbor) {
-                neighbor_node.connected_edges.remove(edge_id);
-            }
-        }
-        self.segments.retain(|_, segment| !segment.parts.is_empty());
-
-        let orphaned_nodes: Vec<_> = affected_nodes
-            .into_iter()
-            .filter(|node_id| {
-                self.nodes
-                    .get(node_id)
-                    .is_some_and(|node| node.connected_edges.is_empty())
-            })
-            .collect();
-
-        let mut removed_positions = Vec::with_capacity(orphaned_nodes.len() + 1);
-        removed_positions.push(position);
-        removed_positions.extend(orphaned_nodes.into_iter().map(|node_id| node_id.0));
-
-        let mut changes = Vec::with_capacity(removed_positions.len());
-        for removed_position in removed_positions {
-            if removed_position != position {
-                self.nodes.remove(&RoadNodeId(removed_position));
-            }
-
-            let mut tile = map
-                .get_mut(removed_position)
-                .ok_or(RoadGraphError::OutOfBounds)?;
+        let mut changes = self.remove_topology_edges_and_rebuild(map, &incident_edges)?;
+        if let Some(mut tile) = map.get_mut(position) {
             let before = *tile;
             if before.has_road {
                 tile.has_road = false;
                 changes.push(TileChanged {
-                    position: removed_position,
+                    position,
                     before,
                     after: *tile,
                 });
             }
         }
-
+        self.nodes.remove(&id);
         Ok(changes)
     }
-
     pub fn connected_component_count(&self) -> usize {
         let mut visited = BTreeSet::new();
         let mut component_count = 0;
@@ -1285,6 +1413,38 @@ mod tests {
             assert_eq!(graph.edge_count(), 0);
             assert!(graph.is_valid_for_map(&map));
         }
+    }
+
+    #[test]
+    fn removing_a_subsegment_preserves_and_reidentifies_disconnected_remainders() {
+        let mut map = test_map();
+        let mut graph = RoadGraph::default();
+        let plan = graph
+            .plan_segment(
+                &map,
+                TileCoord { x: 1, y: 2 },
+                TileCoord { x: 8, y: 2 },
+                RoadType::Local,
+            )
+            .unwrap();
+        let (original_id, _) = graph.apply_segment_with_identity(&mut map, plan).unwrap();
+
+        graph
+            .remove_segment(
+                &mut map,
+                TileCoord { x: 3, y: 2 },
+                TileCoord { x: 5, y: 2 },
+            )
+            .unwrap();
+
+        assert_eq!(graph.segment_count(), 2);
+        let remaining: Vec<_> = graph.segments().collect();
+        assert!(remaining.iter().any(|segment| segment.id() == original_id));
+        assert!(remaining.iter().all(|segment| !segment.parts().is_empty()));
+        assert!(graph.is_valid_for_map(&map));
+        assert!(!graph.has_road_tile(TileCoord { x: 3, y: 2 }));
+        assert!(!graph.has_road_tile(TileCoord { x: 4, y: 2 }));
+        assert!(graph.has_road_tile(TileCoord { x: 5, y: 2 }));
     }
 
     #[test]
