@@ -1680,7 +1680,7 @@ mod road_profile_integration_tests {
         let committed_map = map.clone();
 
         assert_eq!(
-            graph.apply_segment(&mut map, stale_reverse).expect("validated road plan should apply"),
+            graph.apply_segment(&mut map, stale_reverse),
             Err(RoadGraphError::StalePlan)
         );
         assert_eq!(graph, committed_graph);
