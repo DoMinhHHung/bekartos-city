@@ -33,8 +33,13 @@ impl LotId {
         Ok(tile.zone)
     }
 
+    #[deprecated(note = "use has_road_frontage_for with the requested zone")]
     pub fn has_road_frontage(self, roads: &RoadGraph) -> bool {
-        roads.has_road_frontage(self.0)
+        roads.has_road_frontage_for(self.0, ZoneKind::Residential)
+    }
+
+    pub fn has_road_frontage_for(self, roads: &RoadGraph, zone: ZoneKind) -> bool {
+        roads.has_road_frontage_for(self.0, zone)
     }
 
     pub fn developable_zone(
@@ -46,7 +51,7 @@ impl LotId {
             return Err(LotError::RoadOccupied);
         }
         let zone = self.zone(map)?;
-        if !self.has_road_frontage(roads) {
+        if !self.has_road_frontage_for(roads, zone) {
             return Err(LotError::NoRoadFrontage);
         }
         Ok(zone)
@@ -72,7 +77,9 @@ mod tests {
         let plan = roads
             .plan_segment(map, start, end, RoadType::Local)
             .expect("road should validate");
-        roads.apply_segment(map, plan);
+        roads
+            .apply_segment(map, plan)
+            .expect("validated road plan should apply");
     }
 
     #[test]
@@ -80,6 +87,36 @@ mod tests {
         assert_eq!(LotId::from_tile(tile(3, 7)), LotId::from_tile(tile(3, 7)));
         assert_ne!(LotId::from_tile(tile(3, 7)), LotId::from_tile(tile(7, 3)));
         assert_eq!(LotId::from_tile(tile(3, 7)).tile(), tile(3, 7));
+    }
+
+    #[test]
+    fn development_requires_frontage_for_the_lots_stored_zone() {
+        let position = tile(4, 4);
+        let lot = LotId::from_tile(position);
+        let mut map = map_with_zone(10, 10, position, ZoneKind::Residential);
+        let mut roads = RoadGraph::default();
+        let plan = roads
+            .plan_profile_segment(
+                &map,
+                tile(2, 3),
+                tile(6, 3),
+                crate::profile_ids::PEDESTRIAN_PATH,
+            )
+            .expect("path should validate");
+        roads.apply_segment(&mut map, plan).expect("place path");
+
+        assert_eq!(
+            lot.developable_zone(&map, &roads),
+            Ok(ZoneKind::Residential)
+        );
+
+        // A previously zoned lot can retain its zone after the neighboring road changes.
+        map.get_mut(position).expect("lot tile").zone = ZoneKind::Commercial;
+        assert_eq!(lot.zone(&map), Ok(ZoneKind::Commercial));
+        assert_eq!(
+            lot.developable_zone(&map, &roads),
+            Err(LotError::NoRoadFrontage)
+        );
     }
 
     #[test]
@@ -191,7 +228,10 @@ mod tests {
             let mut map = map_with_zone(10, 10, lot_tile, ZoneKind::Residential);
             let mut roads = RoadGraph::default();
             add_road(&mut map, &mut roads, diagonal, diagonal_neighbor(diagonal));
-            assert!(!lot.has_road_frontage(&roads), "diagonal {diagonal:?}");
+            assert!(
+                !lot.has_road_frontage_for(&roads, ZoneKind::Residential),
+                "diagonal {diagonal:?}"
+            );
             assert_eq!(
                 lot.developable_zone(&map, &roads),
                 Err(LotError::NoRoadFrontage)
@@ -202,7 +242,10 @@ mod tests {
             let mut map = map_with_zone(10, 10, lot_tile, ZoneKind::Residential);
             let mut roads = RoadGraph::default();
             add_road(&mut map, &mut roads, cardinal, cardinal_extension(cardinal));
-            assert!(lot.has_road_frontage(&roads), "cardinal {cardinal:?}");
+            assert!(
+                lot.has_road_frontage_for(&roads, ZoneKind::Residential),
+                "cardinal {cardinal:?}"
+            );
             assert_eq!(
                 lot.developable_zone(&map, &roads),
                 Ok(ZoneKind::Residential)
@@ -220,10 +263,9 @@ mod tests {
 
     fn cardinal_extension(cardinal: TileCoord) -> TileCoord {
         match (cardinal.x - 4, cardinal.y - 4) {
-            (-1, 0) => tile(cardinal.x - 1, cardinal.y),
-            (1, 0) => tile(cardinal.x + 1, cardinal.y),
-            (0, -1) => tile(cardinal.x, cardinal.y - 1),
-            _ => tile(cardinal.x, cardinal.y + 1),
+            (-1, 0) | (1, 0) => tile(cardinal.x, cardinal.y + 1),
+            (0, -1) | (0, 1) => tile(cardinal.x + 1, cardinal.y),
+            _ => unreachable!("cardinal neighbor must be one tile from lot"),
         }
     }
 

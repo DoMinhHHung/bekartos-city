@@ -9,10 +9,12 @@ use serde::{Deserialize, Serialize};
 
 pub mod buildings;
 pub mod lots;
+pub mod road_profiles;
 pub mod roads;
 
 pub use buildings::*;
 pub use lots::*;
+pub use road_profiles::*;
 pub use roads::*;
 
 pub const DEFAULT_MAP_WIDTH_TILES: usize = 64;

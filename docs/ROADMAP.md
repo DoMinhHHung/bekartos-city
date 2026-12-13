@@ -61,7 +61,7 @@ Acceptance: coordinate round-trips; invalid coordinates are rejected; chunk boun
 - [x] Implement straight road placement validation, insert, remove, and intersection merge.
 - [x] Reject duplicate, invalid, overlapping, conflicting-type, and out-of-bounds segments atomically.
 - [x] Add construction costs and structured accepted/rejected/no-op outcomes.
-- [x] Add R/C/I zones with cardinal road-frontage checks.
+- [x] Add R/C/I zones with zone-specific road-profile access rules and side-based cardinal frontage (road end caps do not grant frontage).
 - [x] Add manual density tiers (Low/High) for each zone type.
 - [x] Add Remove tool (R key) for explicit zone/road deletion.
 - [x] Add road surface/center-marking and R/C/I zoning overlays with valid/invalid placement previews.
@@ -77,13 +77,13 @@ Acceptance: graph connectivity and invariants hold; repeated commands do not dup
 
 The current road graph is intentionally a basic orthogonal Local/Collector prototype. Do not treat it as the complete CS1/CS2-style road system.
 
-- [ ] Add a data-driven Small/Medium/Large/Highway profile catalog with surface, lane count, one-way/asymmetric direction, access rules, zoning policy, and composable road features.
-- [ ] Add pedestrian paths/streets, bus-only roads, bus lanes, tram tracks, bike lanes, parking, sidewalks, medians, verges, and sound-barrier modifiers.
+- [x] Add a data-driven Small/Medium/Large/Highway profile catalog with surface, lane count, one-way/asymmetric direction, access rules, zoning policy, composable road features, and stable IDs. P03-T02A integrates profiles into authoritative road edges, direction-aware cross-sections, cached catalog validation, bounded fixed-tick placement, and an ignored 10,000-lot/2,000-edge frontage microbenchmark; geometry/rendering remain later slices.
+- [x] Represent pedestrian paths/streets, bus-only/service roads, bus lanes, tram tracks, bike lanes, parking, sidewalks, medians, verges, and sound barriers in validated profile metadata and built-in presets; client selection and presentation remain later work.
 - [ ] Replace axis-aligned tile-only road paths with stable segment IDs and quantized centerline geometry.
 - [ ] Implement straight, curved, and freeform placement; deterministic curve sampling and intersection splitting.
-- [ ] Implement Grid, Parallel, Replace/Upgrade, snapping, road guides, angle/grade/radius previews.
+- [ ] Implement Grid, Parallel, profile selection, Replace/Upgrade, snapping, road guides, angle/grade/radius previews. Profile selection and atomic road upgrades remain unimplemented; occupied edges reject implicit profile changes.
 - [ ] Add profile-aware road ribbon meshes, lane markings, and chunk-local rebuilds.
-- [ ] Add elevated/bridge/tunnel/cut-fill sections, highway ramps, roundabouts, cul-de-sacs, and intersection controls.
+- [ ] Add elevated/bridge/tunnel/cut-fill sections, highway ramps, roundabouts, cul-de-sacs, and intersection controls. Add a RoadClass/profile compatibility matrix so highway-to-local connections require supported ramps/transitions rather than arbitrary at-grade joins.
 - [ ] Add migration and regression tests for legacy Local/Collector data and signed chunk boundaries.
 
 Deliverable: a profile-driven, curved road network with a complete initial road catalog and usable road-building tools. Traffic AI, route finding, parking choice, and transit simulation remain separate systems.

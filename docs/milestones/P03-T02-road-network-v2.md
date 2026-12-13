@@ -1,6 +1,6 @@
 # P03-T02 — Road Network v2: Catalog, Curves, Tools, and Intersections
 
-Status: Planned follow-up to the basic P03 orthogonal road graph. Do not mark this milestone complete until domain, simulation, client preview/rendering, and regression tests are implemented together.
+Status: P03-T02A (profile catalog and migration) complete on feat/p03-t02a-road-profile-catalog; P03-T02B (curved geometry and graph) is next. The full P03-T02 milestone remains in progress until slices A–E and end-to-end acceptance gates are complete.
 
 ## Goal
 
@@ -92,14 +92,21 @@ Optional road features must be composable modifiers where possible, not duplicat
 
 ## Implementation slices
 
-1. **P03-T02A — Road profile catalog and migration**
+1. **[x] P03-T02A — Road profile catalog and migration**
    - Define stable profile IDs, categories, cross-section and access metadata.
-   - Map legacy Local/Collector records to explicit default profiles.
-   - Add catalog completeness, validation, and compatibility tests.
+   - Add built-in parking, bike-lane, tree-verge, and grass-verge presets.
+   - Store profile identity and the drawn forward endpoint on authoritative road edges; keep graph nodes topology-only so different profiles share intersections. Directional lane, bus-lane, and left/right cross-section allocations remain correct when traversing either endpoint.
+   - Map legacy Local/Collector requests to stable profile IDs 6/8 with unchanged 15,000 minor-unit per-tile costs.
+   - Apply construction cost from profile metadata and explicit per-profile `FrontageZones`: dirt/gravel and Small+ local profiles allow R/C/I; alleys and pedestrian paths allow R; pedestrian streets allow R/C; Highway, Bus-Service-Only, and Tram-Only profiles allow no zoning frontage. Industrial frontage requires both delivery and service access.
+   - Count frontage only on a road side aligned with the lot-facing side; segment end caps do not grant frontage.
+   - Add a profile-ID fixed-tick command path while preserving legacy request compatibility; cap processing at 64 commands and 4,096 work units per tick, cap pending commands at 4,096, reject/count queue-full enqueues, and expose queue depth plus last-tick processed count.
+   - Add graph, frontage, cost, migration, fixed-tick, and workspace regression tests.
 
 2. **P03-T02B — Curved geometry and road graph**
    - Add quantized geometry, stable segment IDs, curve sampling, intersection splitting, and atomic path validation.
    - Keep zoning frontage footprint consistent across positive/negative chunk boundaries.
+   - Add a RoadClass/profile compatibility matrix for at-grade intersections; highway connections to local roads require explicit ramp/transition topology.
+   - Keep current all-profile shared-node behavior explicitly provisional until the compatibility gate is implemented.
 
 3. **P03-T02C — Road mesh and preview**
    - Build profile-aware ribbon meshes, lane markings, and chunk-local render cache.
@@ -107,15 +114,21 @@ Optional road features must be composable modifiers where possible, not duplicat
 
 4. **P03-T02D — Road tools and UI**
    - Implement Straight, Curved, Freeform, Grid, Parallel, and Replace/Upgrade modes.
+   - Add built-in profile selection to the client; current placement still submits legacy `RoadType::Local` requests.
+   - Implement atomic profile upgrades/replacements on existing segments with deterministic cost and topology preservation.
    - Add snap targets, road guides, keyboard/mouse/touch state machines, and cancel semantics.
 
 5. **P03-T02E — Structures and intersections**
    - Add elevation, bridges/tunnels/cut-fill, ramps, roundabouts, cul-de-sacs, and intersection controls.
    - Add topology and clearance regression tests.
 
+## P03-T02A completion record
+
+P03-T02A provides the current non-persistent orthogonal graph foundation: road edges store RoadProfileId and canonical/directional orientation; legacy RoadType requests map to profiles 6/8; profile requests apply through the fixed-tick simulation queue with a 64-command limit, a 4,096-work-unit limit, and a 4,096-command pending cap; the queue preserves FIFO order and exposes depth, per-tick processed count, and rejected-full enqueue count. Costs and explicit per-profile frontage-zone sets come from the catalog; frontage is side-based and road end caps do not count; the 29-by-3 profile frontage policy is pinned by a golden test; stale plans cannot overwrite committed graph orientation; malformed edge endpoint accessors return None; lane, bus-lane, and cross-section orientation is exposed relative to either valid endpoint; symmetric graph state is independent of draw direction; invalid profiles and stale plans fail before mutation. The client still submits legacy Local requests; profile selection is P03-T02D work. RoadGraph is not serialized, so there is no persisted graph-save migration yet. A future versioned save DTO must persist profile IDs and migrate legacy RoadType values before save/load ships.
+
 ## Acceptance criteria
 
-- The full initial profile catalog is selectable and each profile produces correct width, lane direction, access, zoning, and cost metadata.
+- The immutable domain catalog contains all initial built-in profiles with valid width, lane direction, cross-section, explicit zone frontage, and cost metadata. Client profile selection and previews are delivered in P03-T02D; the current client still submits legacy `RoadType::Local` requests.
 - Straight/curved/freeform/grid/parallel placement works with deterministic previews and atomic simulation acceptance/rejection.
 - Curves render smoothly at multiple zoom levels and do not collapse into blocky tile paths.
 - Crossings produce one stable intersection and valid connected topology; removing/replacing a segment preserves unrelated connections.

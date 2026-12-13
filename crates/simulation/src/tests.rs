@@ -4,8 +4,8 @@ use bevy_ecs::prelude::{MessageReader, Resource};
 use bevy_time::{Fixed, Time, TimePlugin, TimeUpdateStrategy};
 use game_shared::{
     AppConfig, DEFAULT_CITY_BUDGET_MINOR_UNITS, DEFAULT_SIMULATION_TICK_HZ, MAX_SIMULATION_TICK_HZ,
-    MIN_SIMULATION_TICK_HZ, ROAD_COST_PER_TILE_MINOR_UNITS, RoadType, TileCoord, TimeResource,
-    ZoneKind,
+    MIN_SIMULATION_TICK_HZ, ROAD_COST_PER_TILE_MINOR_UNITS, RoadProfileId,
+    RoadProfileSegmentRequested, RoadType, TileCoord, TimeResource, ZoneKind, profile_ids,
 };
 use std::time::Duration;
 
@@ -112,6 +112,59 @@ fn zoning_requires_adjacent_road_and_rejects_without_mutation() {
     assert_eq!(changes.len(), 1);
     assert_eq!(
         map.get(zone_pos).map(|t| t.zone),
+        Some(ZoneKind::Residential)
+    );
+}
+
+#[test]
+fn zoning_requests_respect_profile_specific_pedestrian_frontage() {
+    let mut map = test_map();
+    let mut roads = RoadGraph::default();
+    let mut budget = CityBudget::default();
+    apply_road_profile_segment(
+        &mut map,
+        &mut roads,
+        &mut budget,
+        RoadProfileSegmentRequested {
+            start: TileCoord { x: 2, y: 4 },
+            end: TileCoord { x: 6, y: 4 },
+            profile_id: profile_ids::PEDESTRIAN_PATH,
+        },
+    )
+    .expect("pedestrian path should be placed");
+
+    let zone_position = TileCoord { x: 4, y: 3 };
+    let unchanged_map = map.clone();
+    for zone in [ZoneKind::Commercial, ZoneKind::Industrial] {
+        assert_eq!(
+            apply_build_request(
+                &mut map,
+                &mut roads,
+                BuildRequested {
+                    position: zone_position,
+                    kind: BuildKind::Zone(zone, Default::default()),
+                },
+            ),
+            Err(BuildRejectionReason::NoRoadAccess)
+        );
+        assert_eq!(
+            map, unchanged_map,
+            "rejected {zone:?} zoning must be atomic"
+        );
+    }
+
+    let changes = apply_build_request(
+        &mut map,
+        &mut roads,
+        BuildRequested {
+            position: zone_position,
+            kind: BuildKind::Zone(ZoneKind::Residential, Default::default()),
+        },
+    )
+    .expect("pedestrian paths retain Residential frontage");
+    assert_eq!(changes.len(), 1);
+    assert_eq!(
+        map.get(zone_position).map(|tile| tile.zone),
         Some(ZoneKind::Residential)
     );
 }
@@ -357,7 +410,7 @@ fn zone_remains_after_adjacent_road_segment_removal() {
         map.get(zone_pos).map(|t| t.zone),
         Some(ZoneKind::Residential)
     );
-    assert!(!roads.has_road_frontage(zone_pos));
+    assert!(!roads.has_road_frontage_for(zone_pos, ZoneKind::Residential));
 }
 
 #[test]
@@ -446,11 +499,20 @@ fn collect_output_messages(
 }
 
 fn schedule_test_app(tick_hz: f64, frame_ms: u64) -> App {
+    schedule_test_app_with_dimensions(tick_hz, frame_ms, 12, 12)
+}
+
+fn schedule_test_app_with_dimensions(
+    tick_hz: f64,
+    frame_ms: u64,
+    map_width_tiles: usize,
+    map_height_tiles: usize,
+) -> App {
     let mut app = App::new();
     app.insert_resource(AppConfig {
         simulation_tick_hz: tick_hz,
-        map_width_tiles: 12,
-        map_height_tiles: 12,
+        map_width_tiles,
+        map_height_tiles,
         infinite_world: false,
         ..AppConfig::default()
     });
@@ -472,6 +534,18 @@ fn road_cmd(start: TileCoord, end: TileCoord) -> SimulationCommand {
         start,
         end,
         road_type: RoadType::Local,
+    })
+}
+
+fn profile_road_cmd(
+    start: TileCoord,
+    end: TileCoord,
+    profile_id: RoadProfileId,
+) -> SimulationCommand {
+    SimulationCommand::RoadProfileSegment(RoadProfileSegmentRequested {
+        start,
+        end,
+        profile_id,
     })
 }
 
@@ -516,6 +590,97 @@ fn command_applies_on_next_eligible_fixed_tick() {
     assert_eq!(
         counts.last_accepted_cost,
         Some(4 * ROAD_COST_PER_TILE_MINOR_UNITS)
+    );
+}
+
+#[test]
+fn profile_road_rejection_for_insufficient_budget_is_atomic() {
+    let mut map = test_map();
+    let mut roads = RoadGraph::default();
+    let mut budget = CityBudget {
+        available_minor_units: 1,
+    };
+    let before_map = map.clone();
+    let before_roads = roads.clone();
+    let result = apply_road_profile_segment(
+        &mut map,
+        &mut roads,
+        &mut budget,
+        RoadProfileSegmentRequested {
+            start: TileCoord { x: 2, y: 3 },
+            end: TileCoord { x: 7, y: 3 },
+            profile_id: profile_ids::SMALL_TWO_LANE_TWO_WAY,
+        },
+    );
+
+    assert_eq!(result, Err(BuildRejectionReason::InsufficientFunds));
+    assert_eq!(map, before_map);
+    assert_eq!(roads, before_roads);
+    assert_eq!(budget.available_minor_units, 1);
+}
+
+#[test]
+fn profile_command_applies_on_fixed_tick_and_uses_catalog_cost() {
+    let mut app = schedule_test_app(10.0, 100);
+    let start = TileCoord { x: 2, y: 2 };
+    let end = TileCoord { x: 5, y: 2 };
+    app.world_mut().resource_mut::<PendingTestEnqueue>().0 = Some(profile_road_cmd(
+        start,
+        end,
+        profile_ids::DIRT_LOCAL_TWO_WAY,
+    ));
+    app.update();
+    assert_eq!(app.world().resource::<CommandQueue>().len(), 1);
+    app.update();
+    let graph = app.world().resource::<RoadGraph>();
+    assert_eq!(graph.node_count(), 4);
+    assert_eq!(graph.edge_count(), 3);
+    assert!(
+        graph
+            .edges()
+            .all(|edge| edge.profile_id == profile_ids::DIRT_LOCAL_TWO_WAY)
+    );
+    let expected_cost = 4 * 5_000;
+    assert_eq!(
+        app.world().resource::<CityBudget>().available_minor_units,
+        DEFAULT_CITY_BUDGET_MINOR_UNITS - expected_cost
+    );
+    assert_eq!(
+        app.world()
+            .resource::<OutputMessageCounts>()
+            .last_accepted_cost,
+        Some(expected_cost)
+    );
+}
+
+#[test]
+fn unknown_profile_command_is_rejected_without_mutating_world_or_budget() {
+    let mut map = test_map();
+    let mut roads = RoadGraph::default();
+    let mut budget = CityBudget::default();
+    let before = map.clone();
+    let id = RoadProfileId(u16::MAX);
+    assert_eq!(
+        apply_road_profile_segment(
+            &mut map,
+            &mut roads,
+            &mut budget,
+            RoadProfileSegmentRequested {
+                start: TileCoord { x: 2, y: 2 },
+                end: TileCoord { x: 5, y: 2 },
+                profile_id: id,
+            }
+        ),
+        Err(BuildRejectionReason::RoadGraph(
+            RoadGraphError::UnknownRoadProfile(id)
+        ))
+    );
+    assert_eq!(map, before);
+    assert_eq!(roads.node_count(), 0);
+    assert_eq!(roads.edge_count(), 0);
+    assert_eq!(
+        budget.available_minor_units,
+        DEFAULT_CITY_BUDGET_MINOR_UNITS
     );
 }
 
@@ -871,6 +1036,239 @@ fn queue_capacity_is_preserved_across_drains() {
         app.world().resource::<OutputMessageCounts>().build_outcome,
         9
     );
+}
+
+#[test]
+fn command_queue_processes_at_most_64_commands_per_tick_in_fifo_order() {
+    use game_shared::{BuildKind, BuildRequested, ZoneDensity};
+
+    let mut app = schedule_test_app(10.0, 100);
+    for index in 0..200 {
+        app.world_mut()
+            .resource_mut::<CommandQueue>()
+            .enqueue_build(BuildRequested {
+                position: TileCoord {
+                    x: 1_000 + index,
+                    y: 0,
+                },
+                kind: BuildKind::Zone(ZoneKind::Residential, ZoneDensity::Low),
+            });
+    }
+
+    app.update();
+    {
+        let queue = app.world().resource::<CommandQueue>();
+        let metrics = app.world().resource::<CommandQueueMetrics>();
+        assert_eq!(queue.len(), 136);
+        assert_eq!(metrics.command_queue_depth, 136);
+        assert_eq!(metrics.commands_processed_last_tick, 64);
+        assert_eq!(
+            queue.pending.front(),
+            Some(&SimulationCommand::Build(BuildRequested {
+                position: TileCoord { x: 1_064, y: 0 },
+                kind: BuildKind::Zone(ZoneKind::Residential, ZoneDensity::Low),
+            }))
+        );
+    }
+
+    app.update();
+    {
+        let queue = app.world().resource::<CommandQueue>();
+        let metrics = app.world().resource::<CommandQueueMetrics>();
+        assert_eq!(queue.len(), 72);
+        assert_eq!(metrics.command_queue_depth, 72);
+        assert_eq!(metrics.commands_processed_last_tick, 64);
+        assert_eq!(
+            queue.pending.front(),
+            Some(&SimulationCommand::Build(BuildRequested {
+                position: TileCoord { x: 1_128, y: 0 },
+                kind: BuildKind::Zone(ZoneKind::Residential, ZoneDensity::Low),
+            }))
+        );
+    }
+
+    app.update();
+    assert_eq!(app.world().resource::<CommandQueue>().len(), 8);
+    assert_eq!(
+        app.world()
+            .resource::<CommandQueueMetrics>()
+            .command_queue_depth,
+        8
+    );
+    app.update();
+
+    let queue = app.world().resource::<CommandQueue>();
+    let metrics = app.world().resource::<CommandQueueMetrics>();
+    assert!(queue.is_empty());
+    assert_eq!(metrics.command_queue_depth, 0);
+    assert_eq!(metrics.commands_processed_last_tick, 8);
+    assert_eq!(
+        app.world().resource::<OutputMessageCounts>().build_outcome,
+        200
+    );
+}
+
+#[test]
+fn command_queue_rejects_enqueues_after_4096_pending_commands() {
+    let mut app = schedule_test_app(10.0, 100);
+    {
+        let mut queue = app.world_mut().resource_mut::<CommandQueue>();
+        for index in 0..MAX_PENDING_COMMANDS {
+            assert!(queue.enqueue_build(BuildRequested {
+                position: TileCoord {
+                    x: 1_000 + index as i32,
+                    y: 0,
+                },
+                kind: BuildKind::Zone(ZoneKind::Residential, Default::default()),
+            }));
+        }
+        assert!(!queue.enqueue_build(BuildRequested {
+            position: TileCoord { x: 9_999, y: 0 },
+            kind: BuildKind::Zone(ZoneKind::Residential, Default::default()),
+        }));
+        assert_eq!(queue.len(), MAX_PENDING_COMMANDS);
+        assert_eq!(queue.commands_rejected_queue_full, 1);
+    }
+
+    app.update();
+    let queue = app.world().resource::<CommandQueue>();
+    let metrics = app.world().resource::<CommandQueueMetrics>();
+    assert_eq!(queue.len(), MAX_PENDING_COMMANDS - MAX_COMMANDS_PER_TICK);
+    assert_eq!(metrics.command_queue_depth, queue.len());
+    assert_eq!(metrics.commands_processed_last_tick, MAX_COMMANDS_PER_TICK);
+    assert_eq!(metrics.commands_rejected_queue_full, 1);
+}
+
+#[test]
+fn command_queue_work_budget_limits_long_road_segments_and_preserves_fifo() {
+    let mut app = schedule_test_app_with_dimensions(10.0, 100, 1_025, 12);
+    app.world_mut()
+        .resource_mut::<CityBudget>()
+        .available_minor_units = i64::MAX;
+    let requests = [1, 3, 5, 7, 9].map(|y| RoadProfileSegmentRequested {
+        start: TileCoord { x: 0, y },
+        end: TileCoord { x: 1_024, y },
+        profile_id: profile_ids::DIRT_LOCAL_TWO_WAY,
+    });
+    {
+        let mut queue = app.world_mut().resource_mut::<CommandQueue>();
+        for request in requests {
+            assert!(queue.enqueue_road_profile_segment(request));
+        }
+    }
+
+    app.update();
+    {
+        let queue = app.world().resource::<CommandQueue>();
+        let metrics = app.world().resource::<CommandQueueMetrics>();
+        assert_eq!(metrics.commands_processed_last_tick, 3);
+        assert_eq!(queue.len(), 2);
+        assert_eq!(
+            queue.pending.front(),
+            Some(&SimulationCommand::RoadProfileSegment(requests[3]))
+        );
+    }
+    assert_eq!(app.world().resource::<RoadGraph>().edge_count(), 3 * 1_024);
+
+    app.update();
+    assert!(app.world().resource::<CommandQueue>().is_empty());
+    assert_eq!(app.world().resource::<RoadGraph>().edge_count(), 5 * 1_024);
+}
+
+#[test]
+fn command_queue_processes_first_oversized_command_to_avoid_starvation() {
+    let mut app = schedule_test_app_with_dimensions(10.0, 100, 5_000, 4);
+    app.world_mut()
+        .resource_mut::<CityBudget>()
+        .available_minor_units = i64::MAX;
+    let oversized = RoadProfileSegmentRequested {
+        start: TileCoord { x: 0, y: 1 },
+        end: TileCoord { x: 4_999, y: 1 },
+        profile_id: profile_ids::DIRT_LOCAL_TWO_WAY,
+    };
+    let short = RoadProfileSegmentRequested {
+        start: TileCoord { x: 0, y: 3 },
+        end: TileCoord { x: 1, y: 3 },
+        profile_id: profile_ids::DIRT_LOCAL_TWO_WAY,
+    };
+    {
+        let mut queue = app.world_mut().resource_mut::<CommandQueue>();
+        assert!(queue.enqueue_road_profile_segment(oversized));
+        assert!(queue.enqueue_road_profile_segment(short));
+    }
+
+    app.update();
+    assert_eq!(
+        app.world()
+            .resource::<CommandQueueMetrics>()
+            .commands_processed_last_tick,
+        1
+    );
+    // This command exceeds the scheduler budget but also exceeds the road domain's
+    // 1,024-tile segment limit, so it is processed and rejected before the short one.
+    assert_eq!(app.world().resource::<RoadGraph>().edge_count(), 0);
+    assert_eq!(
+        app.world().resource::<OutputMessageCounts>().build_outcome,
+        1
+    );
+    assert_eq!(
+        app.world().resource::<CommandQueue>().pending.front(),
+        Some(&SimulationCommand::RoadProfileSegment(short))
+    );
+
+    app.update();
+    assert!(app.world().resource::<CommandQueue>().is_empty());
+    assert_eq!(app.world().resource::<RoadGraph>().edge_count(), 1);
+    assert_eq!(
+        app.world().resource::<OutputMessageCounts>().build_outcome,
+        2
+    );
+}
+
+#[test]
+fn command_queue_accepts_exact_work_budget_and_reports_the_next_idle_tick() {
+    let mut app = schedule_test_app_with_dimensions(10.0, 100, 1_025, 12);
+    let point = |x, y| TileCoord { x, y };
+    // Three 1,025-tile commands and one 1,021-tile removal use exactly 4,096 units.
+    {
+        let mut queue = app.world_mut().resource_mut::<CommandQueue>();
+        for y in [1, 3, 5] {
+            assert!(queue.enqueue(profile_road_cmd(
+                point(0, y),
+                point(1_024, y),
+                profile_ids::DIRT_LOCAL_TWO_WAY,
+            )));
+        }
+        assert!(queue.enqueue_road_removal(RoadSegmentRemovalRequested {
+            start: point(0, 1),
+            end: point(1_020, 1),
+        }));
+        assert!(queue.enqueue_build(BuildRequested {
+            position: point(0, 0),
+            kind: BuildKind::Clear,
+        }));
+    }
+    app.world_mut()
+        .resource_mut::<CityBudget>()
+        .available_minor_units = i64::MAX;
+
+    app.update();
+    let metrics = app.world().resource::<CommandQueueMetrics>();
+    assert_eq!(metrics.commands_processed_last_tick, 4);
+    assert_eq!(metrics.command_queue_depth, 1);
+    let roads = app.world().resource::<RoadGraph>();
+    assert!(!roads.has_road_tile(point(0, 1)));
+    assert!(roads.has_road_tile(point(1_024, 1)));
+
+    app.update();
+    let metrics = app.world().resource::<CommandQueueMetrics>();
+    assert_eq!(metrics.commands_processed_last_tick, 1);
+    assert_eq!(metrics.command_queue_depth, 0);
+
+    app.update();
+    let metrics = app.world().resource::<CommandQueueMetrics>();
+    assert_eq!(metrics.commands_processed_last_tick, 0);
+    assert_eq!(metrics.command_queue_depth, 0);
 }
 
 #[test]
