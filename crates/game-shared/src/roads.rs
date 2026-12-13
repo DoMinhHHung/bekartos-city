@@ -1178,7 +1178,7 @@ pub enum BuildAction {
         end: TileCoord,
     },
     PlaceRoadCurve {
-        segment_id: RoadSegmentId,
+        segment_id: Option<RoadSegmentId>,
         profile_id: RoadProfileId,
         start: RoadPoint,
         end: RoadPoint,

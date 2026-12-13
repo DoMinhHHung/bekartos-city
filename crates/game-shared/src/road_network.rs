@@ -27,6 +27,8 @@ pub enum RoadGeometryNetworkError {
     SegmentNotFound,
     StalePlan,
     TileSizeChanged,
+    OutOfBounds,
+    ZoneOccupiesRoad,
     CostOverflow,
     InvalidProfile(RoadProfileId),
     Geometry(RoadGeometryError),
@@ -281,6 +283,14 @@ impl RoadGeometryNetwork {
         }
 
         let footprint = RoadFootprint::build(segment_id, profile, &centerline, tile_size_mm)?;
+        for tile in footprint.occupied_tiles() {
+            if !map.is_in_bounds(*tile) {
+                return Err(RoadGeometryNetworkError::OutOfBounds);
+            }
+            if map.tile(*tile).is_some_and(|data| data.zone != ZoneKind::None) {
+                return Err(RoadGeometryNetworkError::ZoneOccupiesRoad);
+            }
+        }
         if footprint.candidate_tiles_tested() > MAX_CURVED_ROAD_FOOTPRINT_CANDIDATES {
             return Err(RoadGeometryNetworkError::WorkLimitExceeded);
         }

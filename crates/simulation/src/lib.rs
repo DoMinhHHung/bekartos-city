@@ -288,6 +288,7 @@ fn process_command_queue(
                     request,
                     &mut map,
                     &mut roads,
+                    &mut geometry,
                     &mut budget,
                     &mut changes,
                     &mut graph_changes,
@@ -319,6 +320,7 @@ fn process_command_queue(
             SimulationCommand::RoadCurveRemoval(request) => {
                 apply_one_road_curve_removal(
                     request,
+                    &roads,
                     &mut geometry,
                     &mut graph_changes,
                     &mut outcomes,
@@ -522,7 +524,7 @@ fn apply_one_road_curve_segment(
         Err(error) => {
             outcomes.write(BuildOutcome {
                 action: BuildAction::PlaceRoadCurve {
-                    segment_id: game_shared::RoadSegmentId::new(1).expect("non-zero ID"),
+                    segment_id: None,
                     profile_id: request.profile_id,
                     start: request.curve.start(),
                     end: request.curve.end(),
@@ -533,7 +535,7 @@ fn apply_one_road_curve_segment(
         }
     };
     let action = BuildAction::PlaceRoadCurve {
-        segment_id,
+        segment_id: Some(segment_id),
         profile_id: request.profile_id,
         start: request.curve.start(),
         end: request.curve.end(),
@@ -592,6 +594,7 @@ fn apply_one_road_curve_segment(
 
 fn apply_one_road_curve_removal(
     request: RoadCurveSegmentRemovalRequested,
+    roads: &RoadGraph,
     geometry: &mut RoadGeometryNetwork,
     graph_changes: &mut MessageWriter<RoadGraphChanged>,
     outcomes: &mut MessageWriter<BuildOutcome>,
@@ -599,7 +602,7 @@ fn apply_one_road_curve_removal(
     let action = BuildAction::RemoveRoadCurve {
         segment_id: request.segment_id,
     };
-    let plan = match geometry.prepare_remove(&RoadGraph::default(), request.segment_id) {
+    let plan = match geometry.prepare_remove(roads, request.segment_id) {
         Ok(plan) => plan,
         Err(error) => {
             outcomes.write(BuildOutcome {
