@@ -341,7 +341,6 @@ mod tests {
         );
     }
 
-
     #[test]
     fn supported_coordinate_range_matches_signed_tile_center_extremes() {
         let minimum = RoadPoint::from_tile_center(TileCoord {
