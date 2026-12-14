@@ -444,9 +444,9 @@ fn side_widths_mm(profile: &RoadProfile) -> Result<(u32, u32), RoadFootprintErro
     .into_iter()
     .try_fold(0_u32, u32::checked_add)
     .ok_or(RoadFootprintError::ArithmeticOverflow)?;
-    if left == 0 || right == 0 {
-        return Err(RoadFootprintError::InvalidProfile);
-    }
+    // A valid asymmetric profile may intentionally omit one roadside component.
+    // The conservative envelope uses max(left, right), while these exact side widths
+    // remain available to frontage and profile consumers.
     Ok((left, right))
 }
 
