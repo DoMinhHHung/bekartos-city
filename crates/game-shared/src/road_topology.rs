@@ -316,7 +316,10 @@ fn segment_bounds(segment: &RoadTopologySegment) -> RoadBounds {
         min_y = min_y.min(point.y());
         max_y = max_y.max(point.y());
     }
-    const FLATTENING_TOLERANCE_QUANTA: i64 = 4;
+    // Must cover the near-contact predicate's 8q threshold plus its 2q
+    // integer-distance safety margin; candidate generation and completeness
+    // validation both use this same expanded bound.
+    const FLATTENING_TOLERANCE_QUANTA: i64 = 10;
     (
         min_x.saturating_sub(FLATTENING_TOLERANCE_QUANTA),
         max_x.saturating_add(FLATTENING_TOLERANCE_QUANTA),
@@ -902,6 +905,21 @@ mod tests {
                 second: RoadSegmentId::new(2).unwrap(),
             })
         );
+    }
+
+    #[test]
+    fn candidate_bounds_include_the_full_near_contact_distance_envelope() {
+        let matrix = RoadConnectionMatrix::builtin().unwrap();
+        let segments = vec![
+            segment(1, crate::profile_ids::SMALL_TWO_LANE_TWO_WAY, &[(0, 0), (256, 0)]),
+            segment(2, crate::profile_ids::SMALL_TWO_LANE_TWO_WAY, &[(0, 9), (256, 9)]),
+        ];
+        let candidates = RoadTopologyPlan::candidate_pairs_for(&segments).unwrap();
+        assert_eq!(candidates, vec![(0, 1)]);
+        assert!(matches!(
+            RoadTopologyPlan::build(&segments, &candidates, &matrix),
+            Err(RoadTopologyError::AmbiguousNearContact { .. })
+        ));
     }
 
     #[test]
