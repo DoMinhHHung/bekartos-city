@@ -667,6 +667,66 @@ mod tests {
     }
 
     #[test]
+    fn curves_and_legacy_extensions_preserve_shared_legacy_edge_ownership() {
+        let mut map = MapResource::from_config(&AppConfig {
+            map_width_tiles: 16,
+            map_height_tiles: 16,
+            infinite_world: false,
+            ..AppConfig::default()
+        });
+        let mut roads = RoadGraph::default();
+
+        let first = roads
+            .plan_segment(
+                &map,
+                TileCoord { x: 1, y: 2 },
+                TileCoord { x: 5, y: 2 },
+                crate::RoadType::Local,
+            )
+            .unwrap();
+        roads.apply_segment(&mut map, first).unwrap();
+
+        let overlapping = roads
+            .plan_segment(
+                &map,
+                TileCoord { x: 3, y: 2 },
+                TileCoord { x: 8, y: 2 },
+                crate::RoadType::Local,
+            )
+            .unwrap();
+        roads.apply_segment(&mut map, overlapping).unwrap();
+
+        let id = roads.reserve_segment_id().unwrap();
+        let curve = RoadCurve::line(
+            RoadPoint::from_tile(TileCoord { x: 2, y: 6 }),
+            RoadPoint::from_tile(TileCoord { x: 4, y: 6 }),
+        )
+        .unwrap();
+        let mut network = RoadGeometryNetwork::default();
+        let add = network
+            .prepare_add(
+                &map,
+                &roads,
+                id,
+                curve,
+                profile_ids::SMALL_TWO_LANE_TWO_WAY,
+            )
+            .unwrap();
+        network.commit_add(&map, &roads, add).unwrap();
+
+        let extension = roads
+            .plan_segment(
+                &map,
+                TileCoord { x: 8, y: 2 },
+                TileCoord { x: 10, y: 2 },
+                crate::RoadType::Local,
+            )
+            .unwrap();
+        roads.apply_segment(&mut map, extension).unwrap();
+        network.prepare_topology_refresh(&roads, 1).unwrap();
+    }
+
+    #[test]
     fn add_plan_rejects_map_changes_to_its_footprint_read_set() {
         let mut map = MapResource::from_config(&AppConfig {
             map_width_tiles: 12,
