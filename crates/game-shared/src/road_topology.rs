@@ -903,7 +903,9 @@ mod tests {
         )];
         assert_eq!(
             RoadTopologyPlan::build(&segments, &[], &matrix),
-            Err(RoadTopologyError::SelfIntersection(RoadSegmentId::new(1).unwrap()))
+            Err(RoadTopologyError::SelfIntersection(
+                RoadSegmentId::new(1).unwrap()
+            ))
         );
     }
 
@@ -953,8 +955,16 @@ mod tests {
     fn candidate_bounds_include_the_full_near_contact_distance_envelope() {
         let matrix = RoadConnectionMatrix::builtin().unwrap();
         let segments = vec![
-            segment(1, crate::profile_ids::SMALL_TWO_LANE_TWO_WAY, &[(0, 0), (256, 0)]),
-            segment(2, crate::profile_ids::SMALL_TWO_LANE_TWO_WAY, &[(0, 9), (256, 9)]),
+            segment(
+                1,
+                crate::profile_ids::SMALL_TWO_LANE_TWO_WAY,
+                &[(0, 0), (256, 0)],
+            ),
+            segment(
+                2,
+                crate::profile_ids::SMALL_TWO_LANE_TWO_WAY,
+                &[(0, 9), (256, 9)],
+            ),
         ];
         let candidates = RoadTopologyPlan::candidate_pairs_for(&segments).unwrap();
         assert_eq!(candidates, vec![(0, 1)]);
@@ -968,7 +978,11 @@ mod tests {
     fn topology_rejects_unresolved_near_contact_even_when_another_junction_is_exact() {
         let matrix = RoadConnectionMatrix::builtin().unwrap();
         let segments = vec![
-            segment(1, crate::profile_ids::SMALL_TWO_LANE_TWO_WAY, &[(0, 0), (100, 0)]),
+            segment(
+                1,
+                crate::profile_ids::SMALL_TWO_LANE_TWO_WAY,
+                &[(0, 0), (100, 0)],
+            ),
             segment(
                 2,
                 crate::profile_ids::SMALL_TWO_LANE_TWO_WAY,
