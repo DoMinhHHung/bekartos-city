@@ -113,6 +113,7 @@ pub struct RoadGeometryNetwork {
     frontage_by_tile: BTreeMap<TileCoord, Vec<crate::RoadFootprintFrontage>>,
     tile_size_mm: Option<TileSizeMillimeters>,
     revision: u64,
+    last_committed_segment_id: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -256,7 +257,9 @@ impl RoadGeometryNetwork {
         if self.segments.contains_key(&segment_id) || roads.segment(segment_id).is_some() {
             return Err(RoadGeometryNetworkError::DuplicateSegmentId);
         }
-        if !roads.is_latest_reserved_segment_id(segment_id) {
+        if !roads.is_latest_reserved_segment_id(segment_id)
+            || segment_id.value() <= self.last_committed_segment_id
+        {
             return Err(RoadGeometryNetworkError::InvalidSegmentReservation);
         }
 
@@ -290,6 +293,11 @@ impl RoadGeometryNetwork {
             return Err(RoadGeometryNetworkError::TileSizeChanged);
         }
 
+        let estimated_candidates =
+            RoadFootprint::estimated_candidate_tiles(profile, &centerline, tile_size_mm)?;
+        if estimated_candidates > MAX_CURVED_ROAD_FOOTPRINT_CANDIDATES {
+            return Err(RoadGeometryNetworkError::WorkLimitExceeded);
+        }
         let footprint = RoadFootprint::build(segment_id, profile, &centerline, tile_size_mm)?;
         let mut map_read_set = Vec::new();
         for tile in footprint.occupied_tiles() {
@@ -399,7 +407,9 @@ impl RoadGeometryNetwork {
         {
             return Err(RoadGeometryNetworkError::StalePlan);
         }
-        *self = plan.next;
+        let mut next = plan.next;
+        next.last_committed_segment_id = plan.segment_id.value();
+        *self = next;
         Ok(RoadGeometryChange {
             segment_id: plan.segment_id,
             cost_minor_units: plan.cost_minor_units,
@@ -596,6 +606,60 @@ fn union_index_tiles(first: &RoadGeometryNetwork, second: &RoadGeometryNetwork) 
 mod tests {
     use super::*;
     use crate::{AppConfig, RoadPoint, profile_ids};
+
+    #[test]
+    fn committed_curve_ids_cannot_be_reused_after_removal() {
+        let map = MapResource::from_config(&AppConfig {
+            map_width_tiles: 12,
+            map_height_tiles: 12,
+            infinite_world: false,
+            ..AppConfig::default()
+        });
+        let mut roads = RoadGraph::default();
+        let id = roads.reserve_segment_id().unwrap();
+        let curve = RoadCurve::line(
+            RoadPoint::from_tile(TileCoord { x: 2, y: 4 }),
+            RoadPoint::from_tile(TileCoord { x: 8, y: 4 }),
+        )
+        .unwrap();
+        let mut network = RoadGeometryNetwork::default();
+        let add = network
+            .prepare_add(&map, &roads, id, curve.clone(), profile_ids::SMALL_TWO_LANE_TWO_WAY)
+            .unwrap();
+        network.commit_add(&map, &roads, add).unwrap();
+        let remove = network.prepare_remove(&roads, id).unwrap();
+        network.commit_remove(&roads, remove).unwrap();
+
+        assert_eq!(
+            network.prepare_add(&map, &roads, id, curve, profile_ids::SMALL_TWO_LANE_TWO_WAY),
+            Err(RoadGeometryNetworkError::InvalidSegmentReservation)
+        );
+    }
+
+    #[test]
+    fn oversized_footprint_is_rejected_by_preflight_before_rasterization() {
+        let map = MapResource::from_config(&AppConfig {
+            map_width_tiles: 64,
+            map_height_tiles: 64,
+            infinite_world: false,
+            ..AppConfig::default()
+        });
+        let mut roads = RoadGraph::default();
+        let id = roads.reserve_segment_id().unwrap();
+        let curve = RoadCurve::line(
+            RoadPoint::from_tile(TileCoord { x: 20, y: 20 }),
+            RoadPoint::from_tile(TileCoord { x: 36, y: 20 }),
+        )
+        .unwrap();
+        let result = RoadGeometryNetwork::default().prepare_add(
+            &map,
+            &roads,
+            id,
+            curve,
+            profile_ids::SMALL_TWO_LANE_TWO_WAY,
+        );
+        assert_eq!(result, Err(RoadGeometryNetworkError::WorkLimitExceeded));
+    }
 
     #[test]
     fn add_plan_rejects_map_changes_to_its_footprint_read_set() {
