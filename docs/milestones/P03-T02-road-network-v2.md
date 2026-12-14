@@ -1,6 +1,6 @@
 # P03-T02 — Road Network v2: Catalog, Curves, Tools, and Intersections
 
-Status: P03-T02A and P03-T02B (B1–B6 geometry/topology/footprint/fixed-tick foundation) are implemented on feat/p03-t02b-road-geometry-kernel. P03-T02C (rendering), P03-T02D (client tools/UI), and P03-T02E (structures/advanced intersections) remain open. P03-T02 as a whole is still in progress.
+Status: P03-T02A and P03-T02B (B1–B6 geometry/topology/footprint/fixed-tick foundation) are implemented on feat/p03-t02b-road-geometry-kernel. P03-T02C specification is ready on docs/p03-t02c-road-mesh-preview-spec; implementation remains open. P03-T02D (client tools/UI) and P03-T02E (structures/advanced intersections) remain open. P03-T02 as a whole is still in progress.
 
 ## Goal
 
@@ -111,9 +111,13 @@ Optional road features must be composable modifiers where possible, not duplicat
    - [x] B6: regression tests for shared ownership/delete order, topology matrix/intersections, footprint/frontage, command lifecycle, rollback, stale plans, coordinate limits, and work bounds.
    - Prototype hard limits and known precision/storage boundaries are in `docs/milestones/P03-T02B-road-geometry-kernel.md`.
    
-3. **P03-T02C — Road mesh and preview**
-   - Build profile-aware ribbon meshes, lane markings, and chunk-local render cache.
-   - Add preview validation and tests for chunk clipping/dirty rebuilds.
+3. **P03-T02C — Road mesh, chunk rendering, and shared preview**
+   - C1: deterministic client-side mesh builder using fixed-point centerlines and the 29-profile catalog; surfaces, cross-section bands, lane facilities, bounded joins and junction fills.
+   - C2: render legacy physical edges and committed curved segments; clip/batch per chunk; rebuild dirty resident chunks only; bound mesh/material caches and cleanup.
+   - C3: replace the legacy road preview cuboid with the shared mesh builder while preserving current input/validation behavior; add regression, performance and CI evidence.
+   - Keep the scope to these three implementation phases. Do not add road tool modes or profile-picker UI here.
+   - Specification: `docs/milestones/P03-T02C-road-mesh-and-preview.md`.
+   - Copy/paste executor prompt: `docs/milestones/P03-T02C-grok-implementation-prompt.md`.
 
 4. **P03-T02D — Road tools and UI**
    - Implement Straight, Curved, Freeform, Grid, Parallel, and Replace/Upgrade modes.
