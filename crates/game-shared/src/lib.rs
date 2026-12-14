@@ -559,8 +559,7 @@ impl MapResource {
             || self.tile_size_meters.to_bits() != staged.tile_size_meters.to_bits()
             || self.chunk_size_tiles != staged.chunk_size_tiles
             || self.world_seed != staged.world_seed
-            || self.terrain_amplitude_meters.to_bits()
-                != staged.terrain_amplitude_meters.to_bits()
+            || self.terrain_amplitude_meters.to_bits() != staged.terrain_amplitude_meters.to_bits()
             || self.bounds != staged.bounds
         {
             return false;
