@@ -676,6 +676,18 @@ impl RoadGraph {
         });
 
         if let Some(segment_id) = exact_segment {
+            let record = self
+                .segments
+                .get(&segment_id)
+                .ok_or(RoadGraphError::SegmentNotFound)?;
+            for point in record.centerline.points() {
+                let position = point
+                    .to_tile_coord()
+                    .map_err(|_| RoadGraphError::OutOfBounds)?;
+                if !map.is_in_bounds(position) {
+                    return Err(RoadGraphError::OutOfBounds);
+                }
+            }
             return self.remove_logical_segment(map, segment_id);
         }
 
@@ -1257,6 +1269,28 @@ mod tests {
             map_height_tiles: 12,
             ..AppConfig::default()
         })
+    }
+
+    #[test]
+    fn exact_segment_removal_rejects_shrunk_map_before_mutating_graph() {
+        let mut map = MapResource::new(8, 8, 16.0);
+        let mut graph = RoadGraph::default();
+        let plan = graph
+            .plan_segment(&map, TileCoord { x: 2, y: 2 }, TileCoord { x: 6, y: 2 }, RoadType::Local)
+            .unwrap();
+        graph.apply_segment(&mut map, plan).unwrap();
+        let segment_id = graph.segments().next().unwrap().id();
+        map.bounds = Some(crate::MapBounds { width_tiles: 6, height_tiles: 8 });
+
+        assert_eq!(
+            graph.remove_segment(
+                &mut map,
+                TileCoord { x: 2, y: 2 },
+                TileCoord { x: 6, y: 2 }
+            ),
+            Err(RoadGraphError::OutOfBounds)
+        );
+        assert!(graph.segment(segment_id).is_some());
     }
 
     #[test]
