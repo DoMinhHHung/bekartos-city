@@ -1,6 +1,5 @@
 //! Thin adapter from CPU road mesh buffers to Bevy 0.20.1 Mesh.
 
-use bevy::prelude::*;
 use bevy::render::mesh::{Indices, Mesh, PrimitiveTopology};
 
 use super::builder::CpuRoadMesh;
