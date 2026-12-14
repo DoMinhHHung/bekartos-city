@@ -489,6 +489,35 @@ fn apply_one_road_removal(
         start: request.start,
         end: request.end,
     };
+    if geometry.is_empty() {
+        match roads
+            .remove_segment(map, request.start, request.end)
+            .map_err(BuildRejectionReason::RoadGraph)
+        {
+            Ok(tile_changes) => {
+                for change in tile_changes {
+                    changes.write(change);
+                }
+                for_each_segment_position(request.start, request.end, |position| {
+                    graph_changes.write(RoadGraphChanged { position });
+                });
+                outcomes.write(BuildOutcome {
+                    action,
+                    status: BuildOutcomeStatus::Accepted {
+                        cost_minor_units: 0,
+                    },
+                });
+            }
+            Err(reason) => {
+                outcomes.write(BuildOutcome {
+                    action,
+                    status: BuildOutcomeStatus::Rejected(reason),
+                });
+            }
+        }
+        return;
+    }
+
     let mut staged_map = map.clone();
     let mut staged_roads = roads.clone();
     let result = staged_roads
@@ -933,6 +962,14 @@ fn apply_road_profile_segment_with_geometry(
     if budget.available_minor_units < cost {
         return Err(BuildRejectionReason::InsufficientFunds);
     }
+    if geometry.is_empty() {
+        let changes = roads
+            .apply_segment(map, plan)
+            .map_err(BuildRejectionReason::RoadGraph)?;
+        budget.available_minor_units -= cost;
+        return Ok((changes, cost));
+    }
+
     let mut staged_map = map.clone();
     let mut staged_roads = roads.clone();
     let changes = staged_roads
@@ -1010,6 +1047,11 @@ fn apply_build_request_with_geometry(
                 return Err(BuildRejectionReason::CurvedRoadRequiresSegmentRemoval);
             }
             if before.has_road {
+                if geometry.is_empty() {
+                    return roads
+                        .remove_road_tile(map, request.position)
+                        .map_err(BuildRejectionReason::RoadGraph);
+                }
                 let mut staged_map = map.clone();
                 let mut staged_roads = roads.clone();
                 let changes = staged_roads
