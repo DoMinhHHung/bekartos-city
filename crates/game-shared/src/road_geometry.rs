@@ -280,8 +280,18 @@ impl RoadCurve {
                     }
                     points.push(endpoint);
                     source_parameters.push(source_parameter);
-                } else if let Some(last_parameter) = source_parameters.last_mut() {
-                    *last_parameter = source_parameter;
+                } else if source_parameter == u32::MAX {
+                    // Preserve the exact curve endpoint parameter when the final
+                    // quantized point collapses onto an earlier emitted point.
+                    if let Some(last_parameter) = source_parameters.last_mut() {
+                        *last_parameter = source_parameter;
+                    }
+                } else if points.len() > 1 {
+                    // Never overwrite the initial t=0 parameter when the first
+                    // flattened leaf quantizes back onto the curve's start point.
+                    if let Some(last_parameter) = source_parameters.last_mut() {
+                        *last_parameter = source_parameter;
+                    }
                 }
                 continue;
             }
@@ -577,16 +587,25 @@ impl RoadPolyline {
         let mut intersections = std::collections::BTreeSet::new();
         let is_closed = self.points.first() == self.points.last();
         for first_index in 0..count {
-            for second_index in (first_index + 2)..count {
-                if is_closed && first_index == 0 && second_index + 1 == count {
-                    continue;
-                }
+            for second_index in (first_index + 1)..count {
+                let closes_loop = is_closed && first_index == 0 && second_index + 1 == count;
+                let adjacent = second_index == first_index + 1 || closes_loop;
                 if let Some((point, _, _)) = intersect_line_segments(
                     self.points[first_index],
                     self.points[first_index + 1],
                     self.points[second_index],
                     self.points[second_index + 1],
                 )? {
+                    let expected_shared_endpoint = if closes_loop {
+                        self.points.first().copied()
+                    } else if second_index == first_index + 1 {
+                        Some(self.points[second_index])
+                    } else {
+                        None
+                    };
+                    if adjacent && expected_shared_endpoint == Some(point) {
+                        continue;
+                    }
                     intersections.insert(point);
                 }
             }
@@ -1112,6 +1131,24 @@ mod tests {
 
     fn point(x: i64, y: i64) -> RoadPoint {
         RoadPoint::new(x, y).expect("test point must be in range")
+    }
+
+    #[test]
+    fn flattening_preserves_zero_source_parameter_when_first_leaf_quantizes_to_start() {
+        let curve = RoadCurve::quadratic(point(0, 0), point(-16, 0), point(96, 0)).unwrap();
+        let flattened = curve.flatten(RoadFlattenOptions::default()).unwrap();
+        assert_eq!(flattened.points().first(), Some(&point(0, 0)));
+        assert_eq!(flattened.source_parameters().first(), Some(&0));
+        assert_eq!(flattened.source_parameters().last(), Some(&u32::MAX));
+    }
+
+    #[test]
+    fn self_intersections_reject_positive_length_overlap_between_adjacent_edges() {
+        let polyline = RoadPolyline::new(vec![point(0, 0), point(24, 0), point(16, 0)]).unwrap();
+        assert_eq!(
+            polyline.self_intersections(),
+            Err(RoadGeometryError::CollinearOverlap)
+        );
     }
 
     #[test]
