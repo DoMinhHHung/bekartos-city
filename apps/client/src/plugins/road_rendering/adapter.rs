@@ -1,10 +1,7 @@
 //! Thin adapter from CPU road mesh buffers to Bevy 0.20.1 Mesh.
 
 use bevy::prelude::*;
-use bevy::render::mesh::{
-    Indices, Mesh, MeshVertexAttribute, MeshVertexBufferLayout, MeshVertexBufferLayoutRef,
-    PrimitiveTopology, VertexAttributeValues, VertexBufferLayout, VertexFormat, VertexStepMode,
-};
+use bevy::render::mesh::{Indices, Mesh, PrimitiveTopology};
 
 use super::builder::CpuRoadMesh;
 
@@ -17,13 +14,9 @@ pub fn cpu_mesh_to_bevy(cpu: &CpuRoadMesh) -> Mesh {
         bevy::asset::RenderAssetUsages::default(),
     );
 
-    let positions: Vec<[f32; 3]> = cpu.positions.clone();
-    let normals: Vec<[f32; 3]> = cpu.normals.clone();
-    let uvs: Vec<[f32; 2]> = cpu.uvs.clone();
-
-    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, cpu.positions.clone());
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, cpu.normals.clone());
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, cpu.uvs.clone());
     mesh.insert_indices(Indices::U32(cpu.indices.clone()));
 
     mesh
