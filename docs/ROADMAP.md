@@ -1,6 +1,6 @@
 # Bekartos-City Roadmap
 
-Date: 2026-12-13
+Date: 2026-12-14
 
 Effort: XS = hours; S = 1-2 focused days; M = 3-5 days; L = 1-2 focused weeks for one experienced contributor. Estimates exclude major art/UX work and are planning ranges, not commitments.
 
@@ -85,7 +85,7 @@ The current road graph is intentionally a basic orthogonal Local/Collector proto
 - [x] Add integer profile-width occupancy and side-based frontage with a legacy cardinal-frontage compatibility boundary (P03-T02B-4, ADR-0012).
 - [x] Integrate curve placement/removal with the fixed-tick queue, staged graph/map/geometry state, map/graph/allocator read-set guards, and post-commit budget debit (P03-T02B-5, ADR-0013).
 - [x] Add shared ownership, topology, footprint, stale-plan, rollback, command lifecycle, and complexity-bound regressions (P03-T02B-6).
-- [ ] Add profile-aware road ribbon meshes, lane markings, preview meshes, and chunk-local rebuilds (P03-T02C).
+- [ ] Complete P03-T02C — profile-aware road meshes, curved-road rendering, chunk clipping/batching/cache lifecycle, and shared road preview (three phases C1–C3). Specification: `docs/milestones/P03-T02C-road-mesh-and-preview.md`; Grok handoff: `docs/milestones/P03-T02C-grok-implementation-prompt.md`.
 - [ ] Implement client road tools: Straight, Curved, Freeform, Grid, Parallel, Replace/Upgrade; add profile selection, snapping, road guides, angle/grade/radius previews, and keyboard/mouse/touch state machines (P03-T02D).
 - [ ] Add elevated/bridge/tunnel/cut-fill sections, highway ramps, roundabouts, cul-de-sacs, and intersection controls (P03-T02E).
 
