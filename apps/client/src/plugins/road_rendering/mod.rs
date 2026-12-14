@@ -22,7 +22,9 @@
 mod adapter;
 mod builder;
 
+#[allow(unused_imports)]
 pub use adapter::cpu_mesh_to_bevy;
+#[allow(unused_imports)]
 pub use builder::{
     build_junction_patch, build_road_mesh, BuildOptions, CpuRoadMesh, JunctionArm, MapCoordContext,
     RoadMeshError, RoadMeshLimits,
