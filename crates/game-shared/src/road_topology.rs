@@ -157,6 +157,7 @@ pub struct RoadTopologySegment {
     id: RoadSegmentId,
     profile_id: RoadProfileId,
     centerline: RoadPolyline,
+    legacy_graph_segment: bool,
 }
 
 impl RoadTopologySegment {
@@ -165,6 +166,7 @@ impl RoadTopologySegment {
             id,
             profile_id,
             centerline,
+            legacy_graph_segment: false,
         }
     }
 
@@ -173,7 +175,12 @@ impl RoadTopologySegment {
             id: record.id(),
             profile_id: record.profile_id(),
             centerline: record.centerline().clone(),
+            legacy_graph_segment: true,
         }
+    }
+
+    const fn allows_shared_legacy_overlap(&self) -> bool {
+        self.legacy_graph_segment
     }
 
     pub const fn id(&self) -> RoadSegmentId {
@@ -552,15 +559,35 @@ impl RoadTopologyPlan {
         for (first_index, second_index) in &normalized_pairs {
             let first = &segments[*first_index];
             let second = &segments[*second_index];
-            let intersections = first
-                .centerline
-                .intersections(&second.centerline)
-                .map_err(RoadTopologyError::Geometry)?;
-            if first
-                .centerline
-                .has_near_contact_excluding_intersections(&second.centerline, 8)
-                .map_err(RoadTopologyError::Geometry)?
-            {
+            let shared_legacy_overlap = first.allows_shared_legacy_overlap()
+                && second.allows_shared_legacy_overlap()
+                && first.profile_id == second.profile_id;
+            let intersections = if shared_legacy_overlap {
+                first
+                    .centerline
+                    .intersections_allowing_collinear_overlaps(&second.centerline)
+                    .map_err(RoadTopologyError::Geometry)?
+            } else {
+                first
+                    .centerline
+                    .intersections(&second.centerline)
+                    .map_err(RoadTopologyError::Geometry)?
+            };
+            let has_unresolved_near_contact = if shared_legacy_overlap {
+                first
+                    .centerline
+                    .has_near_contact_excluding_intersections_allowing_collinear_overlaps(
+                        &second.centerline,
+                        8,
+                    )
+                    .map_err(RoadTopologyError::Geometry)?
+            } else {
+                first
+                    .centerline
+                    .has_near_contact_excluding_intersections(&second.centerline, 8)
+                    .map_err(RoadTopologyError::Geometry)?
+            };
+            if has_unresolved_near_contact {
                 return Err(RoadTopologyError::AmbiguousNearContact {
                     first: first.id,
                     second: second.id,
