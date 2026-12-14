@@ -15,11 +15,15 @@
 //! - Tram-only: centered tram band with two rails symmetric inside tram width.
 //! - Pedestrian path: centered `pedestrian_path_width_mm` band.
 //! - Total left-to-right width must equal `total_width_mm`.
+//!
+//! Joins use bounded miter with bevel fallback (`RoadMeshLimits::miter_limit`).
+//! Coordinate conversion subtracts chunk origin in integer quanta before f32.
 
 mod adapter;
 mod builder;
 
 pub use adapter::cpu_mesh_to_bevy;
 pub use builder::{
-    build_road_mesh, BuildOptions, CpuRoadMesh, MapCoordContext, RoadMeshError, RoadMeshLimits,
+    build_junction_patch, build_road_mesh, BuildOptions, CpuRoadMesh, JunctionArm, MapCoordContext,
+    RoadMeshError, RoadMeshLimits,
 };
