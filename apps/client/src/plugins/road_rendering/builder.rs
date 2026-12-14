@@ -49,8 +49,7 @@ impl std::error::Error for RoadMeshError {}
 #[derive(Clone, Copy, Debug)]
 pub struct MapCoordContext {
     pub tile_size_meters: f32,
-    pub half_width_tiles: f32,
-    pub half_height_tiles: f32,
+    pub finite_origin_quanta: (i64, i64),
     pub chunk_origin_quanta: (i64, i64),
 }
 
@@ -58,17 +57,21 @@ impl MapCoordContext {
     pub fn infinite(tile_size_meters: f32) -> Self {
         Self {
             tile_size_meters,
-            half_width_tiles: 0.0,
-            half_height_tiles: 0.0,
+            finite_origin_quanta: (0, 0),
             chunk_origin_quanta: (0, 0),
         }
     }
 
     pub fn finite(tile_size_meters: f32, width_tiles: usize, height_tiles: usize) -> Self {
+        let half_extent = |tiles: usize| {
+            i64::try_from(tiles)
+                .ok()
+                .and_then(|value| value.checked_mul(ROAD_GEOMETRY_QUANTA_PER_TILE / 2))
+                .unwrap_or(i64::MAX)
+        };
         Self {
             tile_size_meters,
-            half_width_tiles: width_tiles as f32 * 0.5,
-            half_height_tiles: height_tiles as f32 * 0.5,
+            finite_origin_quanta: (half_extent(width_tiles), half_extent(height_tiles)),
             chunk_origin_quanta: (0, 0),
         }
     }
@@ -81,20 +84,18 @@ impl MapCoordContext {
     /// Integer quanta - finite origin - chunk origin, then f32 meters, then world -Z.
     #[inline]
     pub fn point_to_local_world(&self, p: RoadPoint) -> Result<[f32; 3], RoadMeshError> {
-        if !self.tile_size_meters.is_finite()
-            || self.tile_size_meters <= 0.0
-            || !self.half_width_tiles.is_finite()
-            || self.half_width_tiles < 0.0
-            || !self.half_height_tiles.is_finite()
-            || self.half_height_tiles < 0.0
-        {
+        if !self.tile_size_meters.is_finite() || self.tile_size_meters <= 0.0 {
             return Err(RoadMeshError::InvalidOptions);
         }
         let q = ROAD_GEOMETRY_QUANTA_PER_TILE;
-        let finite_ox = (self.half_width_tiles * q as f32).round() as i64;
-        let finite_oy = (self.half_height_tiles * q as f32).round() as i64;
-        let x1 = p.x().checked_sub(finite_ox).ok_or(RoadMeshError::ArithmeticOverflow)?;
-        let y1 = p.y().checked_sub(finite_oy).ok_or(RoadMeshError::ArithmeticOverflow)?;
+        let x1 = p
+            .x()
+            .checked_sub(self.finite_origin_quanta.0)
+            .ok_or(RoadMeshError::ArithmeticOverflow)?;
+        let y1 = p
+            .y()
+            .checked_sub(self.finite_origin_quanta.1)
+            .ok_or(RoadMeshError::ArithmeticOverflow)?;
         let dx = x1
             .checked_sub(self.chunk_origin_quanta.0)
             .ok_or(RoadMeshError::ArithmeticOverflow)?;
@@ -1054,6 +1055,20 @@ mod tests {
             .unwrap();
         assert!((negative[0] + 8.0).abs() < 1e-5);
         assert!((negative[2] - 8.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn finite_origin_keeps_half_tile_precision_at_large_map_sizes() {
+        let width = 16_777_217_usize;
+        let center_tile = (width / 2) as i32;
+        let coords = MapCoordContext::finite(16.0, width, 4);
+        let world = coords
+            .point_to_local_world(RoadPoint::from_tile(game_shared::TileCoord {
+                x: center_tile,
+                y: 0,
+            }))
+            .unwrap();
+        assert!(world[0].abs() < 1e-5);
     }
 
     #[test]
