@@ -456,8 +456,8 @@ fn sample_frames(
     for i in 0..n {
         let t_prev = if i == 0 { tangents[0] } else { tangents[i - 1] };
         let t_next = tangents[i];
-        let n0 = [-t_prev[2], 0.0, t_prev[0]];
-        let n1 = [-t_next[2], 0.0, t_next[0]];
+        let n0 = [t_prev[2], 0.0, -t_prev[0]];
+        let n1 = [t_next[2], 0.0, -t_next[0]];
 
         if i == 0 || i + 1 == n {
             frames.push(Frame {
@@ -518,6 +518,41 @@ fn sample_frames(
         }
     }
     Ok(frames)
+}
+
+fn frame_positions_match(a: &Frame, b: &Frame) -> bool {
+    (a.pos[0] - b.pos[0]).abs() <= 1e-6 && (a.pos[2] - b.pos[2]).abs() <= 1e-6
+}
+
+fn append_upward_triangle(
+    mesh: &mut CpuRoadMesh,
+    a: u32,
+    b: u32,
+    c: u32,
+    limits: &RoadMeshLimits,
+) -> Result<(), RoadMeshError> {
+    if mesh.indices.len().checked_add(3).ok_or(RoadMeshError::ArithmeticOverflow)?
+        > limits.max_indices
+    {
+        return Err(RoadMeshError::BudgetExceeded);
+    }
+    let pa = mesh.positions[a as usize];
+    let pb = mesh.positions[b as usize];
+    let pc = mesh.positions[c as usize];
+    let cross_y =
+        (pb[2] - pa[2]) * (pc[0] - pa[0]) - (pb[0] - pa[0]) * (pc[2] - pa[2]);
+    if !cross_y.is_finite() {
+        return Err(RoadMeshError::NonFiniteOutput);
+    }
+    if cross_y.abs() <= 1e-10 {
+        return Ok(());
+    }
+    if cross_y > 0.0 {
+        mesh.indices.extend_from_slice(&[a, b, c]);
+    } else {
+        mesh.indices.extend_from_slice(&[a, c, b]);
+    }
+    Ok(())
 }
 
 fn extrude_band_joined(
@@ -584,8 +619,16 @@ fn extrude_band_joined(
     }
     for i in 0..(n - 1) {
         let i0 = base + (i as u32) * 2;
-        mesh.indices
-            .extend_from_slice(&[i0, i0 + 1, i0 + 2, i0 + 1, i0 + 3, i0 + 2]);
+        let next = &frames[i + 1];
+        let bevel_pair = (frame_positions_match(&frames[i], next))
+            && low_offset < 0.0
+            && high_offset > 0.0;
+        append_upward_triangle(mesh, i0, i0 + 1, i0 + 2, limits)?;
+        if bevel_pair {
+            append_upward_triangle(mesh, i0, i0 + 3, i0 + 1, limits)?;
+        } else {
+            append_upward_triangle(mesh, i0 + 1, i0 + 3, i0 + 2, limits)?;
+        }
     }
     Ok(())
 }
@@ -608,9 +651,9 @@ fn add_end_cap(
     }
 
     let (tx, tz) = if is_start {
-        (-frame.left[2], frame.left[0])
-    } else {
         (frame.left[2], -frame.left[0])
+    } else {
+        (-frame.left[2], frame.left[0])
     };
     let depth = 0.08_f32;
     let low = left_extent.min(right_extent);
@@ -634,10 +677,10 @@ fn add_end_cap(
         .extend_from_slice(&[[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]]);
     if is_start {
         mesh.indices
-            .extend_from_slice(&[base, base + 2, base + 1, base + 1, base + 2, base + 3]);
+            .extend_from_slice(&[base, base + 1, base + 2, base + 1, base + 3, base + 2]);
     } else {
         mesh.indices
-            .extend_from_slice(&[base, base + 1, base + 2, base + 1, base + 3, base + 2]);
+            .extend_from_slice(&[base, base + 2, base + 1, base + 1, base + 2, base + 3]);
     }
     Ok(())
 }
@@ -698,6 +741,7 @@ pub fn build_road_mesh(
         return Err(RoadMeshError::TooManyPoints);
     }
     if options.limits.max_vertices == 0
+        || options.limits.max_vertices > u32::MAX as usize
         || options.limits.max_indices == 0
         || options.limits.max_polyline_points < 2
         || !options.surface_height.is_finite()
@@ -1040,6 +1084,52 @@ mod tests {
         assert_eq!(rails.len(), 4);
         assert!((rails.iter().sum::<f32>()).abs() < 1e-4);
         assert!(rails.iter().all(|rail| rail.abs() < 3.0));
+    }
+
+    #[test]
+    fn forward_lanes_use_map_left_when_world_z_is_inverted() {
+        let points = line_polyline((0, 0), (256, 0));
+        let frames = sample_frames(
+            points.points(),
+            &default_coords(),
+            RoadMeshLimits::default().miter_limit,
+        )
+        .unwrap();
+        assert!(frames[0].left[2] < 0.0);
+
+        let profile = catalog_profile(profile_ids::MEDIUM_ASYMMETRIC_3_1);
+        let mesh = build_road_mesh(&points, profile, default_coords(), BuildOptions::default())
+            .unwrap();
+        let min_z = mesh.positions.iter().map(|p| p[2]).fold(f32::INFINITY, f32::min);
+        let max_z = mesh.positions.iter().map(|p| p[2]).fold(f32::NEG_INFINITY, f32::max);
+        assert!(min_z.abs() > max_z.abs());
+    }
+
+    #[test]
+    fn sharp_bend_uses_two_frame_bevel_and_valid_upward_triangles() {
+        let points = RoadPolyline::new(vec![
+            RoadPoint::new(0, 0).unwrap(),
+            RoadPoint::new(256, 0).unwrap(),
+            RoadPoint::new(128, 64).unwrap(),
+        ])
+        .unwrap();
+        let frames = sample_frames(
+            points.points(),
+            &default_coords(),
+            RoadMeshLimits::default().miter_limit,
+        )
+        .unwrap();
+        assert_eq!(frames.len(), 4);
+        assert!(frame_positions_match(&frames[1], &frames[2]));
+
+        let mesh = build_road_mesh(
+            &points,
+            catalog_profile(profile_ids::MEDIUM_ASYMMETRIC_3_1),
+            default_coords(),
+            BuildOptions::default(),
+        )
+        .unwrap();
+        validate_mesh(&mesh).unwrap();
     }
 
     #[test]
