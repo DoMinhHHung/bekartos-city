@@ -495,12 +495,14 @@ impl RoadTopologyPlan {
             if segment_indices.insert(segment.id, index).is_some() {
                 return Err(RoadTopologyError::DuplicateSegmentId(segment.id));
             }
-            if !segment
-                .centerline
-                .self_intersections()
-                .map_err(RoadTopologyError::Geometry)?
-                .is_empty()
-            {
+            let self_intersections = match segment.centerline.self_intersections() {
+                Ok(intersections) => intersections,
+                Err(RoadGeometryError::CollinearOverlap) => {
+                    return Err(RoadTopologyError::SelfIntersection(segment.id));
+                }
+                Err(error) => return Err(RoadTopologyError::Geometry(error)),
+            };
+            if !self_intersections.is_empty() {
                 return Err(RoadTopologyError::SelfIntersection(segment.id));
             }
             if segment
@@ -889,6 +891,20 @@ mod tests {
             crate::profile_ids::TRAM_ONLY,
             crate::profile_ids::PEDESTRIAN_PATH,
         ));
+    }
+
+    #[test]
+    fn topology_rejects_positive_length_overlap_between_adjacent_polyline_edges() {
+        let matrix = RoadConnectionMatrix::builtin().unwrap();
+        let segments = vec![segment(
+            1,
+            crate::profile_ids::SMALL_TWO_LANE_TWO_WAY,
+            &[(0, 0), (24, 0), (16, 0)],
+        )];
+        assert_eq!(
+            RoadTopologyPlan::build(&segments, &[], &matrix),
+            Err(RoadTopologyError::SelfIntersection(RoadSegmentId::new(1).unwrap()))
+        );
     }
 
     #[test]
