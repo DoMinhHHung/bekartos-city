@@ -738,6 +738,33 @@ mod tests {
     }
 
     #[test]
+    fn asymmetric_profile_with_zero_width_side_has_consistent_footprint_estimate() {
+        let mut one_sided = *profile(crate::profile_ids::PEDESTRIAN_STREET);
+        one_sided.cross_section.sidewalk_right_mm = 0;
+        one_sided.cross_section.total_width_mm = one_sided
+            .cross_section
+            .component_sum(one_sided.lanes, one_sided.transit)
+            .unwrap();
+        assert!(one_sided.validate().is_ok());
+
+        let centerline = RoadPolyline::new(vec![point(0, 0), point(4 * 256, 0)]).unwrap();
+        let tile_size = TileSizeMillimeters::new(16_000).unwrap();
+        let estimated =
+            RoadFootprint::estimated_candidate_tiles(&one_sided, &centerline, tile_size).unwrap();
+        let built = RoadFootprint::build(
+            RoadSegmentId::new(1).unwrap(),
+            &one_sided,
+            &centerline,
+            tile_size,
+        )
+        .unwrap();
+
+        assert_eq!(built.right_width_mm(), 0);
+        assert!(built.left_width_mm() > 0);
+        assert_eq!(estimated, built.candidate_tiles_tested());
+    }
+
+    #[test]
     fn straight_local_footprint_has_side_frontage_but_not_endcap_frontage() {
         let centerline = RoadPolyline::new(vec![point(0, 0), point(4 * 256, 0)]).unwrap();
         let footprint = RoadFootprint::build(
