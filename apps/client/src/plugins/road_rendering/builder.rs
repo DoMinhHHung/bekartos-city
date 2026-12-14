@@ -934,6 +934,10 @@ mod tests {
             profile_ids::PEDESTRIAN_PATH,
             profile_ids::TRAM_ONLY,
             profile_ids::PEDESTRIAN_STREET,
+            profile_ids::SMALL_PARKING_STREET,
+            profile_ids::SMALL_BIKE_LANE_STREET,
+            profile_ids::SMALL_TREE_VERGE_STREET,
+            profile_ids::SMALL_GRASS_VERGE_STREET,
         ] {
             let profile = catalog_profile(id);
             let layout = CrossSectionLayout::from_profile(profile).unwrap();
@@ -1038,6 +1042,90 @@ mod tests {
             &RoadMeshLimits::default(),
         )
         .unwrap();
+        validate_mesh(&mesh).unwrap();
+    }
+
+    #[test]
+    fn end_caps_extend_outward_for_both_polyline_directions() {
+        let profile = catalog_profile(profile_ids::SMALL_TWO_LANE_TWO_WAY);
+        let forward = build_road_mesh(
+            &line_polyline((0, 0), (256, 0)),
+            profile,
+            default_coords(),
+            BuildOptions::default(),
+        )
+        .unwrap();
+        let split = forward.positions.len() - 8;
+        assert!(forward.positions[split + 2][0] < forward.positions[split][0]);
+        assert!(forward.positions[split + 6][0] > forward.positions[split + 4][0]);
+
+        let reverse = build_road_mesh(
+            &line_polyline((256, 0), (0, 0)),
+            profile,
+            default_coords(),
+            BuildOptions::default(),
+        )
+        .unwrap();
+        let split = reverse.positions.len() - 8;
+        assert!(reverse.positions[split + 2][0] > reverse.positions[split][0]);
+        assert!(reverse.positions[split + 6][0] < reverse.positions[split + 4][0]);
+    }
+
+    #[test]
+    fn s_and_u_shaped_polylines_stay_bounded_and_upward() {
+        let profile = catalog_profile(profile_ids::MEDIUM_ASYMMETRIC_3_1);
+        let polylines = [
+            RoadPolyline::new(vec![
+                RoadPoint::new(0, 0).unwrap(),
+                RoadPoint::new(256, 0).unwrap(),
+                RoadPoint::new(512, 128).unwrap(),
+                RoadPoint::new(768, 256).unwrap(),
+                RoadPoint::new(1024, 128).unwrap(),
+                RoadPoint::new(1280, 0).unwrap(),
+                RoadPoint::new(1536, 0).unwrap(),
+            ])
+            .unwrap(),
+            RoadPolyline::new(vec![
+                RoadPoint::new(0, 0).unwrap(),
+                RoadPoint::new(256, 0).unwrap(),
+                RoadPoint::new(512, 64).unwrap(),
+                RoadPoint::new(768, 192).unwrap(),
+                RoadPoint::new(768, 448).unwrap(),
+                RoadPoint::new(512, 576).unwrap(),
+                RoadPoint::new(256, 640).unwrap(),
+                RoadPoint::new(0, 640).unwrap(),
+            ])
+            .unwrap(),
+        ];
+        for polyline in polylines {
+            let mesh = build_road_mesh(
+                &polyline,
+                profile,
+                default_coords(),
+                BuildOptions::default(),
+            )
+            .unwrap();
+            validate_mesh(&mesh).unwrap();
+        }
+    }
+
+    #[test]
+    fn junction_four_way_supports_unequal_arm_widths() {
+        let arms = [
+            JunctionArm { direction_map_xy: (1.0, 0.0), half_width_m: 2.0 },
+            JunctionArm { direction_map_xy: (0.0, 1.0), half_width_m: 3.0 },
+            JunctionArm { direction_map_xy: (-1.0, 0.0), half_width_m: 1.5 },
+            JunctionArm { direction_map_xy: (0.0, -1.0), half_width_m: 2.5 },
+        ];
+        let mesh = build_junction_patch(
+            [12.0, 0.0, -8.0],
+            &arms,
+            RoadSurface::Asphalt,
+            0.02,
+            &RoadMeshLimits::default(),
+        )
+        .unwrap();
+        assert_eq!(mesh.indices.len(), 12);
         validate_mesh(&mesh).unwrap();
     }
 
