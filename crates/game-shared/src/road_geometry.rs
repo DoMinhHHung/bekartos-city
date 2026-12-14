@@ -526,6 +526,48 @@ impl RoadPolyline {
         Ok(false)
     }
 
+    pub fn has_near_contact_excluding_intersections(
+        &self,
+        other: &Self,
+        maximum_distance_quanta: u32,
+    ) -> Result<bool, RoadGeometryError> {
+        let first_count = self.points.len() - 1;
+        let second_count = other.points.len() - 1;
+        let pair_count = first_count
+            .checked_mul(second_count)
+            .ok_or(RoadGeometryError::IntersectionWorkLimitExceeded)?;
+        if pair_count > MAX_ROAD_INTERSECTION_TEST_PAIRS {
+            return Err(RoadGeometryError::IntersectionWorkLimitExceeded);
+        }
+        let tolerance = i128::from(maximum_distance_quanta)
+            .checked_add(2)
+            .ok_or(RoadGeometryError::ArithmeticOverflow)?;
+        for first_index in 0..first_count {
+            let first_start = self.points[first_index];
+            let first_end = self.points[first_index + 1];
+            for second_index in 0..second_count {
+                let second_start = other.points[second_index];
+                let second_end = other.points[second_index + 1];
+                if intersect_line_segments(first_start, first_end, second_start, second_end)?.is_some()
+                {
+                    continue;
+                }
+                let first_start = ScaledPoint::from_road_point(first_start);
+                let first_end = ScaledPoint::from_road_point(first_end);
+                let second_start = ScaledPoint::from_road_point(second_start);
+                let second_end = ScaledPoint::from_road_point(second_end);
+                if point_within_segment_distance(first_start, second_start, second_end, tolerance)?
+                    || point_within_segment_distance(first_end, second_start, second_end, tolerance)?
+                    || point_within_segment_distance(second_start, first_start, first_end, tolerance)?
+                    || point_within_segment_distance(second_end, first_start, first_end, tolerance)?
+                {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
     pub fn has_near_self_contact(
         &self,
         maximum_distance_quanta: u32,
