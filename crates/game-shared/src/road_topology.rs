@@ -556,11 +556,10 @@ impl RoadTopologyPlan {
                 .centerline
                 .intersections(&second.centerline)
                 .map_err(RoadTopologyError::Geometry)?;
-            if intersections.is_empty()
-                && first
-                    .centerline
-                    .has_near_contact(&second.centerline, 8)
-                    .map_err(RoadTopologyError::Geometry)?
+            if first
+                .centerline
+                .has_near_contact_excluding_intersections(&second.centerline, 8)
+                .map_err(RoadTopologyError::Geometry)?
             {
                 return Err(RoadTopologyError::AmbiguousNearContact {
                     first: first.id,
@@ -916,6 +915,24 @@ mod tests {
         ];
         let candidates = RoadTopologyPlan::candidate_pairs_for(&segments).unwrap();
         assert_eq!(candidates, vec![(0, 1)]);
+        assert!(matches!(
+            RoadTopologyPlan::build(&segments, &candidates, &matrix),
+            Err(RoadTopologyError::AmbiguousNearContact { .. })
+        ));
+    }
+
+    #[test]
+    fn topology_rejects_unresolved_near_contact_even_when_another_junction_is_exact() {
+        let matrix = RoadConnectionMatrix::builtin().unwrap();
+        let segments = vec![
+            segment(1, crate::profile_ids::SMALL_TWO_LANE_TWO_WAY, &[(0, 0), (100, 0)]),
+            segment(
+                2,
+                crate::profile_ids::SMALL_TWO_LANE_TWO_WAY,
+                &[(50, -20), (50, 20), (80, 20), (80, 5)],
+            ),
+        ];
+        let candidates = RoadTopologyPlan::candidate_pairs_for(&segments).unwrap();
         assert!(matches!(
             RoadTopologyPlan::build(&segments, &candidates, &matrix),
             Err(RoadTopologyError::AmbiguousNearContact { .. })
