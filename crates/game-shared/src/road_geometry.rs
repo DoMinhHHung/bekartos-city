@@ -602,7 +602,8 @@ impl RoadPolyline {
             for second_index in 0..second_count {
                 let second_start = other.points[second_index];
                 let second_end = other.points[second_index + 1];
-                if intersect_line_segments(first_start, first_end, second_start, second_end)?.is_some()
+                if intersect_line_segments(first_start, first_end, second_start, second_end)?
+                    .is_some()
                 {
                     continue;
                 }
@@ -611,8 +612,18 @@ impl RoadPolyline {
                 let second_start = ScaledPoint::from_road_point(second_start);
                 let second_end = ScaledPoint::from_road_point(second_end);
                 if point_within_segment_distance(first_start, second_start, second_end, tolerance)?
-                    || point_within_segment_distance(first_end, second_start, second_end, tolerance)?
-                    || point_within_segment_distance(second_start, first_start, first_end, tolerance)?
+                    || point_within_segment_distance(
+                        first_end,
+                        second_start,
+                        second_end,
+                        tolerance,
+                    )?
+                    || point_within_segment_distance(
+                        second_start,
+                        first_start,
+                        first_end,
+                        tolerance,
+                    )?
                     || point_within_segment_distance(second_end, first_start, first_end, tolerance)?
                 {
                     return Ok(true);
@@ -659,8 +670,18 @@ impl RoadPolyline {
                 let second_start = ScaledPoint::from_road_point(second_start_point);
                 let second_end = ScaledPoint::from_road_point(second_end_point);
                 if point_within_segment_distance(first_start, second_start, second_end, tolerance)?
-                    || point_within_segment_distance(first_end, second_start, second_end, tolerance)?
-                    || point_within_segment_distance(second_start, first_start, first_end, tolerance)?
+                    || point_within_segment_distance(
+                        first_end,
+                        second_start,
+                        second_end,
+                        tolerance,
+                    )?
+                    || point_within_segment_distance(
+                        second_start,
+                        first_start,
+                        first_end,
+                        tolerance,
+                    )?
                     || point_within_segment_distance(second_end, first_start, first_end, tolerance)?
                 {
                     return Ok(true);
