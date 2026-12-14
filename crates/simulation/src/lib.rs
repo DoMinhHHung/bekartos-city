@@ -518,7 +518,11 @@ fn apply_one_road_removal(
         return;
     }
 
-    let mut staged_map = map.clone();
+    let mut touched_positions = Vec::new();
+    for_each_segment_position(request.start, request.end, |position| {
+        touched_positions.push(position);
+    });
+    let mut staged_map = map.stage_chunks_for_positions(touched_positions);
     let mut staged_roads = roads.clone();
     let result = staged_roads
         .remove_segment(&mut staged_map, request.start, request.end)
@@ -534,7 +538,15 @@ fn apply_one_road_removal(
         });
     match result {
         Ok((tile_changes, staged_geometry)) => {
-            *map = staged_map;
+            if !map.commit_staged_chunks(staged_map) {
+                outcomes.write(BuildOutcome {
+                    action,
+                    status: BuildOutcomeStatus::Rejected(BuildRejectionReason::RoadGraph(
+                        RoadGraphError::StalePlan,
+                    )),
+                });
+                return;
+            }
             *roads = staged_roads;
             *geometry = staged_geometry;
             for change in tile_changes {
@@ -970,7 +982,11 @@ fn apply_road_profile_segment_with_geometry(
         return Ok((changes, cost));
     }
 
-    let mut staged_map = map.clone();
+    let mut touched_positions = Vec::new();
+    for_each_segment_position(request.start, request.end, |position| {
+        touched_positions.push(position);
+    });
+    let mut staged_map = map.stage_chunks_for_positions(touched_positions);
     let mut staged_roads = roads.clone();
     let changes = staged_roads
         .apply_segment(&mut staged_map, plan)
@@ -981,7 +997,9 @@ fn apply_road_profile_segment_with_geometry(
             road_command_work_units(request.start, request.end),
         )
         .map_err(BuildRejectionReason::RoadGeometry)?;
-    *map = staged_map;
+    if !map.commit_staged_chunks(staged_map) {
+        return Err(BuildRejectionReason::RoadGraph(RoadGraphError::StalePlan));
+    }
     *roads = staged_roads;
     *geometry = staged_geometry;
     budget.available_minor_units -= cost;
@@ -1052,7 +1070,16 @@ fn apply_build_request_with_geometry(
                         .remove_road_tile(map, request.position)
                         .map_err(BuildRejectionReason::RoadGraph);
                 }
-                let mut staged_map = map.clone();
+                let mut touched_positions = vec![request.position];
+                for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+                    if let (Some(x), Some(y)) = (
+                        request.position.x.checked_add(dx),
+                        request.position.y.checked_add(dy),
+                    ) {
+                        touched_positions.push(TileCoord { x, y });
+                    }
+                }
+                let mut staged_map = map.stage_chunks_for_positions(touched_positions);
                 let mut staged_roads = roads.clone();
                 let changes = staged_roads
                     .remove_road_tile(&mut staged_map, request.position)
@@ -1060,7 +1087,9 @@ fn apply_build_request_with_geometry(
                 let staged_geometry = geometry
                     .prepare_topology_refresh(&staged_roads, 1)
                     .map_err(BuildRejectionReason::RoadGeometry)?;
-                *map = staged_map;
+                if !map.commit_staged_chunks(staged_map) {
+                    return Err(BuildRejectionReason::RoadGraph(RoadGraphError::StalePlan));
+                }
                 *roads = staged_roads;
                 *geometry = staged_geometry;
                 return Ok(changes);
