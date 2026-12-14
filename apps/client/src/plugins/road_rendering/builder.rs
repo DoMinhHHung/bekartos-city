@@ -4,7 +4,7 @@ use game_shared::{
     RoadPoint, RoadPolyline, RoadProfile, RoadSurface, TransitWay, ROAD_GEOMETRY_QUANTA_PER_TILE,
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RoadMeshLimits {
     pub max_polyline_points: usize,
     pub max_vertices: usize,
@@ -34,6 +34,8 @@ pub enum RoadMeshError {
     NonFiniteOutput,
     DegenerateTriangle,
     InvalidJunction,
+    InvalidOptions,
+    InvalidProfile,
 }
 
 impl std::fmt::Display for RoadMeshError {
@@ -79,6 +81,15 @@ impl MapCoordContext {
     /// Integer quanta - finite origin - chunk origin, then f32 meters, then world -Z.
     #[inline]
     pub fn point_to_local_world(&self, p: RoadPoint) -> Result<[f32; 3], RoadMeshError> {
+        if !self.tile_size_meters.is_finite()
+            || self.tile_size_meters <= 0.0
+            || !self.half_width_tiles.is_finite()
+            || self.half_width_tiles < 0.0
+            || !self.half_height_tiles.is_finite()
+            || self.half_height_tiles < 0.0
+        {
+            return Err(RoadMeshError::InvalidOptions);
+        }
         let q = ROAD_GEOMETRY_QUANTA_PER_TILE;
         let finite_ox = (self.half_width_tiles * q as f32).round() as i64;
         let finite_oy = (self.half_height_tiles * q as f32).round() as i64;
@@ -246,15 +257,77 @@ impl CrossSectionLayout {
             (le, re)
         };
 
+        let marking_half_width = 0.04_f32;
+        if profile.lanes.is_one_way() {
+            let lane_count = profile.lanes.forward.max(profile.lanes.reverse);
+            let bus_count = profile.bus_lanes.forward.max(profile.bus_lanes.reverse);
+            if bus_count > 0 {
+                let carriageway_half = motor_lane * lane_count as f32 * 0.5;
+                let bus_inner = carriageway_half - motor_lane * bus_count as f32;
+                if bus_inner > marking_half_width * 2.0 {
+                    markings.push(Band {
+                        left: bus_inner - marking_half_width,
+                        right: bus_inner + marking_half_width,
+                    });
+                    markings.push(Band {
+                        left: -bus_inner - marking_half_width,
+                        right: -bus_inner + marking_half_width,
+                    });
+                }
+                markings.push(Band {
+                    left: carriageway_half - marking_half_width * 2.0,
+                    right: carriageway_half - marking_half_width,
+                });
+                markings.push(Band {
+                    left: -carriageway_half + marking_half_width,
+                    right: -carriageway_half + marking_half_width * 2.0,
+                });
+            }
+        } else {
+            if profile.bus_lanes.forward > 0 {
+                let inner = median * 0.5
+                    + motor_lane
+                        * (profile.lanes.forward - profile.bus_lanes.forward) as f32;
+                let outer = median * 0.5 + motor_lane * profile.lanes.forward as f32;
+                if inner.abs() > marking_half_width * 2.0 {
+                    markings.push(Band {
+                        left: inner - marking_half_width,
+                        right: inner + marking_half_width,
+                    });
+                }
+                markings.push(Band {
+                    left: outer - marking_half_width * 2.0,
+                    right: outer - marking_half_width,
+                });
+            }
+            if profile.bus_lanes.reverse > 0 {
+                let inner = -(median * 0.5
+                    + motor_lane
+                        * (profile.lanes.reverse - profile.bus_lanes.reverse) as f32);
+                let outer =
+                    -(median * 0.5 + motor_lane * profile.lanes.reverse as f32);
+                if inner.abs() > marking_half_width * 2.0 {
+                    markings.push(Band {
+                        left: inner - marking_half_width,
+                        right: inner + marking_half_width,
+                    });
+                }
+                markings.push(Band {
+                    left: outer + marking_half_width,
+                    right: outer + marking_half_width * 2.0,
+                });
+            }
+        }
+
         if matches!(profile.transit, TransitWay::TramTracks { .. }) {
             let track_count = profile.transit.track_count();
             let total_tram = tram_track * track_count as f32;
             let rail_half = 0.04_f32;
-            let rail_inset = 0.12_f32.min(tram_track * 0.25);
+            let rail_offset = (tram_track * 0.25).min(0.75);
             for i in 0..track_count {
                 let track_center = -total_tram * 0.5 + tram_track * (i as f32 + 0.5);
-                let left_rail = track_center - tram_track * 0.5 + rail_inset;
-                let right_rail = track_center + tram_track * 0.5 - rail_inset;
+                let left_rail = track_center - rail_offset;
+                let right_rail = track_center + rail_offset;
                 markings.push(Band {
                     left: left_rail - rail_half,
                     right: left_rail + rail_half,
@@ -289,20 +362,30 @@ impl CrossSectionLayout {
         push_right(&mut surface, &mut right_extent, mm(cs.shoulder_right_mm));
         push_left(&mut surface, &mut left_extent, mm(cs.parking_left_mm));
         push_right(&mut surface, &mut right_extent, mm(cs.parking_right_mm));
-        if mm(cs.bike_left_mm) > 0.0 {
+        let bike_left = mm(cs.bike_left_mm);
+        let bike_right = mm(cs.bike_right_mm);
+        if bike_left > 0.0 {
             markings.push(Band {
-                left: left_extent - 0.02,
-                right: left_extent + 0.02,
+                left: left_extent - 0.04,
+                right: left_extent + 0.04,
+            });
+            markings.push(Band {
+                left: left_extent + bike_left - 0.04,
+                right: left_extent + bike_left + 0.04,
             });
         }
-        if mm(cs.bike_right_mm) > 0.0 {
+        if bike_right > 0.0 {
             markings.push(Band {
-                left: right_extent - 0.02,
-                right: right_extent + 0.02,
+                left: right_extent - 0.04,
+                right: right_extent + 0.04,
+            });
+            markings.push(Band {
+                left: right_extent - bike_right - 0.04,
+                right: right_extent - bike_right + 0.04,
             });
         }
-        push_left(&mut surface, &mut left_extent, mm(cs.bike_left_mm));
-        push_right(&mut surface, &mut right_extent, mm(cs.bike_right_mm));
+        push_left(&mut surface, &mut left_extent, bike_left);
+        push_right(&mut surface, &mut right_extent, bike_right);
         push_left(&mut surface, &mut left_extent, mm(cs.sidewalk_left_mm));
         push_right(&mut surface, &mut right_extent, mm(cs.sidewalk_right_mm));
         push_left(&mut surface, &mut left_extent, mm(cs.verge_left_mm));
@@ -335,6 +418,10 @@ fn sample_frames(
     coords: &MapCoordContext,
     miter_limit: f32,
 ) -> Result<Vec<Frame>, RoadMeshError> {
+    if !miter_limit.is_finite() || miter_limit < 1.0 {
+        return Err(RoadMeshError::InvalidOptions);
+    }
+
     let mut unique: Vec<RoadPoint> = Vec::with_capacity(points.len());
     for p in points {
         if unique.last().copied() != Some(*p) {
@@ -344,10 +431,12 @@ fn sample_frames(
     if unique.len() < 2 {
         return Err(RoadMeshError::DegenerateSegment);
     }
+
     let mut world = Vec::with_capacity(unique.len());
     for p in &unique {
         world.push(coords.point_to_local_world(*p)?);
     }
+
     let n = world.len();
     let mut tangents = Vec::with_capacity(n);
     for i in 0..n {
@@ -357,42 +446,76 @@ fn sample_frames(
             (world[i][0] - world[i - 1][0], world[i][2] - world[i - 1][2])
         };
         let len = (dx * dx + dz * dz).sqrt();
-        if len < 1e-8 {
+        if !len.is_finite() || len < 1e-8 {
             return Err(RoadMeshError::DegenerateSegment);
         }
         tangents.push([dx / len, 0.0, dz / len]);
     }
-    let mut frames = Vec::with_capacity(n);
+
+    let mut frames = Vec::with_capacity(n.saturating_mul(2));
     for i in 0..n {
         let t_prev = if i == 0 { tangents[0] } else { tangents[i - 1] };
         let t_next = tangents[i];
         let n0 = [-t_prev[2], 0.0, t_prev[0]];
         let n1 = [-t_next[2], 0.0, t_next[0]];
+
+        if i == 0 || i + 1 == n {
+            frames.push(Frame {
+                pos: world[i],
+                left: n1,
+                miter_scale: 1.0,
+            });
+            continue;
+        }
+
+        let dot = t_prev[0] * t_next[0] + t_prev[2] * t_next[2];
+        if !dot.is_finite() || dot <= -0.9999 {
+            return Err(RoadMeshError::DegenerateSegment);
+        }
+
         let mx = n0[0] + n1[0];
         let mz = n0[2] + n1[2];
         let mlen = (mx * mx + mz * mz).sqrt();
-        let (left, scale) = if mlen < 1e-6 {
-            (n1, 1.0)
+        if mlen < 1e-6 {
+            return Err(RoadMeshError::DegenerateSegment);
+        }
+
+        let lx = mx / mlen;
+        let lz = mz / mlen;
+        let cos_half = lx * n1[0] + lz * n1[2];
+        if !cos_half.is_finite() || cos_half.abs() < 1e-4 {
+            frames.push(Frame {
+                pos: world[i],
+                left: n0,
+                miter_scale: 1.0,
+            });
+            frames.push(Frame {
+                pos: world[i],
+                left: n1,
+                miter_scale: 1.0,
+            });
+            continue;
+        }
+
+        let scale = 1.0 / cos_half;
+        if !scale.is_finite() || scale.abs() > miter_limit {
+            frames.push(Frame {
+                pos: world[i],
+                left: n0,
+                miter_scale: 1.0,
+            });
+            frames.push(Frame {
+                pos: world[i],
+                left: n1,
+                miter_scale: 1.0,
+            });
         } else {
-            let lx = mx / mlen;
-            let lz = mz / mlen;
-            let cos_half = lx * n1[0] + lz * n1[2];
-            if cos_half.abs() < 1e-4 {
-                (n1, 1.0)
-            } else {
-                let s = 1.0 / cos_half;
-                if s.abs() > miter_limit {
-                    (n1, 1.0)
-                } else {
-                    ([lx, 0.0, lz], s)
-                }
-            }
-        };
-        frames.push(Frame {
-            pos: world[i],
-            left,
-            miter_scale: scale,
-        });
+            frames.push(Frame {
+                pos: world[i],
+                left: [lx, 0.0, lz],
+                miter_scale: scale,
+            });
+        }
     }
     Ok(frames)
 }
@@ -409,17 +532,27 @@ fn extrude_band_joined(
         return Ok(());
     }
     let n = frames.len();
-    if mesh.positions.len() + n * 2 > limits.max_vertices {
+    let vertex_add = n.checked_mul(2).ok_or(RoadMeshError::ArithmeticOverflow)?;
+    let index_add = (n - 1)
+        .checked_mul(6)
+        .ok_or(RoadMeshError::ArithmeticOverflow)?;
+    if mesh.positions.len().checked_add(vertex_add).ok_or(RoadMeshError::ArithmeticOverflow)?
+        > limits.max_vertices
+    {
         return Err(RoadMeshError::BudgetExceeded);
     }
-    if mesh.indices.len() + (n - 1) * 6 > limits.max_indices {
+    if mesh.indices.len().checked_add(index_add).ok_or(RoadMeshError::ArithmeticOverflow)?
+        > limits.max_indices
+    {
         return Err(RoadMeshError::BudgetExceeded);
     }
-    let base = mesh.positions.len() as u32;
+    let base = u32::try_from(mesh.positions.len()).map_err(|_| RoadMeshError::BudgetExceeded)?;
+    let low_offset = left_offset.min(right_offset);
+    let high_offset = left_offset.max(right_offset);
     for (i, frame) in frames.iter().enumerate() {
         let s = frame.miter_scale;
-        let lo = left_offset * s;
-        let ro = right_offset * s;
+        let lo = low_offset * s;
+        let ro = high_offset * s;
         let left_pos = [
             frame.pos[0] + frame.left[0] * lo,
             height,
@@ -452,7 +585,7 @@ fn extrude_band_joined(
     for i in 0..(n - 1) {
         let i0 = base + (i as u32) * 2;
         mesh.indices
-            .extend_from_slice(&[i0, i0 + 2, i0 + 1, i0 + 1, i0 + 2, i0 + 3]);
+            .extend_from_slice(&[i0, i0 + 1, i0 + 2, i0 + 1, i0 + 3, i0 + 2]);
     }
     Ok(())
 }
@@ -466,44 +599,54 @@ fn add_end_cap(
     is_start: bool,
     limits: &RoadMeshLimits,
 ) -> Result<(), RoadMeshError> {
-    if mesh.positions.len() + 4 > limits.max_vertices || mesh.indices.len() + 6 > limits.max_indices
+    if mesh.positions.len().checked_add(4).ok_or(RoadMeshError::ArithmeticOverflow)?
+        > limits.max_vertices
+        || mesh.indices.len().checked_add(6).ok_or(RoadMeshError::ArithmeticOverflow)?
+            > limits.max_indices
     {
         return Err(RoadMeshError::BudgetExceeded);
     }
-    let tx = if is_start {
-        frame.left[2]
+
+    let (tx, tz) = if is_start {
+        (-frame.left[2], frame.left[0])
     } else {
-        -frame.left[2]
-    };
-    let tz = if is_start {
-        -frame.left[0]
-    } else {
-        frame.left[0]
+        (frame.left[2], -frame.left[0])
     };
     let depth = 0.08_f32;
-    let l0 = [
-        frame.pos[0] + frame.left[0] * left_extent,
+    let low = left_extent.min(right_extent);
+    let high = left_extent.max(right_extent);
+    let p0 = [
+        frame.pos[0] + frame.left[0] * low,
         height,
-        frame.pos[2] + frame.left[2] * left_extent,
+        frame.pos[2] + frame.left[2] * low,
     ];
-    let r0 = [
-        frame.pos[0] + frame.left[0] * right_extent,
+    let p1 = [
+        frame.pos[0] + frame.left[0] * high,
         height,
-        frame.pos[2] + frame.left[2] * right_extent,
+        frame.pos[2] + frame.left[2] * high,
     ];
-    let l1 = [l0[0] + tx * depth, height, l0[2] + tz * depth];
-    let r1 = [r0[0] + tx * depth, height, r0[2] + tz * depth];
-    let base = mesh.positions.len() as u32;
-    mesh.positions.extend_from_slice(&[l0, r0, l1, r1]);
+    let p2 = [p0[0] + tx * depth, height, p0[2] + tz * depth];
+    let p3 = [p1[0] + tx * depth, height, p1[2] + tz * depth];
+    let base = u32::try_from(mesh.positions.len()).map_err(|_| RoadMeshError::BudgetExceeded)?;
+    mesh.positions.extend_from_slice(&[p0, p1, p2, p3]);
     mesh.normals.extend_from_slice(&[[0.0, 1.0, 0.0]; 4]);
     mesh.uvs
         .extend_from_slice(&[[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]]);
-    mesh.indices
-        .extend_from_slice(&[base, base + 2, base + 1, base + 1, base + 2, base + 3]);
+    if is_start {
+        mesh.indices
+            .extend_from_slice(&[base, base + 2, base + 1, base + 1, base + 2, base + 3]);
+    } else {
+        mesh.indices
+            .extend_from_slice(&[base, base + 1, base + 2, base + 1, base + 3, base + 2]);
+    }
     Ok(())
 }
 
 fn validate_mesh(mesh: &CpuRoadMesh) -> Result<(), RoadMeshError> {
+    if mesh.positions.len() != mesh.normals.len() || mesh.positions.len() != mesh.uvs.len() {
+        return Err(RoadMeshError::NonFiniteOutput);
+    }
+
     for p in &mesh.positions {
         if !p[0].is_finite() || !p[1].is_finite() || !p[2].is_finite() {
             return Err(RoadMeshError::NonFiniteOutput);
@@ -514,10 +657,16 @@ fn validate_mesh(mesh: &CpuRoadMesh) -> Result<(), RoadMeshError> {
             return Err(RoadMeshError::NonFiniteOutput);
         }
     }
-    let vcount = mesh.positions.len() as u32;
+    for uv in &mesh.uvs {
+        if !uv[0].is_finite() || !uv[1].is_finite() {
+            return Err(RoadMeshError::NonFiniteOutput);
+        }
+    }
+
     if mesh.indices.len() % 3 != 0 {
         return Err(RoadMeshError::DegenerateTriangle);
     }
+    let vcount = u32::try_from(mesh.positions.len()).map_err(|_| RoadMeshError::BudgetExceeded)?;
     for tri in mesh.indices.chunks_exact(3) {
         let (a, b, c) = (tri[0], tri[1], tri[2]);
         if a >= vcount || b >= vcount || c >= vcount || a == b || b == c || a == c {
@@ -526,8 +675,9 @@ fn validate_mesh(mesh: &CpuRoadMesh) -> Result<(), RoadMeshError> {
         let pa = mesh.positions[a as usize];
         let pb = mesh.positions[b as usize];
         let pc = mesh.positions[c as usize];
-        let cross = (pb[0] - pa[0]) * (pc[2] - pa[2]) - (pb[2] - pa[2]) * (pc[0] - pa[0]);
-        if cross.abs() < 1e-12 {
+        let cross_y =
+            (pb[2] - pa[2]) * (pc[0] - pa[0]) - (pb[0] - pa[0]) * (pc[2] - pa[2]);
+        if !cross_y.is_finite() || cross_y <= 1e-10 {
             return Err(RoadMeshError::DegenerateTriangle);
         }
     }
@@ -547,6 +697,17 @@ pub fn build_road_mesh(
     if points.len() > options.limits.max_polyline_points {
         return Err(RoadMeshError::TooManyPoints);
     }
+    if options.limits.max_vertices == 0
+        || options.limits.max_indices == 0
+        || options.limits.max_polyline_points < 2
+        || !options.surface_height.is_finite()
+        || !options.marking_height.is_finite()
+        || !options.limits.miter_limit.is_finite()
+        || options.limits.miter_limit < 1.0
+    {
+        return Err(RoadMeshError::InvalidOptions);
+    }
+    profile.validate().map_err(|_| RoadMeshError::InvalidProfile)?;
     let layout = CrossSectionLayout::from_profile(profile)?;
     let frames = sample_frames(points, &coords, options.limits.miter_limit)?;
     let mut mesh = CpuRoadMesh::new(profile.surface);
@@ -607,23 +768,36 @@ pub fn build_junction_patch(
     height: f32,
     limits: &RoadMeshLimits,
 ) -> Result<CpuRoadMesh, RoadMeshError> {
-    if !(3..=8).contains(&arms.len()) {
+    if !(3..=8).contains(&arms.len())
+        || !center_local[0].is_finite()
+        || !center_local[1].is_finite()
+        || !center_local[2].is_finite()
+        || !height.is_finite()
+    {
         return Err(RoadMeshError::InvalidJunction);
     }
+    let mut sorted: Vec<(f32, JunctionArm)> = Vec::with_capacity(arms.len());
     for arm in arms {
-        if !arm.direction_map_xy.0.is_finite()
-            || !arm.direction_map_xy.1.is_finite()
+        let (dx, dy) = arm.direction_map_xy;
+        let length = (dx * dx + dy * dy).sqrt();
+        if !dx.is_finite()
+            || !dy.is_finite()
+            || !length.is_finite()
+            || length < 1e-6
             || arm.half_width_m <= 0.0
             || !arm.half_width_m.is_finite()
         {
             return Err(RoadMeshError::InvalidJunction);
         }
+        let angle = dy.atan2(dx);
+        if sorted.iter().any(|(existing, _)| {
+            let delta = (angle - *existing).abs();
+            delta.min(std::f32::consts::TAU - delta) < 1e-4
+        }) {
+            return Err(RoadMeshError::InvalidJunction);
+        }
+        sorted.push((angle, *arm));
     }
-    let mut sorted: Vec<(f32, JunctionArm)> = arms
-        .iter()
-        .copied()
-        .map(|a| (a.direction_map_xy.1.atan2(a.direction_map_xy.0), a))
-        .collect();
     sorted.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
     let n = sorted.len();
     if 1 + n * 2 > limits.max_vertices || n * 3 > limits.max_indices {
@@ -655,7 +829,7 @@ pub fn build_junction_patch(
     for i in 0..n {
         let right = 1 + (i as u32) * 2 + 1;
         let next_left = 1 + (((i + 1) % n) as u32) * 2;
-        mesh.indices.extend_from_slice(&[0, right, next_left]);
+        mesh.indices.extend_from_slice(&[0, next_left, right]);
     }
     validate_mesh(&mesh)?;
     Ok(mesh)
@@ -744,11 +918,15 @@ mod tests {
             BuildOptions::default(),
         )
         .unwrap();
-        let max_x =
-            |m: &CpuRoadMesh| m.positions.iter().map(|p| p[0]).fold(f32::NEG_INFINITY, f32::max);
-        let min_x = |m: &CpuRoadMesh| m.positions.iter().map(|p| p[0]).fold(f32::INFINITY, f32::min);
+        let bounds_z = |m: &CpuRoadMesh| {
+            let min = m.positions.iter().map(|p| p[2]).fold(f32::INFINITY, f32::min);
+            let max = m.positions.iter().map(|p| p[2]).fold(f32::NEG_INFINITY, f32::max);
+            (min, max)
+        };
+        let (fwd_min, fwd_max) = bounds_z(&fwd);
+        let (rev_min, rev_max) = bounds_z(&rev);
         assert!(
-            (max_x(&fwd) - max_x(&rev)).abs() > 1e-4 || (min_x(&fwd) - min_x(&rev)).abs() > 1e-4
+            (fwd_min - rev_min).abs() > 1e-4 || (fwd_max - rev_max).abs() > 1e-4
         );
     }
 
@@ -816,6 +994,111 @@ mod tests {
         )
         .unwrap();
         validate_mesh(&mesh).unwrap();
+    }
+
+    #[test]
+    fn finite_and_negative_coordinate_conversion_matches_tile_centers() {
+        let finite = MapCoordContext::finite(16.0, 8, 4);
+        let center = finite
+            .point_to_local_world(RoadPoint::from_tile(game_shared::TileCoord { x: 0, y: 0 }))
+            .unwrap();
+        assert!((center[0] + 56.0).abs() < 1e-5);
+        assert!((center[2] - 24.0).abs() < 1e-5);
+
+        let negative = MapCoordContext::infinite(16.0)
+            .point_to_local_world(RoadPoint::new(-256, -256).unwrap())
+            .unwrap();
+        assert!((negative[0] + 8.0).abs() < 1e-5);
+        assert!((negative[2] - 8.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn bus_lane_markings_use_allocated_outer_lanes() {
+        let profile = catalog_profile(profile_ids::BUS_SERVICE_ONLY);
+        let layout = CrossSectionLayout::from_profile(profile).unwrap();
+        let lane_width = profile.cross_section.motor_lane_width_mm as f32 / 1000.0;
+        let expected_outer = lane_width - 0.06;
+        let centers: Vec<f32> = layout
+            .marking_bands
+            .iter()
+            .map(|band| (band.left + band.right) * 0.5)
+            .collect();
+        assert!(centers.iter().any(|center| (*center - expected_outer).abs() < 1e-3));
+        assert!(centers.iter().any(|center| (*center + expected_outer).abs() < 1e-3));
+    }
+
+    #[test]
+    fn tram_rails_are_two_per_track_and_symmetric() {
+        let profile = catalog_profile(profile_ids::TRAM_ONLY);
+        let layout = CrossSectionLayout::from_profile(profile).unwrap();
+        let rails: Vec<f32> = layout
+            .marking_bands
+            .iter()
+            .filter(|band| ((band.right - band.left) - 0.08).abs() < 1e-4)
+            .map(|band| (band.left + band.right) * 0.5)
+            .collect();
+        assert_eq!(rails.len(), 4);
+        assert!((rails.iter().sum::<f32>()).abs() < 1e-4);
+        assert!(rails.iter().all(|rail| rail.abs() < 3.0));
+    }
+
+    #[test]
+    fn invalid_coordinate_and_miter_options_fail_closed() {
+        let bad_coords = MapCoordContext::infinite(f32::NAN);
+        assert_eq!(
+            bad_coords.point_to_local_world(RoadPoint::new(0, 0).unwrap()),
+            Err(RoadMeshError::InvalidOptions)
+        );
+
+        let mut options = BuildOptions::default();
+        options.limits.miter_limit = f32::NAN;
+        assert_eq!(
+            build_road_mesh(
+                &line_polyline((0, 0), (256, 0)),
+                catalog_profile(profile_ids::SMALL_TWO_LANE_TWO_WAY),
+                default_coords(),
+                options,
+            )
+            .unwrap_err(),
+            RoadMeshError::InvalidOptions
+        );
+    }
+
+    #[test]
+    fn junction_rejects_zero_and_duplicate_directions() {
+        let invalid_zero = [
+            JunctionArm { direction_map_xy: (1.0, 0.0), half_width_m: 2.0 },
+            JunctionArm { direction_map_xy: (-1.0, 0.0), half_width_m: 2.0 },
+            JunctionArm { direction_map_xy: (0.0, 0.0), half_width_m: 2.0 },
+        ];
+        assert_eq!(
+            build_junction_patch(
+                [0.0, 0.0, 0.0],
+                &invalid_zero,
+                RoadSurface::Asphalt,
+                0.02,
+                &RoadMeshLimits::default(),
+            )
+            .unwrap_err(),
+            RoadMeshError::InvalidJunction
+        );
+
+        let duplicate = [
+            JunctionArm { direction_map_xy: (1.0, 0.0), half_width_m: 2.0 },
+            JunctionArm { direction_map_xy: (2.0, 0.0), half_width_m: 2.5 },
+            JunctionArm { direction_map_xy: (0.0, 1.0), half_width_m: 2.0 },
+        ];
+        assert_eq!(
+            build_junction_patch(
+                [0.0, 0.0, 0.0],
+                &duplicate,
+                RoadSurface::Asphalt,
+                0.02,
+                &RoadMeshLimits::default(),
+            )
+            .unwrap_err(),
+            RoadMeshError::InvalidJunction
+        );
     }
 
     #[test]
