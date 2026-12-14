@@ -29,13 +29,13 @@ A command must either commit all related authoritative state or leave it unchang
 
 ### Prepare and commit
 
-- Placement stages a cloned graph and reserves the new segment ID on that staged graph.
+- Placement stages a cloned graph and reserves the new segment ID on that staged graph. Map mutation uses a chunk-scoped transaction that copies only chunks intersecting the requested orthogonal path.
 - Geometry planning validates profile/catalog state, curve flattening, map bounds, tile-size conversion, zoned-tile conflicts, footprint limits, topology compatibility, source-parameter split plan, index limits, work limits, and construction cost.
 - The immutable add plan captures the geometry revision, the latest reserved ID, a snapshot of legacy logical road segments, the integer tile-size conversion, and the map `(zone, has_road)` read-set for every occupied footprint tile.
 - Before commit, the add path revalidates all captured inputs. A changed map tile, tile size, allocator reservation, legacy segment snapshot, or geometry revision returns `StalePlan`.
 - Only after all checks succeed are the staged graph and geometry network swapped into the ECS resources and the budget debited. Tile/graph change messages and the accepted outcome are emitted after the state swap.
 - Removal stages a new geometry network and captures the legacy segment snapshot. A changed graph or geometry revision makes the removal plan stale.
-- Legacy road placement/removal and road-tile clear operations stage map and graph changes, rebuild curved topology/index state, and commit only if the combined work and validation gates succeed.
+- Legacy road placement/removal and road-tile clear operations stage graph changes and clone only map chunks touched by the requested segment/tile plus its cardinal neighbors. Curved topology/index state is rebuilt before the touched chunks and staged graph are committed; unrelated resident chunks are never copied or replaced.
 
 ### Zoning, buildings, and removal
 
