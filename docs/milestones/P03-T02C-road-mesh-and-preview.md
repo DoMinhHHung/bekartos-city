@@ -2,9 +2,9 @@
 
 Status: specification ready; implementation not started.
 
-Specification base: \`a759cd67555984128ac7ec5b87d23af61e0123b5\` (P03-T02B merge commit).
-Specification branch: \`docs/p03-t02c-road-mesh-preview-spec\`.
-Implementation branch after this specification is merged: \`feat/p03-t02c-road-mesh-preview\`.
+Specification base: `a759cd67555984128ac7ec5b87d23af61e0123b5` (P03-T02B merge commit).
+Specification branch: `docs/p03-t02c-road-mesh-preview-spec`.
+Implementation branch after this specification is merged: `feat/p03-t02c-road-mesh-preview`.
 
 ## 1. Goal
 
@@ -16,21 +16,21 @@ This is a rendering/client milestone. It must not change the fixed-tick command 
 
 ## 2. Verified repository baseline
 
-The specification was written against the current \`main\` at P03-T02B merge commit \`a759cd67555984128ac7ec5b87d23af61e0123b5\`.
+The specification was written against the current `main` at P03-T02B merge commit `a759cd67555984128ac7ec5b87d23af61e0123b5`.
 
 Relevant current code:
 
-- Workspace pins Bevy \`=0.20.1\`; the declared Rust MSRV is \`1.97.1\`.
-- \`apps/client/src/plugins/map.rs\` owns \`MapPlugin\`, \`ChunkRenderCache\`, \`collect_dirty_chunks\`, \`stream_chunks\`, and \`spawn_chunk_visual\`.
-- \`spawn_chunk_visual\` currently emits terrain and zone tile cuboids, and renders legacy roads through per-tile road surface/marking cuboids derived from \`RoadGraph\`.
-- The map plugin currently reads \`RoadGraph\` but does not read \`RoadGeometryNetwork\`; curved roads therefore have no committed-road visual representation yet.
-- \`apps/client/src/plugins/input.rs::update_road_preview\` currently scales/rotates one cuboid. It validates the current axis-aligned legacy Local road preview with \`RoadGraph::plan_segment\` and checks the available budget.
-- \`RoadGraph::edges()\` exposes unique physical legacy edges and their \`profile_id\` and \`profile_forward_from\`. \`RoadGraph::segments()\` exposes logical records, each with a fixed-point centerline and profile. Shared legacy edge ownership means render each physical legacy edge once, not once per logical owner.
-- \`RoadGeometryNetwork::segments()\` exposes curved logical records with their already-flattened fixed-point centerlines and profile IDs. Its current record count is bounded by \`MAX_ROAD_GEOMETRY_NETWORK_SEGMENTS\` (64); integrated polylines are bounded by the curve-flattening configuration.
-- \`RoadPoint\` stores integer quanta (256 quanta per tile); \`RoadPolyline\` exposes points and source parameters. Use the stored flattened points. Do not re-flatten the source curve differently for rendering.
-- The built-in immutable \`RoadProfileCatalog\` contains 29 profiles. \`RoadProfile\` exposes surface, class, lane layout, transit, bus-lane allocation, features and integer-mm cross-section data.
-- Curve add/remove emits \`RoadGraphChanged\` positions from the geometry change's changed-tile set. Legacy road changes emit the same message. The map plugin turns these messages into dirty chunks (including adjacent chunks).
-- \`MapResource\` supports finite and infinite maps, negative chunk coordinates, \`chunk_bounds\`, and a configured tile size. Finite maps center world coordinates around the map origin; infinite maps use the world origin.
+- Workspace pins Bevy `=0.20.1`; the declared Rust MSRV is `1.97.1`.
+- `apps/client/src/plugins/map.rs` owns `MapPlugin`, `ChunkRenderCache`, `collect_dirty_chunks`, `stream_chunks`, and `spawn_chunk_visual`.
+- `spawn_chunk_visual` currently emits terrain and zone tile cuboids, and renders legacy roads through per-tile road surface/marking cuboids derived from `RoadGraph`.
+- The map plugin currently reads `RoadGraph` but does not read `RoadGeometryNetwork`; curved roads therefore have no committed-road visual representation yet.
+- `apps/client/src/plugins/input.rs::update_road_preview` currently scales/rotates one cuboid. It validates the current axis-aligned legacy Local road preview with `RoadGraph::plan_segment` and checks the available budget.
+- `RoadGraph::edges()` exposes unique physical legacy edges and their `profile_id` and `profile_forward_from`. `RoadGraph::segments()` exposes logical records, each with a fixed-point centerline and profile. Shared legacy edge ownership means render each physical legacy edge once, not once per logical owner.
+- `RoadGeometryNetwork::segments()` exposes curved logical records with their already-flattened fixed-point centerlines and profile IDs. Its current record count is bounded by `MAX_ROAD_GEOMETRY_NETWORK_SEGMENTS` (64); integrated polylines are bounded by the curve-flattening configuration.
+- `RoadPoint` stores integer quanta (256 quanta per tile); `RoadPolyline` exposes points and source parameters. Use the stored flattened points. Do not re-flatten the source curve differently for rendering.
+- The built-in immutable `RoadProfileCatalog` contains 29 profiles. `RoadProfile` exposes surface, class, lane layout, transit, bus-lane allocation, features and integer-mm cross-section data.
+- Curve add/remove emits `RoadGraphChanged` positions from the geometry change's changed-tile set. Legacy road changes emit the same message. The map plugin turns these messages into dirty chunks (including adjacent chunks).
+- `MapResource` supports finite and infinite maps, negative chunk coordinates, `chunk_bounds`, and a configured tile size. Finite maps center world coordinates around the map origin; infinite maps use the world origin.
 
 Before editing, Grok must re-read the current code at the implementation base and confirm these contracts still match. Treat this section as a baseline, not permission to assume files have stayed unchanged.
 
@@ -59,46 +59,46 @@ Before editing, Grok must re-read the current code at the implementation base an
 
 ### 4.1 Authority boundary
 
-- \`RoadGraph\`, \`RoadGeometryNetwork\`, \`RoadProfileCatalog\`, and fixed-point geometry remain the only authoritative inputs.
+- `RoadGraph`, `RoadGeometryNetwork`, `RoadProfileCatalog`, and fixed-point geometry remain the only authoritative inputs.
 - Meshes, materials, chunk render indexes, preview geometry, ECS entities and transforms are client presentation data only.
 - Do not write road data from a renderer or preview system. Do not use ECS Entity IDs as segment/edge identities.
-- Prefer keeping rendering code under \`apps/client/src/plugins\` (for example a dedicated \`road_rendering\` module). Do not put Bevy render types into \`game-shared\` or \`simulation\`.
+- Prefer keeping rendering code under `apps/client/src/plugins` (for example a dedicated `road_rendering` module). Do not put Bevy render types into `game-shared` or `simulation`.
 - Avoid widening public domain APIs unless a concrete client need cannot be satisfied through the current read-only APIs. Any required API addition must remain read-only and have a focused test.
 
 ### 4.2 One geometry path
 
-Implement one reusable builder interface for a road centerline plus profile. The builder should produce deterministic CPU mesh buffers (positions, normals, UVs and indices or an equivalent internal mesh DTO) before adapting those buffers to Bevy \`Mesh\`.
+Implement one reusable builder interface for a road centerline plus profile. The builder should produce deterministic CPU mesh buffers (positions, normals, UVs and indices or an equivalent internal mesh DTO) before adapting those buffers to Bevy `Mesh`.
 
 The same builder must be callable by:
 - committed legacy road visuals;
 - committed curved-road visuals; and
 - the road placement preview.
 
-Legacy roads are orthogonal. Build their render inputs from unique physical \`RoadGraph\` edges, orienting each edge from \`profile_forward_from\` to the opposite endpoint. This preserves direction-aware cross-sections and prevents duplicate geometry for multiple logical owners sharing one edge.
+Legacy roads are orthogonal. Build their render inputs from unique physical `RoadGraph` edges, orienting each edge from `profile_forward_from` to the opposite endpoint. This preserves direction-aware cross-sections and prevents duplicate geometry for multiple logical owners sharing one edge.
 
-Curved visuals must use each \`RoadGeometrySegmentRecord\`'s existing \`centerline()\` and \`profile_id()\`. Keep the stable \`RoadSegmentId\` as the render source identity. Do not derive or synthesize legacy \`RoadEdgeId\` values for curves.
+Curved visuals must use each `RoadGeometrySegmentRecord`'s existing `centerline()` and `profile_id()`. Keep the stable `RoadSegmentId` as the render source identity. Do not derive or synthesize legacy `RoadEdgeId` values for curves.
 
 ### 4.3 Fixed-point to world conversion
 
 - Keep source points and source parameters in integer form until the final presentation conversion.
-- 256 quanta represent one tile. A \`RoadPoint\` is expressed on the tile-coordinate centerline convention used by \`RoadPoint::from_tile\`.
-- Match \`MapResource::tile_center\` exactly: for a finite map, subtract half the map width/height before converting to world units; for an infinite map, use the world origin. Map domain Y to world negative Z, matching \`tile_to_ground_xz\`.
+- 256 quanta represent one tile. A `RoadPoint` is expressed on the tile-coordinate centerline convention used by `RoadPoint::from_tile`.
+- Match `MapResource::tile_center` exactly: for a finite map, subtract half the map width/height before converting to world units; for an infinite map, use the world origin. Map domain Y to world negative Z, matching `tile_to_ground_xz`.
 - Build chunk mesh vertices in chunk-local coordinates. Apply a chunk-root transform for the chunk's world origin instead of placing every vertex at large absolute world coordinates. Do not introduce a new global floating-origin system here.
-- Test finite and infinite maps, tile-center alignment, negative coordinates, and chunks on both sides of zero. Avoid converting huge absolute fixed-point values to \`f32\` before subtracting the chunk origin.
+- Test finite and infinite maps, tile-center alignment, negative coordinates, and chunks on both sides of zero. Avoid converting huge absolute fixed-point values to `f32` before subtracting the chunk origin.
 
 ### 4.4 Profile cross-section composition
 
-Use \`RoadProfile.cross_section\`, \`lanes\`, \`transit\`, \`bus_lanes\`, \`features\`, and \`surface\` as the source of truth. The built-in catalog has no separate per-profile render geometry table; do not add one.
+Use `RoadProfile.cross_section`, `lanes`, `transit`, `bus_lanes`, `features`, and `surface` as the source of truth. The built-in catalog has no separate per-profile render geometry table; do not add one.
 
 Define and document one deterministic cross-section convention:
-- Left/right side widths are relative to the road's authoritative forward direction (start to end, or \`profile_forward_from\` for a legacy edge).
+- Left/right side widths are relative to the road's authoritative forward direction (start to end, or `profile_forward_from` for a legacy edge).
 - Use one tangent and its consistent perpendicular normal along the centerline. All offsets, lane direction, asymmetric widths and side features must use the same convention at every sample.
 - Use this exact side-band order from the motor/transit carriageway outward on each side: shoulder, parking, bike lane, sidewalk, verge. A zero width omits that band. This is a presentation convention only; it does not change profile data or authoritative road width.
-- The two-way motor carriageway must respect \`LaneLayout.forward\` and \`LaneLayout.reverse\`; a one-way carriageway must use the correct forward side. \`median_mm\` is a central separator, not an extra outer shoulder.
-- \`bus_lanes\` allocates bus lanes within the motor-lane width; it does not add new cross-section width.
-- The current tram-only profile has two tram tracks and no motor lanes. Render the two rails within its catalogued tram width. Pedestrian paths use \`pedestrian_path_width_mm\`; pedestrian streets use their side facilities.
+- The two-way motor carriageway must respect `LaneLayout.forward` and `LaneLayout.reverse`; a one-way carriageway must use the correct forward side. `median_mm` is a central separator, not an extra outer shoulder.
+- `bus_lanes` allocates bus lanes within the motor-lane width; it does not add new cross-section width.
+- The current tram-only profile has two tram tracks and no motor lanes. Render the two rails within its catalogued tram width. Pedestrian paths use `pedestrian_path_width_mm`; pedestrian streets use their side facilities.
 - Keep the cross-section's total left-to-right width equal to `total_width_mm`. Do not silently discard median/side widths or double-count lane/transit widths. Tests must pin the resulting offsets for representative one-way, two-way, asymmetric, pedestrian and tram profiles.
-- Use \`RoadSurface\` for a deterministic material/palette choice. Provide legible initial distinction for dirt, gravel, asphalt and concrete.
+- Use `RoadSurface` for a deterministic material/palette choice. Provide legible initial distinction for dirt, gravel, asphalt and concrete.
 - Use simple, bounded render geometry for median/verge/sound-barrier metadata. A tree verge is a verge band, not an instruction to spawn one tree entity per tile. Sound barriers may use a simple low ribbon/wall representation; no decorative prop system is required.
 - Render lane separators, the two-way center separator where appropriate, bus-lane distinction, bike-lane distinction, and tram rails. Do not add turning arrows, crosswalk controls, traffic lights or per-intersection control logic.
 
@@ -112,14 +112,14 @@ Define and document one deterministic cross-section convention:
 
 ### 4.6 Chunk clipping and local rebuild
 
-- Road meshes must be split by \`ChunkCoord\`, not assigned to a chunk by their midpoint or first point.
+- Road meshes must be split by `ChunkCoord`, not assigned to a chunk by their midpoint or first point.
 - Clip generated triangles/ribbons to the chunk's world-plane bounds (or use an equivalent conservative clipping method with identical coverage). Geometry crossing a chunk boundary must appear in both relevant chunks with no seam gap, missing sliver or duplicate z-fighting.
 - Determine candidate chunks from road bounds expanded by the profile half-width. Include adjacent chunks for wide profiles. Use checked arithmetic and respect finite-map clipping.
 - Legacy graph edges join adjacent tile-center nodes. For each chunk, query `RoadGraph::node` in the chunk tile range plus a halo derived from the maximum built-in profile half-width (in tiles), collect connected edge IDs into a deterministic set, then resolve edges through `RoadGraph::edge`. This avoids scanning the whole legacy graph for every chunk and includes wide roads whose centerline sits just outside the chunk.
 - The curved network is currently bounded to 64 records and bounded flattened polylines. Scan this bounded set or maintain a small derived index; cull by expanded centerline bounds before building a chunk mesh.
 - Rebuild only resident dirty chunks. Unchanged resident chunks must retain their root/mesh state. Non-resident dirty chunks can remain marked dirty until next load, following the existing streaming lifecycle.
-- Keep existing dirty invalidation from \`RoadGraphChanged\`; ensure add and remove events cover both old and new curved footprints and all chunks touched by the rendered width. Add explicit regression coverage where a curve crosses a chunk boundary and is removed.
-- A full-world scan per dirty chunk is not acceptable. Use the current bounded sources effectively: local \`RoadGraph\` edge lookup or one graph-derived index, plus the bounded curved-segment set. Build any render index once per authoritative graph change, not once for every tile in every chunk.
+- Keep existing dirty invalidation from `RoadGraphChanged`; ensure add and remove events cover both old and new curved footprints and all chunks touched by the rendered width. Add explicit regression coverage where a curve crosses a chunk boundary and is removed.
+- A full-world scan per dirty chunk is not acceptable. Use the current bounded sources effectively: local `RoadGraph` edge lookup or one graph-derived index, plus the bounded curved-segment set. Build any render index once per authoritative graph change, not once for every tile in every chunk.
 - Reuse the existing resident-chunk budget, load budget, operation pins and unload rules. Road rendering must not bypass those limits.
 
 ### 4.7 Batching, caches and lifetime
@@ -135,11 +135,11 @@ Define and document one deterministic cross-section convention:
 ### 4.8 Preview behavior
 
 - Replace the existing road preview cuboid with a mesh generated by the same road builder used for committed roads.
-- Preserve the current input contract: mouse drag, legacy Local profile, axis-alignment validity, \`RoadGraph::plan_segment\` validation, and budget check remain unchanged. Do not enqueue commands or reserve IDs while previewing.
+- Preserve the current input contract: mouse drag, legacy Local profile, axis-alignment validity, `RoadGraph::plan_segment` validation, and budget check remain unchanged. Do not enqueue commands or reserve IDs while previewing.
 - Use valid/invalid material states while retaining the actual profile cross-section and lane markings.
 - Update one persistent preview mesh handle (or a bounded equivalent). Do not allocate a new mesh/material every frame.
 - Hide preview under the same existing conditions (wrong tool, remove mode, modal, missing start/end/cursor). Preserve current touch and keyboard behavior.
-- The builder must also accept curved \`RoadPolyline\` data and be covered by a CPU unit test. The UI does not gain a curved placement tool in P03-T02C; that belongs to P03-T02D.
+- The builder must also accept curved `RoadPolyline` data and be covered by a CPU unit test. The UI does not gain a curved placement tool in P03-T02C; that belongs to P03-T02D.
 
 ## 5. Implementation phases (three only)
 
@@ -158,12 +158,12 @@ Acceptance:
 - Golden/property tests cover representative profiles from every class and feature family, including one-way/asymmetric, Highway with median, pedestrian path/street, bus-only and tram-only.
 - Tests cover reversed segment direction and ensure asymmetric features/lane layout reverse correctly.
 - Curve tests cover straight, quadratic and cubic flattened polylines, tight bends, end caps and multi-way junction geometry.
-- No renderer types or Bevy entities are introduced into \`game-shared\` or \`simulation\`.
+- No renderer types or Bevy entities are introduced into `game-shared` or `simulation`.
 
 ### C2 — Chunk road rendering, batching and resource lifecycle
 
 Deliver:
-- Integrate \`RoadGraph\` and \`RoadGeometryNetwork\` into the existing \`MapPlugin\` chunk-render path.
+- Integrate `RoadGraph` and `RoadGeometryNetwork` into the existing `MapPlugin` chunk-render path.
 - Replace legacy per-tile road surface/marking cuboids with batched profile-aware road mesh geometry.
 - Render committed curves using their stored flattened centerlines and profile IDs.
 - Clip all road geometry to chunk bounds; support negative chunks and wide-profile spill across chunk boundaries.
@@ -236,18 +236,18 @@ Performance measurements are informational evidence, not a substitute for correc
 - Keep the milestone to the three phases C1/C2/C3. Do not split it into many micro-PRs or introduce extra features.
 - Preserve public API compatibility and all P03-T02A/B tests.
 - Do not change Cargo/Bevy versions or add a rendering framework/dependency without a concrete, justified need.
-- Keep renderer-specific code in \`apps/client\`; keep simulation headless and renderer-free.
+- Keep renderer-specific code in `apps/client`; keep simulation headless and renderer-free.
 - Do not add speculative placeholders, dead code, TODO-only modules, fake performance metrics or screenshots from a non-running build.
 - Prefer no comments in source unless they document a non-obvious invariant/API contract. Keep rationale and implementation details in this milestone document.
 - Avoid broad refactors of terrain, buildings or camera code. Refactor only the seams needed to integrate road rendering.
 - Keep commit history focused (at most three implementation commits aligned with C1/C2/C3, plus a narrowly justified fix commit if required).
-- Never force-push, amend unknown commits, merge the PR, or modify \`main\`. Do not overwrite unrelated work.
+- Never force-push, amend unknown commits, merge the PR, or modify `main`. Do not overwrite unrelated work.
 
 ## 9. CI and verification
 
 Run the same pinned repository commands used by CI, with the committed lockfile:
 
-\`\`\`bash
+```bash
 cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 cargo test --locked --workspace --all-targets --all-features
@@ -255,15 +255,15 @@ cargo check --locked --workspace --all-targets --all-features
 cargo +1.97.1 check --locked --workspace --all-targets --all-features
 cargo build --locked -p bekartos-client --target wasm32-unknown-unknown --release
 cargo audit --file Cargo.lock
-\`\`\`
+```
 
 Install/check native dependencies as required by the existing CI workflow. Confirm the exact CI job matrix on the target branch; do not claim a command passed unless it was run or its GitHub Actions job is green.
 
 ## 10. Completion and PR contract
 
 The implementation PR must:
-- target \`main\` after this spec branch has been merged;
-- use branch \`feat/p03-t02c-road-mesh-preview\`;
+- target `main` after this spec branch has been merged;
+- use branch `feat/p03-t02c-road-mesh-preview`;
 - reference this document and mark C1/C2/C3 complete individually;
 - list changed files and explain the renderer/data authority boundary;
 - report tests and CI jobs by their actual status;
