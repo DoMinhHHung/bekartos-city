@@ -115,6 +115,7 @@ impl BuildingRegistry {
         self.insert_new_with_policy(lot, state, RemovalPolicy::default(), map, roads)
     }
 
+    #[cfg(test)]
     pub fn insert_new_with_policy(
         &mut self,
         lot: LotId,
@@ -126,6 +127,31 @@ impl BuildingRegistry {
         let zone = lot
             .developable_zone(map, roads)
             .map_err(BuildingRegistryError::Lot)?;
+        self.insert_after_access_validation(lot, state, removal_policy, zone)
+    }
+
+    pub fn insert_new_with_geometry_policy(
+        &mut self,
+        lot: LotId,
+        state: BuildingState,
+        removal_policy: RemovalPolicy,
+        map: &MapResource,
+        roads: &RoadGraph,
+        geometry: &game_shared::RoadGeometryNetwork,
+    ) -> Result<BuildingId, BuildingRegistryError> {
+        let zone = lot
+            .developable_zone_with_geometry(map, roads, geometry)
+            .map_err(BuildingRegistryError::Lot)?;
+        self.insert_after_access_validation(lot, state, removal_policy, zone)
+    }
+
+    fn insert_after_access_validation(
+        &mut self,
+        lot: LotId,
+        state: BuildingState,
+        removal_policy: RemovalPolicy,
+        zone: ZoneKind,
+    ) -> Result<BuildingId, BuildingRegistryError> {
         state
             .validate()
             .map_err(BuildingRegistryError::InvalidState)?;

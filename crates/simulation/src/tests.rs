@@ -4,7 +4,8 @@ use bevy_ecs::prelude::{MessageReader, Resource};
 use bevy_time::{Fixed, Time, TimePlugin, TimeUpdateStrategy};
 use game_shared::{
     AppConfig, DEFAULT_CITY_BUDGET_MINOR_UNITS, DEFAULT_SIMULATION_TICK_HZ, MAX_SIMULATION_TICK_HZ,
-    MIN_SIMULATION_TICK_HZ, ROAD_COST_PER_TILE_MINOR_UNITS, RoadProfileId,
+    MIN_SIMULATION_TICK_HZ, ROAD_COST_PER_TILE_MINOR_UNITS, RoadCurve,
+    RoadCurveSegmentRemovalRequested, RoadCurveSegmentRequested, RoadPoint, RoadProfileId,
     RoadProfileSegmentRequested, RoadType, TileCoord, TimeResource, ZoneKind, profile_ids,
 };
 use std::time::Duration;
@@ -1712,5 +1713,208 @@ fn remove_kind_on_road_emits_road_graph_changed_and_works_across_negative_chunks
             .road_graph_changed
             > before_graph_msgs,
         "BuildKind::Remove on a road tile must emit RoadGraphChanged"
+    );
+}
+
+fn test_quadratic_road_curve() -> RoadCurve {
+    RoadCurve::quadratic(
+        RoadPoint::from_tile(TileCoord { x: 2, y: 4 }),
+        RoadPoint::from_tile(TileCoord { x: 5, y: 7 }),
+        RoadPoint::from_tile(TileCoord { x: 8, y: 4 }),
+    )
+    .expect("valid test curve")
+}
+
+#[test]
+fn curved_road_command_commits_geometry_and_budget_on_fixed_tick() {
+    let mut app = schedule_test_app(10.0, 100);
+    let curve = test_quadratic_road_curve();
+    assert!(
+        app.world_mut()
+            .resource_mut::<CommandQueue>()
+            .enqueue_road_curve_segment(RoadCurveSegmentRequested {
+                curve,
+                profile_id: profile_ids::SMALL_TWO_LANE_TWO_WAY,
+            })
+    );
+
+    app.update();
+
+    let geometry = app.world().resource::<RoadGeometryNetwork>();
+    assert_eq!(geometry.segment_count(), 1);
+    assert!(geometry.topology().is_some());
+    assert!(geometry.occupied_tiles().next().is_some());
+    assert!(geometry.frontage_tiles().next().is_some());
+    assert_eq!(app.world().resource::<RoadGraph>().segment_count(), 0);
+    assert!(app.world().resource::<CommandQueue>().is_empty());
+    assert!(
+        app.world().resource::<CityBudget>().available_minor_units
+            < DEFAULT_CITY_BUDGET_MINOR_UNITS
+    );
+    let counts = app.world().resource::<OutputMessageCounts>();
+    assert_eq!(counts.build_outcome, 1);
+    assert!(counts.last_accepted_cost.unwrap_or_default() > 0);
+    assert!(counts.road_graph_changed > 0);
+}
+
+#[test]
+fn incompatible_curve_junction_is_rejected_without_mutating_any_state() {
+    let mut app = schedule_test_app(10.0, 100);
+    assert!(
+        app.world_mut()
+            .resource_mut::<CommandQueue>()
+            .enqueue_road_profile_segment(RoadProfileSegmentRequested {
+                start: TileCoord { x: 2, y: 6 },
+                end: TileCoord { x: 8, y: 6 },
+                profile_id: profile_ids::SMALL_TWO_LANE_TWO_WAY,
+            })
+    );
+    app.update();
+
+    let budget_before = app.world().resource::<CityBudget>().available_minor_units;
+    let road_segments_before = app.world().resource::<RoadGraph>().segment_count();
+    assert_eq!(road_segments_before, 1);
+
+    let crossing = RoadCurve::line(
+        RoadPoint::from_tile(TileCoord { x: 5, y: 2 }),
+        RoadPoint::from_tile(TileCoord { x: 5, y: 10 }),
+    )
+    .expect("valid crossing line");
+    assert!(
+        app.world_mut()
+            .resource_mut::<CommandQueue>()
+            .enqueue_road_curve_segment(RoadCurveSegmentRequested {
+                curve: crossing,
+                profile_id: profile_ids::HIGHWAY_TWO_LANE,
+            })
+    );
+    app.update();
+
+    assert_eq!(
+        app.world().resource::<RoadGraph>().segment_count(),
+        road_segments_before
+    );
+    assert_eq!(
+        app.world()
+            .resource::<RoadGeometryNetwork>()
+            .segment_count(),
+        0
+    );
+    assert_eq!(
+        app.world().resource::<CityBudget>().available_minor_units,
+        budget_before
+    );
+    assert!(matches!(
+        app.world().resource::<OutputMessageCounts>().last_rejection,
+        Some(BuildRejectionReason::RoadGeometry(_))
+    ));
+}
+
+#[test]
+fn curved_road_footprint_blocks_tile_clear_and_removes_by_logical_id() {
+    let mut app = schedule_test_app(10.0, 100);
+    let curve = test_quadratic_road_curve();
+    app.world_mut()
+        .resource_mut::<CommandQueue>()
+        .enqueue_road_curve_segment(RoadCurveSegmentRequested {
+            curve,
+            profile_id: profile_ids::SMALL_TWO_LANE_TWO_WAY,
+        });
+    app.update();
+
+    let occupied = app
+        .world()
+        .resource::<RoadGeometryNetwork>()
+        .occupied_tiles()
+        .map(|(position, _)| *position)
+        .next()
+        .expect("curve must have an occupied tile");
+    let segment_id = app
+        .world()
+        .resource::<RoadGeometryNetwork>()
+        .segments()
+        .next()
+        .expect("curve segment")
+        .id();
+
+    app.world_mut()
+        .resource_mut::<CommandQueue>()
+        .enqueue_build(BuildRequested {
+            position: occupied,
+            kind: BuildKind::Clear,
+        });
+    app.update();
+    assert_eq!(
+        app.world()
+            .resource::<RoadGeometryNetwork>()
+            .segment_count(),
+        1
+    );
+    assert!(matches!(
+        app.world().resource::<OutputMessageCounts>().last_rejection,
+        Some(BuildRejectionReason::CurvedRoadRequiresSegmentRemoval)
+    ));
+
+    app.world_mut()
+        .resource_mut::<CommandQueue>()
+        .enqueue_road_curve_removal(RoadCurveSegmentRemovalRequested { segment_id });
+    app.update();
+    assert_eq!(
+        app.world()
+            .resource::<RoadGeometryNetwork>()
+            .segment_count(),
+        0
+    );
+    assert!(app.world().resource::<CommandQueue>().is_empty());
+}
+
+#[test]
+fn zoning_and_building_creation_can_use_curved_road_frontage() {
+    let mut app = schedule_test_app(10.0, 100);
+    app.world_mut()
+        .resource_mut::<CommandQueue>()
+        .enqueue_road_curve_segment(RoadCurveSegmentRequested {
+            curve: test_quadratic_road_curve(),
+            profile_id: profile_ids::SMALL_TWO_LANE_TWO_WAY,
+        });
+    app.update();
+
+    let frontage_tile = {
+        let geometry = app.world().resource::<RoadGeometryNetwork>();
+        let map = app.world().resource::<MapResource>();
+        geometry
+            .frontage_tiles()
+            .find_map(|(position, contacts)| {
+                (map.is_in_bounds(*position)
+                    && contacts
+                        .iter()
+                        .any(|contact| contact.allows(ZoneKind::Residential)))
+                .then_some(*position)
+            })
+            .expect("curve should provide in-bounds residential frontage")
+    };
+    {
+        let mut map = app.world_mut().resource_mut::<MapResource>();
+        let mut tile = map.get_mut(frontage_tile).expect("frontage tile");
+        tile.zone = ZoneKind::Residential;
+    }
+
+    let lot = game_shared::LotId::from_tile(frontage_tile);
+    app.world_mut()
+        .resource_mut::<CommandQueue>()
+        .enqueue_create_building(game_shared::CreateBuildingRequested { lot });
+    app.update();
+
+    assert!(
+        app.world()
+            .resource::<BuildingSnapshot>()
+            .records
+            .values()
+            .any(|record| record.lot == lot),
+        "building registry snapshot should contain the developed lot"
+    );
+    assert_eq!(
+        app.world().resource::<OutputMessageCounts>().last_rejection,
+        None
     );
 }

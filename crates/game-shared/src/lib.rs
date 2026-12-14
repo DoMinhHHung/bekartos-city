@@ -9,12 +9,20 @@ use serde::{Deserialize, Serialize};
 
 pub mod buildings;
 pub mod lots;
+pub mod road_footprint;
+pub mod road_geometry;
+pub mod road_network;
 pub mod road_profiles;
+pub mod road_topology;
 pub mod roads;
 
 pub use buildings::*;
 pub use lots::*;
+pub use road_footprint::*;
+pub use road_geometry::*;
+pub use road_network::*;
 pub use road_profiles::*;
+pub use road_topology::*;
 pub use roads::*;
 
 pub const DEFAULT_MAP_WIDTH_TILES: usize = 64;
@@ -512,6 +520,52 @@ impl MapResource {
         let (chunk, lx, ly) = self.chunk_and_local_of(position)?;
         self.ensure_chunk(chunk)?;
         self.chunks.get_mut(&chunk)?.get_local_mut_modified(lx, ly)
+    }
+
+    /// Creates an isolated map view containing only chunks touched by the supplied tiles.
+    ///
+    /// Simulation transactions use this to preserve rollback without cloning the full world.
+    pub fn stage_chunks_for_positions(
+        &self,
+        positions: impl IntoIterator<Item = TileCoord>,
+    ) -> Self {
+        let mut chunks = BTreeMap::new();
+        for position in positions {
+            let Some((coord, _, _)) = self.chunk_and_local_of(position) else {
+                continue;
+            };
+            if let Some(chunk) = self.chunks.get(&coord) {
+                chunks.entry(coord).or_insert_with(|| chunk.clone());
+            }
+        }
+        Self {
+            width_tiles: self.width_tiles,
+            height_tiles: self.height_tiles,
+            tile_size_meters: self.tile_size_meters,
+            chunk_size_tiles: self.chunk_size_tiles,
+            world_seed: self.world_seed,
+            terrain_amplitude_meters: self.terrain_amplitude_meters,
+            bounds: self.bounds,
+            chunks,
+        }
+    }
+
+    /// Commits only the staged chunks, leaving all unrelated resident chunks untouched.
+    ///
+    /// Returns false when the stage was created from a different map configuration.
+    pub fn commit_staged_chunks(&mut self, staged: Self) -> bool {
+        if self.width_tiles != staged.width_tiles
+            || self.height_tiles != staged.height_tiles
+            || self.tile_size_meters.to_bits() != staged.tile_size_meters.to_bits()
+            || self.chunk_size_tiles != staged.chunk_size_tiles
+            || self.world_seed != staged.world_seed
+            || self.terrain_amplitude_meters.to_bits() != staged.terrain_amplitude_meters.to_bits()
+            || self.bounds != staged.bounds
+        {
+            return false;
+        }
+        self.chunks.extend(staged.chunks);
+        true
     }
 
     pub fn iter_resident_tiles(&self) -> impl Iterator<Item = (TileCoord, &TileData)> {
@@ -1135,6 +1189,29 @@ mod modified_chunk_lifecycle_tests {
             .expect("edited tile remains in the retained chunk");
         assert_eq!(restored.zone, ZoneKind::Residential);
         assert_eq!(restored.density, ZoneDensity::High);
+    }
+
+    #[test]
+    fn staged_chunk_transaction_clones_and_commits_only_touched_chunks() {
+        let mut map = MapResource::from_config(&AppConfig::default());
+        let touched = TileCoord { x: -17, y: 5 };
+        let untouched = TileCoord { x: 80, y: 80 };
+        let untouched_chunk = map.chunk_of(untouched).unwrap();
+        map.ensure_chunk(map.chunk_of(touched).unwrap());
+        map.ensure_chunk(untouched_chunk);
+        let untouched_before = map.chunks.get(&untouched_chunk).unwrap().clone();
+
+        let mut staged = map.stage_chunks_for_positions([touched]);
+        assert_eq!(staged.chunks.len(), 1);
+        {
+            let mut tile = staged.get_mut(touched).unwrap();
+            tile.zone = ZoneKind::Residential;
+        }
+        assert_eq!(map.tile(touched).unwrap().zone, ZoneKind::None);
+        assert!(map.commit_staged_chunks(staged));
+
+        assert_eq!(map.tile(touched).unwrap().zone, ZoneKind::Residential);
+        assert_eq!(map.chunks.get(&untouched_chunk), Some(&untouched_before));
     }
 
     #[test]

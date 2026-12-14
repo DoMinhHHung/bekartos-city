@@ -9,5 +9,8 @@ bevy_ecs.workspace = true
 bevy_math.workspace = true
 serde.workspace = true
 
+[dev-dependencies]
+serde_json = "1.0"
+
 [lints]
 workspace = true
