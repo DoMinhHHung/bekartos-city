@@ -624,7 +624,13 @@ mod tests {
         .unwrap();
         let mut network = RoadGeometryNetwork::default();
         let add = network
-            .prepare_add(&map, &roads, id, curve.clone(), profile_ids::SMALL_TWO_LANE_TWO_WAY)
+            .prepare_add(
+                &map,
+                &roads,
+                id,
+                curve.clone(),
+                profile_ids::SMALL_TWO_LANE_TWO_WAY,
+            )
             .unwrap();
         network.commit_add(&map, &roads, add).unwrap();
         let remove = network.prepare_remove(&roads, id).unwrap();
@@ -704,13 +710,7 @@ mod tests {
         .unwrap();
         let mut network = RoadGeometryNetwork::default();
         let add = network
-            .prepare_add(
-                &map,
-                &roads,
-                id,
-                curve,
-                profile_ids::SMALL_TWO_LANE_TWO_WAY,
-            )
+            .prepare_add(&map, &roads, id, curve, profile_ids::SMALL_TWO_LANE_TWO_WAY)
             .unwrap();
         network.commit_add(&map, &roads, add).unwrap();
 
