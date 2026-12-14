@@ -631,8 +631,10 @@ mod tests {
         network.commit_remove(&roads, remove).unwrap();
 
         assert_eq!(
-            network.prepare_add(&map, &roads, id, curve, profile_ids::SMALL_TWO_LANE_TWO_WAY),
-            Err(RoadGeometryNetworkError::InvalidSegmentReservation)
+            network
+                .prepare_add(&map, &roads, id, curve, profile_ids::SMALL_TWO_LANE_TWO_WAY)
+                .unwrap_err(),
+            RoadGeometryNetworkError::InvalidSegmentReservation
         );
     }
 
