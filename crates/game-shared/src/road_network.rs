@@ -658,7 +658,10 @@ mod tests {
             curve,
             profile_ids::SMALL_TWO_LANE_TWO_WAY,
         );
-        assert_eq!(result, Err(RoadGeometryNetworkError::WorkLimitExceeded));
+        assert_eq!(
+            result.unwrap_err(),
+            RoadGeometryNetworkError::WorkLimitExceeded
+        );
     }
 
     #[test]
