@@ -1193,6 +1193,29 @@ mod modified_chunk_lifecycle_tests {
     }
 
     #[test]
+    fn staged_chunk_transaction_clones_and_commits_only_touched_chunks() {
+        let mut map = MapResource::from_config(&AppConfig::default());
+        let touched = TileCoord { x: -17, y: 5 };
+        let untouched = TileCoord { x: 80, y: 80 };
+        let untouched_chunk = map.chunk_of(untouched).unwrap();
+        map.ensure_chunk(map.chunk_of(touched).unwrap());
+        map.ensure_chunk(untouched_chunk);
+        let untouched_before = map.chunks.get(&untouched_chunk).unwrap().clone();
+
+        let mut staged = map.stage_chunks_for_positions([touched]);
+        assert_eq!(staged.chunks.len(), 1);
+        {
+            let mut tile = staged.get_mut(touched).unwrap();
+            tile.zone = ZoneKind::Residential;
+        }
+        assert_eq!(map.tile(touched).unwrap().zone, ZoneKind::None);
+        assert!(map.commit_staged_chunks(staged));
+
+        assert_eq!(map.tile(touched).unwrap().zone, ZoneKind::Residential);
+        assert_eq!(map.chunks.get(&untouched_chunk), Some(&untouched_before));
+    }
+
+    #[test]
     fn merely_borrowing_a_tile_does_not_mark_its_chunk_modified() {
         let mut map = MapResource::from_config(&AppConfig::default());
         let tile = TileCoord { x: -17, y: 5 };
