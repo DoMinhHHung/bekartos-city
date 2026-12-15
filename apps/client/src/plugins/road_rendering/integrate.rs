@@ -556,11 +556,12 @@ fn append_endpoint_junctions(
     coords: MapCoordContext,
     rect: ChunkClipRect,
 ) -> usize {
-    if let Some(topology) = curves.topology() {
-        append_topology_junctions(buckets, topology, coords, rect)
-    } else {
-        append_legacy_endpoint_junctions(buckets, roads, legacy_edges, coords, rect)
+    if !curves.is_empty() {
+        if let Some(topology) = curves.topology() {
+            return append_topology_junctions(buckets, topology, coords, rect);
+        }
     }
+    append_legacy_endpoint_junctions(buckets, roads, legacy_edges, coords, rect)
 }
 
 fn append_topology_junctions(
