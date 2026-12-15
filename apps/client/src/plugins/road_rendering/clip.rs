@@ -59,9 +59,14 @@ pub fn clip_mesh_to_rect_with_limits(
         bounds[2] = bounds[2].min(position[2]);
         bounds[3] = bounds[3].max(position[2]);
     }
-    for &index in &mesh.indices {
-        if usize::try_from(index).map_or(true, |index| index >= mesh.positions.len()) {
+    for tri in mesh.indices.as_chunks::<3>().0 {
+        if tri[0] == tri[1] || tri[1] == tri[2] || tri[0] == tri[2] {
             return Err(RoadMeshError::DegenerateTriangle);
+        }
+        for &index in tri {
+            if usize::try_from(index).map_or(true, |index| index >= mesh.positions.len()) {
+                return Err(RoadMeshError::DegenerateTriangle);
+            }
         }
     }
 
