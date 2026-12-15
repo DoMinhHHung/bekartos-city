@@ -598,7 +598,7 @@ fn collect_legacy_chains(
             };
             let Some(node) = roads.node(RoadNodeId(end)) else { break };
             if node.degree() != 2 { break; }
-            let next = node.connected_edges().iter().copied().find(|id| remaining.contains(id));
+            let next = node.connected_edges().copied().find(|id| remaining.contains(id));
             let Some(next) = next else { break };
             let Some(next_edge) = roads.edge(next) else {
                 remaining.remove(&next);
@@ -620,7 +620,7 @@ fn collect_legacy_chains(
             };
             let Some(node) = roads.node(RoadNodeId(start)) else { break };
             if node.degree() != 2 { break; }
-            let next = node.connected_edges().iter().copied().find(|id| remaining.contains(id));
+            let next = node.connected_edges().copied().find(|id| remaining.contains(id));
             let Some(next) = next else { break };
             let Some(next_edge) = roads.edge(next) else {
                 remaining.remove(&next);
@@ -1293,8 +1293,18 @@ mod tests {
         let edges = collect_legacy_edges_for_chunk(&map, &roads, chunk);
         let (coords, rect) = map_coord_context(&map, chunk).unwrap();
         let mut buckets = BTreeMap::new();
-        let failures =
-            append_endpoint_junctions(&mut buckets, &roads, &curves, &edges, coords, rect);
+        let mut road_index = RoadRenderIndex::default();
+        road_index.rebuild_if_stale(&map, &curves);
+        let failures = append_endpoint_junctions(
+            &mut buckets,
+            &roads,
+            &curves,
+            &edges,
+            coords,
+            rect,
+            chunk,
+            &road_index,
+        );
 
         assert_eq!(failures, 0);
         let patch = buckets
@@ -1338,8 +1348,18 @@ mod tests {
         let edges = collect_legacy_edges_for_chunk(&map, &roads, chunk);
         let (coords, rect) = map_coord_context(&map, chunk).unwrap();
         let mut buckets = BTreeMap::new();
-        let failures =
-            append_endpoint_junctions(&mut buckets, &roads, &curves, &edges, coords, rect);
+        let mut road_index = RoadRenderIndex::default();
+        road_index.rebuild_if_stale(&map, &curves);
+        let failures = append_endpoint_junctions(
+            &mut buckets,
+            &roads,
+            &curves,
+            &edges,
+            coords,
+            rect,
+            chunk,
+            &road_index,
+        );
 
         assert_eq!(failures, 0);
         let patch = buckets
