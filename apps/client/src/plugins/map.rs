@@ -1,5 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
+type RoadMeshVisualFilter = Or<(With<RoadSurfaceVisual>, With<RoadMarkingVisual>)>;
+type RoadMeshVisualQuery<'w, 's> = Query<'w, 's, (), RoadMeshVisualFilter>;
+
 use bevy::{prelude::*, window::PrimaryWindow};
 use game_shared::{
     BuildingId, ChunkCoord, MapResource, RoadGeometryNetwork, RoadGraph, RoadGraphChanged,
@@ -251,7 +254,7 @@ fn stream_chunks(
     mut road_assets: ResMut<RoadMeshAssetCache>,
     mut base_assets: ResMut<ChunkBaseAssetCache>,
     render_meshes: Query<(), With<Mesh3d>>,
-    road_meshes: Query<(), Or<(With<RoadSurfaceVisual>, With<RoadMarkingVisual>)>>,
+    road_meshes: RoadMeshVisualQuery,
 ) {
     metrics.road_mesh_source_failures_this_frame = 0;
     metrics.road_mesh_budget_failures_this_frame = 0;
@@ -640,6 +643,7 @@ mod visible_chunk_tests {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn spawn_chunk_visual(
     commands: &mut Commands,
     map: &mut MapResource,

@@ -43,7 +43,7 @@ pub fn clip_mesh_to_rect_with_limits(
         || !rect.max_z.is_finite()
         || rect.min_x >= rect.max_x
         || rect.min_z >= rect.max_z
-        || mesh.indices.len() % 3 != 0
+        || !mesh.indices.len().is_multiple_of(3)
         || mesh.positions.len() != mesh.normals.len()
         || mesh.positions.len() != mesh.uvs.len()
         || limits.max_vertices == 0
@@ -59,7 +59,7 @@ pub fn clip_mesh_to_rect_with_limits(
     out.uvs.reserve(mesh.uvs.len().min(limits.max_vertices));
     out.indices.reserve(mesh.indices.len().min(limits.max_indices));
 
-    for tri in mesh.indices.chunks_exact(3) {
+    for tri in mesh.indices.as_chunks::<3>().0 {
         let mut polygon: Vec<Vertex> = Vec::with_capacity(8);
         for &raw_index in tri {
             let index = usize::try_from(raw_index).map_err(|_| RoadMeshError::DegenerateTriangle)?;
@@ -298,10 +298,10 @@ mod tests {
             assert!(p[0] >= rect.min_x - 1e-4 && p[0] <= rect.max_x + 1e-4);
             assert!(p[2] >= rect.min_z - 1e-4 && p[2] <= rect.max_z + 1e-4);
         }
-        for tri in clipped.indices.chunks_exact(3) {
-            let a = clipped.positions[tri[0] as usize];
-            let b = clipped.positions[tri[1] as usize];
-            let c = clipped.positions[tri[2] as usize];
+        for &[a_index, b_index, c_index] in clipped.indices.as_chunks::<3>().0 {
+            let a = clipped.positions[a_index as usize];
+            let b = clipped.positions[b_index as usize];
+            let c = clipped.positions[c_index as usize];
             let cross = (b[0] - a[0]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[0] - a[0]);
             assert!(cross.abs() > 1e-12);
         }

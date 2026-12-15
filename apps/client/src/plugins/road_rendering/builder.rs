@@ -732,12 +732,11 @@ fn validate_mesh(mesh: &CpuRoadMesh) -> Result<(), RoadMeshError> {
         }
     }
 
-    if mesh.indices.len() % 3 != 0 {
+    if !mesh.indices.len().is_multiple_of(3) {
         return Err(RoadMeshError::DegenerateTriangle);
     }
     let vcount = u32::try_from(mesh.positions.len()).map_err(|_| RoadMeshError::BudgetExceeded)?;
-    for tri in mesh.indices.chunks_exact(3) {
-        let (a, b, c) = (tri[0], tri[1], tri[2]);
+    for &[a, b, c] in mesh.indices.as_chunks::<3>().0 {
         if a >= vcount || b >= vcount || c >= vcount || a == b || b == c || a == c {
             return Err(RoadMeshError::DegenerateTriangle);
         }

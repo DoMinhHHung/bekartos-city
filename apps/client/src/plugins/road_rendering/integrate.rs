@@ -212,8 +212,8 @@ fn map_coord_context(
     if !tile_size.is_finite() || tile_size <= 0.0 {
         return None;
     }
-    let origin_qx = (minimum.x as i64).checked_mul(ROAD_GEOMETRY_QUANTA_PER_TILE as i64)?;
-    let origin_qy = (minimum.y as i64).checked_mul(ROAD_GEOMETRY_QUANTA_PER_TILE as i64)?;
+    let origin_qx = i64::from(minimum.x).checked_mul(ROAD_GEOMETRY_QUANTA_PER_TILE)?;
+    let origin_qy = i64::from(minimum.y).checked_mul(ROAD_GEOMETRY_QUANTA_PER_TILE)?;
 
     let coords = MapCoordContext::infinite(tile_size)
         .with_chunk_origin_quanta(origin_qx, origin_qy);
@@ -556,10 +556,10 @@ fn append_endpoint_junctions(
     coords: MapCoordContext,
     rect: ChunkClipRect,
 ) -> usize {
-    if !curves.is_empty() {
-        if let Some(topology) = curves.topology() {
-            return append_topology_junctions(buckets, topology, coords, rect);
-        }
+    if !curves.is_empty()
+        && let Some(topology) = curves.topology()
+    {
+        return append_topology_junctions(buckets, topology, coords, rect);
     }
     append_legacy_endpoint_junctions(buckets, roads, legacy_edges, coords, rect)
 }
@@ -826,12 +826,11 @@ mod tests {
         let chunk = ChunkCoord { x: 0, y: 0 };
         let retained_chunk = ChunkCoord { x: 1, y: 0 };
         let mut previous_handles = Vec::new();
-        let mut retained_id = None;
 
-        {
+        let retained_id = {
             let mut meshes = app.world_mut().resource_mut::<Assets<Mesh>>();
             let retained = meshes.add(cpu_mesh_to_bevy(&CpuRoadMesh::new(RoadSurface::Asphalt)));
-            retained_id = Some(retained.id());
+            let retained_id = retained.id();
             cache.record(retained_chunk, &retained, 3, 3);
 
             for _ in 0..16 {
@@ -857,7 +856,8 @@ mod tests {
                 .iter()
                 .all(|handle| meshes.get(handle.id()).is_none()));
             assert!(meshes.get(retained.id()).is_some());
-        }
+            retained_id
+        };
 
         assert_eq!(retained_id, cache.by_chunk.get(&retained_chunk).and_then(|entry| entry.ids.first().copied()));
         assert_eq!(cache.total_handles(), 1);

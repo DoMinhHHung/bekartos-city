@@ -72,7 +72,7 @@ pub fn build_road_preview_polyline(
 
     Ok(RoadPreviewGeometry {
         layers,
-        origin: Vec3::new(center.x, 0.0, center.y),
+        origin: Vec3::new(center.x, 0.0, -center.y),
     })
 }
 
@@ -90,7 +90,7 @@ mod tests {
         let center = map.tile_center(start).unwrap();
 
         assert!((preview.origin.x - center.x).abs() < 1e-5);
-        assert!((preview.origin.z - center.y).abs() < 1e-5);
+        assert!((preview.origin.z + center.y).abs() < 1e-5);
         assert!(!preview.layers.surface.indices.is_empty());
         assert!(!preview.layers.lane_markings.indices.is_empty());
         assert!(preview
@@ -107,6 +107,25 @@ mod tests {
             .map(|point| point[0])
             .fold(f32::NEG_INFINITY, f32::max);
         assert!(max_x > map.tile_size_meters * 1.5);
+    }
+
+    #[test]
+    fn preview_root_matches_camera_ground_coordinates_for_positive_and_negative_map_y() {
+        let map = MapResource::new(64, 32, 16.0);
+        for anchor in [
+            TileCoord { x: 8, y: 4 },
+            TileCoord { x: 8, y: 24 },
+        ] {
+            let preview = build_local_road_preview(
+                &map,
+                anchor,
+                TileCoord { x: 10, y: anchor.y },
+            )
+            .unwrap();
+            let center = map.tile_center(anchor).unwrap();
+            assert!((preview.origin.x - center.x).abs() < 1e-5);
+            assert!((preview.origin.z + center.y).abs() < 1e-5);
+        }
     }
 
     #[test]

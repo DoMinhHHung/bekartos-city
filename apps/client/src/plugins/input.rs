@@ -1023,10 +1023,10 @@ fn update_road_preview(
         let Ok((layer, mesh_handle, material_handle)) = preview_layers.get(child) else {
             continue;
         };
-        if let Some(cpu_mesh) = layer_meshes[layer.index()].take() {
-            if let Some(mut mesh) = meshes.get_mut(&mesh_handle.0) {
-                replace_bevy_mesh(&mut mesh, cpu_mesh);
-            }
+        if let Some(cpu_mesh) = layer_meshes[layer.index()].take()
+            && let Some(mut mesh) = meshes.get_mut(&mesh_handle.0)
+        {
+            replace_bevy_mesh(&mut mesh, cpu_mesh);
         }
         if let Some(mut material) = materials.get_mut(&material_handle.0) {
             material.base_color = layer.color(valid);
