@@ -701,9 +701,9 @@ mod tests {
     #[test]
     fn committed_curve_renders_across_chunks_and_removal_clears_every_chunk() {
         let map = MapResource::new(64, 32, 16.0);
-        let roads = RoadGraph::default();
+        let mut roads = RoadGraph::default();
         let mut geometry = RoadGeometryNetwork::default();
-        let segment_id = roads.clone().reserve_segment_id().unwrap();
+        let segment_id = roads.reserve_segment_id().unwrap();
         let curve = RoadCurve::quadratic(
             RoadPoint::from_tile(TileCoord { x: 8, y: 8 }),
             RoadPoint::from_tile(TileCoord { x: 24, y: 20 }),
