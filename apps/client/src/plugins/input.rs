@@ -925,7 +925,6 @@ fn send_touch_build_requests(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn road_preview_is_valid(
     roads: &RoadGraph,
     map: &MapResource,
@@ -942,6 +941,7 @@ fn road_preview_is_valid(
         .is_ok_and(|plan| plan.cost_minor_units() <= budget.available_minor_units)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn update_road_preview(
     window: Single<&Window, With<PrimaryWindow>>,
     camera: Single<&Camera, With<CityCamera>>,
@@ -1020,7 +1020,7 @@ fn update_road_preview(
     ];
 
     for child in children.iter() {
-        let Ok((layer, mesh_handle, material_handle)) = preview_layers.get(child) else {
+        let Ok((layer, mesh_handle, material_handle)) = preview_layers.get(*child) else {
             continue;
         };
         if let Some(cpu_mesh) = layer_meshes[layer.index()].take() {

@@ -6,8 +6,9 @@ use game_shared::{
     TileChanged, TileCoord, TileData, ZoneDensity, ZoneKind,
 };
 use super::road_rendering::{
-    build_chunk_road_buckets, cpu_mesh_to_bevy, road_halo_tiles, road_root_world_translation,
-    RoadMaterialPalette, RoadMeshAssetCache,
+    build_chunk_road_buckets_with_diagnostics, cpu_mesh_to_bevy, road_halo_tiles,
+    road_root_world_translation, RoadChunkBuildDiagnostics, RoadMaterialPalette,
+    RoadMeshAssetCache,
 };
 use simulation::SimulationStartupSet;
 
@@ -85,6 +86,9 @@ pub struct ChunkStreamingMetrics {
     pub estimated_tile_payload_bytes: usize,
     pub road_mesh_entities: usize,
     pub road_mesh_assets: usize,
+    pub road_mesh_source_failures_this_frame: usize,
+    pub road_mesh_budget_failures_this_frame: usize,
+    pub road_mesh_junction_failures_this_frame: usize,
     pub road_vertices: usize,
     pub road_indices: usize,
     pub road_chunks_with_geometry: usize,
@@ -249,6 +253,10 @@ fn stream_chunks(
     render_meshes: Query<(), With<Mesh3d>>,
     road_meshes: Query<(), Or<(With<RoadSurfaceVisual>, With<RoadMarkingVisual>)>>,
 ) {
+    metrics.road_mesh_source_failures_this_frame = 0;
+    metrics.road_mesh_budget_failures_this_frame = 0;
+    metrics.road_mesh_junction_failures_this_frame = 0;
+
     let (camera_ref, camera_transform) = *camera;
     let camera_global = GlobalTransform::from(*camera_transform);
     let visible = calculate_visible_chunks(
@@ -305,7 +313,7 @@ fn stream_chunks(
         .collect();
     let mut dirty_rebuilds_this_frame = 0;
     for chunk in dirty_resident {
-        if let Some(entity) = spawn_chunk_visual(
+        if let Some((entity, diagnostics)) = spawn_chunk_visual(
             &mut commands,
             &mut map,
             &roads,
@@ -321,6 +329,15 @@ fn stream_chunks(
                 commands.entity(previous).despawn();
             }
             cache.dirty.remove(&chunk);
+            metrics.road_mesh_source_failures_this_frame = metrics
+                .road_mesh_source_failures_this_frame
+                .saturating_add(diagnostics.source_failures);
+            metrics.road_mesh_budget_failures_this_frame = metrics
+                .road_mesh_budget_failures_this_frame
+                .saturating_add(diagnostics.budget_failures);
+            metrics.road_mesh_junction_failures_this_frame = metrics
+                .road_mesh_junction_failures_this_frame
+                .saturating_add(diagnostics.junction_failures);
             residency_changed = true;
             dirty_rebuilds_this_frame += 1;
         }
@@ -335,7 +352,7 @@ fn stream_chunks(
         if cache.resident.contains_key(&chunk) || !visible_set.contains(&chunk) {
             continue;
         }
-        if let Some(entity) = spawn_chunk_visual(
+        if let Some((entity, diagnostics)) = spawn_chunk_visual(
             &mut commands,
             &mut map,
             &roads,
@@ -349,6 +366,15 @@ fn stream_chunks(
         ) {
             cache.resident.insert(chunk, entity);
             cache.dirty.remove(&chunk);
+            metrics.road_mesh_source_failures_this_frame = metrics
+                .road_mesh_source_failures_this_frame
+                .saturating_add(diagnostics.source_failures);
+            metrics.road_mesh_budget_failures_this_frame = metrics
+                .road_mesh_budget_failures_this_frame
+                .saturating_add(diagnostics.budget_failures);
+            metrics.road_mesh_junction_failures_this_frame = metrics
+                .road_mesh_junction_failures_this_frame
+                .saturating_add(diagnostics.junction_failures);
             loaded += 1;
             residency_changed = true;
         }
@@ -625,8 +651,9 @@ fn spawn_chunk_visual(
     road_assets: &mut RoadMeshAssetCache,
     base_assets: &mut ChunkBaseAssetCache,
     chunk: ChunkCoord,
-) -> Option<Entity> {
+) -> Option<(Entity, RoadChunkBuildDiagnostics)> {
     map.ensure_chunk(chunk)?;
+    let mut road_diagnostics = RoadChunkBuildDiagnostics::default();
     let (minimum, maximum) = map.chunk_bounds(chunk)?;
 
     let tile_size = map.tile_size_meters;
@@ -675,7 +702,10 @@ fn spawn_chunk_visual(
 
             if let Some(road_origin) = road_root_world_translation(map, chunk) {
                 road_assets.release_chunk(meshes, chunk);
-                let buckets = build_chunk_road_buckets(map, roads, curves, chunk);
+                let road_build =
+                    build_chunk_road_buckets_with_diagnostics(map, roads, curves, chunk);
+                road_diagnostics = road_build.diagnostics;
+                let buckets = road_build.buckets;
                 parent
                     .spawn((
                         Transform::from_translation(road_origin),
@@ -714,7 +744,7 @@ fn spawn_chunk_visual(
         })
         .id();
 
-    Some(root)
+    Some((root, road_diagnostics))
 }
 
 fn cached_material(

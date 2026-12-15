@@ -345,51 +345,109 @@ fn mesh_empty(mesh: &CpuRoadMesh) -> bool {
 }
 
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RoadChunkBuildDiagnostics {
+    pub source_failures: usize,
+    pub budget_failures: usize,
+    pub junction_failures: usize,
+}
+
+#[derive(Default)]
+pub struct RoadChunkBuildReport {
+    pub buckets: BTreeMap<RoadMaterialBucket, CpuRoadMesh>,
+    pub diagnostics: RoadChunkBuildDiagnostics,
+}
+
 pub fn build_chunk_road_buckets(
     map: &MapResource,
     roads: &RoadGraph,
     curves: &RoadGeometryNetwork,
     chunk: ChunkCoord,
 ) -> BTreeMap<RoadMaterialBucket, CpuRoadMesh> {
-    let mut buckets: BTreeMap<RoadMaterialBucket, CpuRoadMesh> = BTreeMap::new();
+    build_chunk_road_buckets_with_diagnostics(map, roads, curves, chunk).buckets
+}
+
+pub fn build_chunk_road_buckets_with_diagnostics(
+    map: &MapResource,
+    roads: &RoadGraph,
+    curves: &RoadGeometryNetwork,
+    chunk: ChunkCoord,
+) -> RoadChunkBuildReport {
     let Some((coords, rect)) = map_coord_context(map, chunk) else {
-        return buckets;
+        return RoadChunkBuildReport::default();
     };
     let catalog = RoadProfileCatalog::builtin();
     let options = BuildOptions::default();
     let legacy_edges = collect_legacy_edges_for_chunk(map, roads, chunk);
+    let mut report = RoadChunkBuildReport::default();
 
     for edge_id in &legacy_edges {
         let Some(edge) = roads.edge(*edge_id) else {
+            report.diagnostics.source_failures =
+                report.diagnostics.source_failures.saturating_add(1);
             continue;
         };
         let Some(profile) = catalog.get(edge.profile_id) else {
+            report.diagnostics.source_failures =
+                report.diagnostics.source_failures.saturating_add(1);
             continue;
         };
         let Some(poly) = oriented_legacy_polyline(*edge_id, edge) else {
+            report.diagnostics.source_failures =
+                report.diagnostics.source_failures.saturating_add(1);
             continue;
         };
         if !centerline_touches_chunk(&poly, map, chunk, profile_half_width_m(profile)) {
             continue;
         }
-        let _ = append_to_buckets(&mut buckets, &poly, profile, coords, options, rect);
+        if let Err(error) = append_to_buckets(
+            &mut report.buckets,
+            &poly,
+            profile,
+            coords,
+            options,
+            rect,
+        ) {
+            report.diagnostics.source_failures =
+                report.diagnostics.source_failures.saturating_add(1);
+            if error == RoadMeshError::BudgetExceeded {
+                report.diagnostics.budget_failures =
+                    report.diagnostics.budget_failures.saturating_add(1);
+            }
+        }
     }
 
     for record in curves.segments() {
         let Some(profile) = catalog.get(record.profile_id()) else {
+            report.diagnostics.source_failures =
+                report.diagnostics.source_failures.saturating_add(1);
             continue;
         };
         let poly = record.centerline();
         if !centerline_touches_chunk(poly, map, chunk, profile_half_width_m(profile)) {
             continue;
         }
-        let _ = append_to_buckets(&mut buckets, poly, profile, coords, options, rect);
+        if let Err(error) = append_to_buckets(
+            &mut report.buckets,
+            poly,
+            profile,
+            coords,
+            options,
+            rect,
+        ) {
+            report.diagnostics.source_failures =
+                report.diagnostics.source_failures.saturating_add(1);
+            if error == RoadMeshError::BudgetExceeded {
+                report.diagnostics.budget_failures =
+                    report.diagnostics.budget_failures.saturating_add(1);
+            }
+        }
     }
 
-    append_legacy_junctions(&mut buckets, roads, &legacy_edges, coords, rect);
-
-    buckets.retain(|_, mesh| !mesh_empty(mesh));
-    buckets
+    report.diagnostics.junction_failures =
+        append_legacy_junctions(&mut report.buckets, roads, &legacy_edges, coords, rect);
+    report.buckets.retain(|_, mesh| !mesh_empty(mesh));
+    report
 }
 
 fn append_to_buckets(
@@ -401,42 +459,71 @@ fn append_to_buckets(
     rect: ChunkClipRect,
 ) -> Result<(), RoadMeshError> {
     let layers = build_road_mesh_layers(poly, profile, coords, options)?;
+    let mut pending = BTreeMap::new();
     let surface_bucket = RoadMaterialBucket::from_surface(profile.surface);
     append_clipped_layer(
-        buckets,
+        &mut pending,
         surface_bucket,
         &layers.surface,
         rect,
         profile.surface,
     )?;
     append_clipped_layer(
-        buckets,
+        &mut pending,
         RoadMaterialBucket::MarkingLane,
         &layers.lane_markings,
         rect,
         profile.surface,
     )?;
     append_clipped_layer(
-        buckets,
+        &mut pending,
         RoadMaterialBucket::MarkingBus,
         &layers.bus_markings,
         rect,
         profile.surface,
     )?;
     append_clipped_layer(
-        buckets,
+        &mut pending,
         RoadMaterialBucket::MarkingBike,
         &layers.bike_markings,
         rect,
         profile.surface,
     )?;
     append_clipped_layer(
-        buckets,
+        &mut pending,
         RoadMaterialBucket::MarkingTram,
         &layers.tram_markings,
         rect,
         profile.surface,
     )?;
+    merge_pending_buckets(buckets, pending)
+}
+
+fn merge_pending_buckets(
+    destination: &mut BTreeMap<RoadMaterialBucket, CpuRoadMesh>,
+    pending: BTreeMap<RoadMaterialBucket, CpuRoadMesh>,
+) -> Result<(), RoadMeshError> {
+    let limits = RoadMeshLimits::default();
+    for (bucket, source) in &pending {
+        let existing = destination.get(bucket);
+        let vertices = existing
+            .map_or(0, |mesh| mesh.positions.len())
+            .checked_add(source.positions.len())
+            .ok_or(RoadMeshError::ArithmeticOverflow)?;
+        let indices = existing
+            .map_or(0, |mesh| mesh.indices.len())
+            .checked_add(source.indices.len())
+            .ok_or(RoadMeshError::ArithmeticOverflow)?;
+        if vertices > limits.max_vertices || indices > limits.max_indices {
+            return Err(RoadMeshError::BudgetExceeded);
+        }
+    }
+    for (bucket, source) in pending {
+        let target = destination
+            .entry(bucket)
+            .or_insert_with(|| CpuRoadMesh::new(source.surface));
+        merge_into(target, &source)?;
+    }
     Ok(())
 }
 
@@ -466,7 +553,8 @@ fn append_legacy_junctions(
     legacy_edges: &BTreeSet<RoadEdgeId>,
     coords: MapCoordContext,
     rect: ChunkClipRect,
-) {
+) -> usize {
+    let mut failures = 0;
     let catalog = RoadProfileCatalog::builtin();
     let mut nodes = BTreeSet::new();
     for edge_id in legacy_edges {
@@ -517,23 +605,32 @@ fn append_legacy_junctions(
         };
         let surface = first_surface.unwrap_or(RoadSurface::Asphalt);
         let options = BuildOptions::default();
-        let Ok(patch) = build_junction_patch(
+        let patch = match build_junction_patch(
             center,
             &arms,
             surface,
             options.surface_height + 0.002,
             &RoadMeshLimits::default(),
-        ) else {
-            continue;
+        ) {
+            Ok(patch) => patch,
+            Err(_) => {
+                failures = failures.saturating_add(1);
+                continue;
+            }
         };
-        let _ = append_clipped_layer(
+        if append_clipped_layer(
             buckets,
             RoadMaterialBucket::from_surface(surface),
             &patch,
             rect,
             surface,
-        );
+        )
+        .is_err()
+        {
+            failures = failures.saturating_add(1);
+        }
     }
+    failures
 }
 
 fn merge_into(dst: &mut CpuRoadMesh, src: &CpuRoadMesh) -> Result<(), RoadMeshError> {
@@ -568,6 +665,36 @@ mod tests {
     use game_shared::{
         profile_ids, AppConfig, RoadCurve, RoadGeometryNetwork, RoadType,
     };
+
+    #[test]
+    fn source_bucket_merge_is_atomic_when_one_material_bucket_exceeds_its_budget() {
+        let mut destination = BTreeMap::new();
+        let mut full_lane = CpuRoadMesh::new(RoadSurface::Asphalt);
+        full_lane.positions = vec![[0.0, 0.0, 0.0]; RoadMeshLimits::default().max_vertices];
+        full_lane.normals = vec![[0.0, 1.0, 0.0]; RoadMeshLimits::default().max_vertices];
+        full_lane.uvs = vec![[0.0, 0.0]; RoadMeshLimits::default().max_vertices];
+        destination.insert(RoadMaterialBucket::MarkingLane, full_lane);
+        let before = destination.clone();
+
+        let mut pending = BTreeMap::new();
+        let mut surface = CpuRoadMesh::new(RoadSurface::Asphalt);
+        surface.positions.push([0.0, 0.0, 0.0]);
+        surface.normals.push([0.0, 1.0, 0.0]);
+        surface.uvs.push([0.0, 0.0]);
+        pending.insert(RoadMaterialBucket::SurfaceAsphalt, surface);
+
+        let mut lane = CpuRoadMesh::new(RoadSurface::Asphalt);
+        lane.positions.push([0.0, 0.0, 0.0]);
+        lane.normals.push([0.0, 1.0, 0.0]);
+        lane.uvs.push([0.0, 0.0]);
+        pending.insert(RoadMaterialBucket::MarkingLane, lane);
+
+        assert_eq!(
+            merge_pending_buckets(&mut destination, pending),
+            Err(RoadMeshError::BudgetExceeded)
+        );
+        assert_eq!(destination, before);
+    }
 
     #[test]
     fn chunk_local_coordinates_do_not_apply_finite_origin_twice() {
