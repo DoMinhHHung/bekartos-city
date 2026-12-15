@@ -413,7 +413,7 @@ pub fn build_chunk_road_buckets(
         let _ = append_to_buckets(&mut buckets, poly, profile, coords, options, rect);
     }
 
-    append_legacy_junctions(&mut buckets, map, roads, &legacy_edges, chunk, coords, rect);
+    append_legacy_junctions(&mut buckets, roads, &legacy_edges, coords, rect);
 
     buckets.retain(|_, mesh| !mesh_empty(mesh));
     buckets
@@ -489,10 +489,8 @@ fn append_clipped_layer(
 
 fn append_legacy_junctions(
     buckets: &mut BTreeMap<RoadMaterialBucket, CpuRoadMesh>,
-    map: &MapResource,
     roads: &RoadGraph,
     legacy_edges: &BTreeSet<RoadEdgeId>,
-    chunk: ChunkCoord,
     coords: MapCoordContext,
     rect: ChunkClipRect,
 ) {
