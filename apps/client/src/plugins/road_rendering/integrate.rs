@@ -601,76 +601,92 @@ fn collect_legacy_chains(
         };
         let mut points = seed_polyline.points().to_vec();
 
-        // Extend forwards only through degree-two nodes and edges whose stored
-        // orientation continues the same profile direction.
+        // Continue through intersections only along the same directed line.
+        // Side branches remain separate sources and are joined by the junction patch.
         while points.len() < 512 {
-            let Some(end) = points.last().and_then(|point| point.to_tile_coord().ok()) else {
+            let Some(end) = points.last().copied() else { break };
+            let previous = points[points.len() - 2];
+            let Some(wanted_direction) =
+                direction_key(end.x() - previous.x(), end.y() - previous.y())
+            else {
                 break;
             };
-            let Some(node) = roads.node(RoadNodeId(end)) else {
-                break;
-            };
-            if node.degree() != 2 {
-                break;
-            }
-            let next = node
-                .connected_edges()
-                .copied()
-                .find(|id| remaining.contains(id));
-            let Some(next) = next else {
-                break;
-            };
+            let Ok(tile) = end.to_tile_coord() else { break };
+            let Some(node) = roads.node(RoadNodeId(tile)) else { break };
+
+            let next = node.connected_edges().copied().find(|id| {
+                if !remaining.contains(id) {
+                    return false;
+                }
+                let Some(candidate) = roads.edge(*id) else { return false };
+                if candidate.profile_id != profile_id {
+                    return false;
+                }
+                let Some(polyline) = oriented_legacy_polyline(*id, candidate) else {
+                    return false;
+                };
+                let candidate_points = polyline.points();
+                candidate_points.first().copied() == Some(end)
+                    && candidate_points.len() == 2
+                    && direction_key(
+                        candidate_points[1].x() - candidate_points[0].x(),
+                        candidate_points[1].y() - candidate_points[0].y(),
+                    ) == Some(wanted_direction)
+            });
+            let Some(next) = next else { break };
             let Some(next_edge) = roads.edge(next) else {
                 remaining.remove(&next);
                 failures = failures.saturating_add(1);
                 continue;
             };
-            if next_edge.profile_id != profile_id {
-                break;
-            }
             let Some(polyline) = oriented_legacy_polyline(next, next_edge) else {
                 break;
             };
-            if polyline.points().first().copied() != points.last().copied() {
-                break;
-            }
             remaining.remove(&next);
             points.extend_from_slice(&polyline.points()[1..]);
         }
 
-        // Then extend backwards with matching orientation, preserving the source
-        // profile's forward/reverse lane semantics.
+        // Backward extension uses the same orientation rule so asymmetric lane
+        // layouts are never reversed just to produce a longer visual batch.
         while points.len() < 512 {
-            let Some(start) = points.first().and_then(|point| point.to_tile_coord().ok()) else {
+            let Some(start) = points.first().copied() else { break };
+            let Some(next_point) = points.get(1).copied() else { break };
+            let Some(wanted_direction) =
+                direction_key(next_point.x() - start.x(), next_point.y() - start.y())
+            else {
                 break;
             };
-            let Some(node) = roads.node(RoadNodeId(start)) else {
-                break;
-            };
-            if node.degree() != 2 {
-                break;
-            }
-            let next = node
-                .connected_edges()
-                .copied()
-                .find(|id| remaining.contains(id));
-            let Some(next) = next else {
-                break;
-            };
+            let Ok(tile) = start.to_tile_coord() else { break };
+            let Some(node) = roads.node(RoadNodeId(tile)) else { break };
+
+            let next = node.connected_edges().copied().find(|id| {
+                if !remaining.contains(id) {
+                    return false;
+                }
+                let Some(candidate) = roads.edge(*id) else { return false };
+                if candidate.profile_id != profile_id {
+                    return false;
+                }
+                let Some(polyline) = oriented_legacy_polyline(*id, candidate) else {
+                    return false;
+                };
+                let candidate_points = polyline.points();
+                candidate_points.last().copied() == Some(start)
+                    && candidate_points.len() == 2
+                    && direction_key(
+                        candidate_points[1].x() - candidate_points[0].x(),
+                        candidate_points[1].y() - candidate_points[0].y(),
+                    ) == Some(wanted_direction)
+            });
+            let Some(next) = next else { break };
             let Some(next_edge) = roads.edge(next) else {
                 remaining.remove(&next);
                 failures = failures.saturating_add(1);
                 continue;
             };
-            if next_edge.profile_id != profile_id {
-                break;
-            }
             let Some(polyline) = oriented_legacy_polyline(next, next_edge) else {
                 break;
             };
-            if polyline.points().last().copied() != points.first().copied() {
-                break;
-            }
             remaining.remove(&next);
             let mut extended = polyline.points()[..polyline.points().len() - 1].to_vec();
             extended.extend(points);
@@ -1506,25 +1522,25 @@ mod tests {
     }
 
     #[test]
-    fn legacy_collinear_degree_two_edges_are_merged_into_one_polyline() {
+    fn legacy_collinear_edges_merge_through_degree_four_junctions() {
         let mut map = MapResource::new(32, 32, 16.0);
         let mut roads = RoadGraph::default();
         let center = TileCoord { x: 12, y: 12 };
-        for end in [TileCoord { x: 16, y: 12 }, TileCoord { x: 20, y: 12 }] {
-            let start = if end.x == 16 {
-                center
-            } else {
-                TileCoord { x: 16, y: 12 }
-            };
-            let plan = roads
-                .plan_segment(&map, start, end, RoadType::Local)
-                .unwrap();
+        for (start, end) in [
+            (TileCoord { x: 8, y: 12 }, center),
+            (center, TileCoord { x: 16, y: 12 }),
+            (TileCoord { x: 12, y: 8 }, center),
+            (center, TileCoord { x: 12, y: 16 }),
+        ] {
+            let plan = roads.plan_segment(&map, start, end, RoadType::Local).unwrap();
             roads.apply_segment(&mut map, plan).unwrap();
         }
+
+        assert_eq!(roads.node(RoadNodeId(center)).unwrap().degree(), 4);
         let edges = collect_legacy_edges_for_chunk(&map, &roads, map.chunk_of(center).unwrap());
         let (chains, failures) = collect_legacy_chains(&roads, &edges);
         assert_eq!(failures, 0);
-        assert_eq!(chains.len(), 1);
-        assert_eq!(chains[0].1.points().len(), 3);
+        assert_eq!(chains.len(), 2, "horizontal and vertical runs remain separate");
+        assert!(chains.iter().all(|(_, chain)| chain.points().len() >= 3));
     }
 }
