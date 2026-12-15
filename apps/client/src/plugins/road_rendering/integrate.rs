@@ -158,6 +158,10 @@ pub struct RoadRenderIndex {
 }
 
 impl RoadRenderIndex {
+    pub fn invalidate(&mut self) {
+        self.version = None;
+    }
+
     pub fn rebuild_if_stale(&mut self, map: &MapResource, curves: &RoadGeometryNetwork) {
         let version = (curves.revision(), map.tile_size_meters.to_bits());
         if self.version == Some(version) {
@@ -1345,6 +1349,21 @@ mod tests {
         assert!(patch.indices.len() >= 9);
         assert_eq!(patch.positions.len() % 2, 1);
         assert_eq!(patch.indices.len() % 3, 0);
+    }
+
+    #[test]
+    fn wide_legacy_road_is_not_culled_from_neighbor_chunk() {
+        let map = MapResource::new(64, 32, 16.0);
+        let centerline = RoadPolyline::new(vec![
+            RoadPoint::from_tile(TileCoord { x: 15, y: 4 }),
+            RoadPoint::from_tile(TileCoord { x: 15, y: 5 }),
+        ]).unwrap();
+        let profile = RoadProfileCatalog::builtin()
+            .get(profile_ids::MEDIUM_FOUR_LANE_TWO_WAY)
+            .unwrap();
+        assert!(centerline_touches_chunk(
+            &centerline, &map, ChunkCoord { x: 1, y: 0 }, profile_half_width_m(profile),
+        ));
     }
 
     #[test]
