@@ -178,8 +178,9 @@ struct CrossSectionLayout {
 
 impl CrossSectionLayout {
     fn cached(profile: &RoadProfile) -> Result<&'static Self, RoadMeshError> {
-        static LAYOUTS: OnceLock<BTreeMap<RoadProfileId, Result<CrossSectionLayout, RoadMeshError>>> =
-            OnceLock::new();
+        static LAYOUTS: OnceLock<
+            BTreeMap<RoadProfileId, Result<CrossSectionLayout, RoadMeshError>>,
+        > = OnceLock::new();
         let layouts = LAYOUTS.get_or_init(|| {
             RoadProfileCatalog::builtin()
                 .iter()
@@ -1028,16 +1029,22 @@ pub fn build_junction_patch(
     if sorted.len() == 2 {
         let (a, b) = (sorted[0].1.direction_map_xy, sorted[1].1.direction_map_xy);
         let cross = a.0 * b.1 - a.1 * b.0;
-        let scale = (a.0 * a.0 + a.1 * a.1).sqrt()
-            * (b.0 * b.0 + b.1 * b.1).sqrt();
+        let scale = (a.0 * a.0 + a.1 * a.1).sqrt() * (b.0 * b.0 + b.1 * b.1).sqrt();
         if !cross.is_finite() || cross.abs() <= scale * 1e-4 {
             return Err(RoadMeshError::InvalidJunction);
         }
     }
 
-    let boundary_capacity = sorted.len().checked_mul(2).ok_or(RoadMeshError::ArithmeticOverflow)?;
-    let vertex_count = boundary_capacity.checked_add(1).ok_or(RoadMeshError::ArithmeticOverflow)?;
-    let index_count = boundary_capacity.checked_mul(3).ok_or(RoadMeshError::ArithmeticOverflow)?;
+    let boundary_capacity = sorted
+        .len()
+        .checked_mul(2)
+        .ok_or(RoadMeshError::ArithmeticOverflow)?;
+    let vertex_count = boundary_capacity
+        .checked_add(1)
+        .ok_or(RoadMeshError::ArithmeticOverflow)?;
+    let index_count = boundary_capacity
+        .checked_mul(3)
+        .ok_or(RoadMeshError::ArithmeticOverflow)?;
     if vertex_count > limits.max_vertices || index_count > limits.max_indices {
         return Err(RoadMeshError::BudgetExceeded);
     }
@@ -1063,7 +1070,8 @@ pub fn build_junction_patch(
     boundary.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
 
     let mut mesh = CpuRoadMesh::new(surface);
-    mesh.positions.push([center_local[0], height, center_local[2]]);
+    mesh.positions
+        .push([center_local[0], height, center_local[2]]);
     mesh.normals.push([0.0, 1.0, 0.0]);
     mesh.uvs.push([0.5, 0.5]);
     for (index, (_, point)) in boundary.iter().enumerate() {
@@ -1072,7 +1080,8 @@ pub fn build_junction_patch(
         }
         mesh.positions.push(*point);
         mesh.normals.push([0.0, 1.0, 0.0]);
-        mesh.uvs.push([index as f32 / boundary_capacity as f32, 1.0]);
+        mesh.uvs
+            .push([index as f32 / boundary_capacity as f32, 1.0]);
     }
 
     for index in 0..boundary_capacity {
@@ -1251,14 +1260,27 @@ mod tests {
     #[test]
     fn acute_three_arm_junction_keeps_all_triangles_upward() {
         let arms = [
-            JunctionArm { direction_map_xy: (1.0, 0.0), half_width_m: 5.0 },
-            JunctionArm { direction_map_xy: (2.0, 1.0), half_width_m: 5.0 },
-            JunctionArm { direction_map_xy: (-1.0, 0.0), half_width_m: 5.0 },
+            JunctionArm {
+                direction_map_xy: (1.0, 0.0),
+                half_width_m: 5.0,
+            },
+            JunctionArm {
+                direction_map_xy: (2.0, 1.0),
+                half_width_m: 5.0,
+            },
+            JunctionArm {
+                direction_map_xy: (-1.0, 0.0),
+                half_width_m: 5.0,
+            },
         ];
         let mesh = build_junction_patch(
-            [0.0, 0.0, 0.0], &arms, RoadSurface::Asphalt, 0.125,
+            [0.0, 0.0, 0.0],
+            &arms,
+            RoadSurface::Asphalt,
+            0.125,
             &RoadMeshLimits::default(),
-        ).unwrap();
+        )
+        .unwrap();
         assert_eq!(mesh.indices.len(), 18);
         validate_mesh(&mesh).unwrap();
     }
@@ -1266,13 +1288,23 @@ mod tests {
     #[test]
     fn non_collinear_two_arm_bend_can_be_filled() {
         let arms = [
-            JunctionArm { direction_map_xy: (1.0, 0.0), half_width_m: 3.0 },
-            JunctionArm { direction_map_xy: (0.0, 1.0), half_width_m: 3.0 },
+            JunctionArm {
+                direction_map_xy: (1.0, 0.0),
+                half_width_m: 3.0,
+            },
+            JunctionArm {
+                direction_map_xy: (0.0, 1.0),
+                half_width_m: 3.0,
+            },
         ];
         let mesh = build_junction_patch(
-            [0.0, 0.0, 0.0], &arms, RoadSurface::Asphalt, 0.125,
+            [0.0, 0.0, 0.0],
+            &arms,
+            RoadSurface::Asphalt,
+            0.125,
             &RoadMeshLimits::default(),
-        ).unwrap();
+        )
+        .unwrap();
         assert_eq!(mesh.indices.len(), 12);
         validate_mesh(&mesh).unwrap();
     }
