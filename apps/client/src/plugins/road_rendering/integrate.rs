@@ -153,7 +153,7 @@ impl RoadMeshAssetCache {
 pub struct RoadRenderIndex {
     version: Option<(u64, u32)>,
     curves_by_chunk: BTreeMap<ChunkCoord, BTreeSet<RoadSegmentId>>,
-    adjacency_by_point: BTreeMap<RoadPoint, Vec<(RoadSegmentId, RoadPoint)>>,
+    adjacency_by_point: BTreeMap<RoadPoint, Vec<(RoadSegmentId, RoadPoint, RoadProfileId)>>,
     junctions_by_chunk: BTreeMap<ChunkCoord, BTreeSet<RoadPoint>>,
 }
 
@@ -213,15 +213,24 @@ impl RoadRenderIndex {
         }
 
         if let Some(topology) = curves.topology() {
+            let mut profile_by_segment = BTreeMap::new();
+            for junction in topology.junctions() {
+                for incident in junction.incidents() {
+                    profile_by_segment.insert(incident.segment_id(), incident.profile_id());
+                }
+            }
             for edge in topology.topology_edges() {
+                let Some(profile_id) = profile_by_segment.get(&edge.segment_id()).copied() else {
+                    continue;
+                };
                 self.adjacency_by_point
                     .entry(edge.start())
                     .or_default()
-                    .push((edge.segment_id(), edge.end()));
+                    .push((edge.segment_id(), edge.end(), profile_id));
                 self.adjacency_by_point
                     .entry(edge.end())
                     .or_default()
-                    .push((edge.segment_id(), edge.start()));
+                    .push((edge.segment_id(), edge.start(), profile_id));
             }
 
             let junction_halo = (((max_profile_half_width_m() + 0.35) / tile_size).ceil()
@@ -739,17 +748,14 @@ fn append_endpoint_junctions(
     chunk: ChunkCoord,
     road_index: &RoadRenderIndex,
 ) -> usize {
-    if !curves.is_empty()
-        && let Some(topology) = curves.topology()
-    {
-        return append_topology_junctions(buckets, curves, coords, rect, chunk, road_index);
+    if !curves.is_empty() && curves.topology().is_some() {
+        return append_topology_junctions(buckets, coords, rect, chunk, road_index);
     }
     append_legacy_endpoint_junctions(buckets, roads, legacy_edges, coords, rect)
 }
 
 fn append_topology_junctions(
     buckets: &mut BTreeMap<RoadMaterialBucket, CpuRoadMesh>,
-    curves: &RoadGeometryNetwork,
     coords: MapCoordContext,
     rect: ChunkClipRect,
     chunk: ChunkCoord,
@@ -767,9 +773,8 @@ fn append_topology_junctions(
         let mut surface = None;
 
         if let Some(adjacent_edges) = road_index.adjacency_by_point.get(&point) {
-            for (segment_id, other) in adjacent_edges {
-                let Some(record) = curves.segment(*segment_id) else { continue };
-                let Some(profile) = catalog.get(record.profile_id()) else {
+            for (_segment_id, other, profile_id) in adjacent_edges {
+                let Some(profile) = catalog.get(*profile_id) else {
                     failures = failures.saturating_add(1);
                     continue;
                 };
