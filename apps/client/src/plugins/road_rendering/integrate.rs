@@ -742,21 +742,19 @@ fn append_endpoint_junctions(
     if !curves.is_empty()
         && let Some(topology) = curves.topology()
     {
-        return append_topology_junctions(buckets, topology, coords, rect, chunk, road_index);
+        return append_topology_junctions(buckets, curves, coords, rect, chunk, road_index);
     }
     append_legacy_endpoint_junctions(buckets, roads, legacy_edges, coords, rect)
 }
 
 fn append_topology_junctions(
     buckets: &mut BTreeMap<RoadMaterialBucket, CpuRoadMesh>,
-    topology: &game_shared::RoadTopologyPlan,
+    curves: &RoadGeometryNetwork,
     coords: MapCoordContext,
     rect: ChunkClipRect,
     chunk: ChunkCoord,
     road_index: &RoadRenderIndex,
 ) -> usize {
-    let mut failures: usize = 0;
-    let catalog = RoadProfileCatalog::builtin();
     let mut failures: usize = 0;
     let catalog = RoadProfileCatalog::builtin();
 
@@ -765,25 +763,14 @@ fn append_topology_junctions(
             failures = failures.saturating_add(1);
             continue;
         };
-        if center[0] < rect.min_x - maximum_half_width
-            || center[0] > rect.max_x + maximum_half_width
-            || center[2] < rect.min_z - maximum_half_width
-            || center[2] > rect.max_z + maximum_half_width
-        {
-            continue;
-        }
-
-        let incidents: BTreeMap<_, _> = junction
-            .incidents()
-            .iter()
-            .map(|incident| (incident.segment_id(), incident.profile_id()))
-            .collect();
         let mut arm_widths: BTreeMap<(i64, i64), f32> = BTreeMap::new();
         let mut surface = None;
 
         if let Some(adjacent_edges) = road_index.adjacency_by_point.get(&point) {
             for (segment_id, other) in adjacent_edges {
-                let Some(profile_id) = incidents.get(segment_id) else {
+                let Some(record) = curves.segment(*segment_id) else { continue };
+                let Some(profile) = catalog.get(record.profile_id()) else {
+                    failures = failures.saturating_add(1);
                     continue;
                 };
                 let (Some(dx), Some(dy)) = (
@@ -793,13 +780,7 @@ fn append_topology_junctions(
                     failures = failures.saturating_add(1);
                     continue;
                 };
-                let Some(key) = direction_key(dx, dy) else {
-                    continue;
-                };
-                let Some(profile) = catalog.get(*profile_id) else {
-                    failures = failures.saturating_add(1);
-                    continue;
-                };
+                let Some(key) = direction_key(dx, dy) else { continue };
                 let half_width = profile_half_width_m(profile);
                 arm_widths
                     .entry(key)
@@ -813,14 +794,6 @@ fn append_topology_junctions(
 
         if !(3..=8).contains(&arm_widths.len()) {
             continue;
-        }
-        if arm_widths.len() == 2 {
-            let mut directions = arm_widths.keys();
-            let Some(first) = directions.next() else { continue };
-            let Some(second) = directions.next() else { continue };
-            if first.0 * second.1 - first.1 * second.0 == 0 {
-                continue;
-            }
         }
         let arms: Vec<JunctionArm> = arm_widths
             .into_iter()
@@ -911,8 +884,16 @@ fn append_legacy_endpoint_junctions(
             }
         }
 
-        if !(3..=8).contains(&arm_widths.len()) {
+        if !(2..=8).contains(&arm_widths.len()) {
             continue;
+        }
+        if arm_widths.len() == 2 {
+            let mut directions = arm_widths.keys();
+            let Some(first) = directions.next() else { continue };
+            let Some(second) = directions.next() else { continue };
+            if first.0 * second.1 - first.1 * second.0 == 0 {
+                continue;
+            }
         }
         let Ok(center) = coords.point_to_local_world(point) else {
             failures = failures.saturating_add(1);
