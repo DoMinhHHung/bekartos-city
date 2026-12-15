@@ -358,7 +358,8 @@ pub struct RoadChunkBuildReport {
     pub diagnostics: RoadChunkBuildDiagnostics,
 }
 
-pub fn build_chunk_road_buckets(
+#[cfg(test)]
+fn build_chunk_road_buckets(
     map: &MapResource,
     roads: &RoadGraph,
     curves: &RoadGeometryNetwork,
@@ -727,6 +728,7 @@ fn merge_into(dst: &mut CpuRoadMesh, src: &CpuRoadMesh) -> Result<(), RoadMeshEr
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::super::adapter::cpu_mesh_to_bevy;
     use game_shared::{
         profile_ids, AppConfig, RoadCurve, RoadGeometryNetwork, RoadType,
     };
@@ -767,14 +769,14 @@ mod tests {
                 assert_eq!(cache.total_vertices(), 9);
                 assert_eq!(cache.total_indices(), 12);
                 assert_eq!(cache.chunk_count(), 2);
-                assert!(meshes.get(&retained.id()).is_some());
+                assert!(meshes.get(retained.id()).is_some());
             }
 
             cache.release_chunk(&mut meshes, chunk);
             assert!(previous_handles
                 .iter()
-                .all(|handle| meshes.get(&handle.id()).is_none()));
-            assert!(meshes.get(&retained.id()).is_some());
+                .all(|handle| meshes.get(handle.id()).is_none()));
+            assert!(meshes.get(retained.id()).is_some());
         }
 
         assert_eq!(retained_id, cache.by_chunk.get(&retained_chunk).and_then(|entry| entry.ids.first().copied()));
