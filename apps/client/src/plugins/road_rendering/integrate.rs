@@ -859,7 +859,13 @@ mod tests {
             retained_id
         };
 
-        assert_eq!(retained_id, cache.by_chunk.get(&retained_chunk).and_then(|entry| entry.ids.first().copied()));
+        assert_eq!(
+            Some(retained_id),
+            cache
+                .by_chunk
+                .get(&retained_chunk)
+                .and_then(|entry| entry.ids.first().copied()),
+        );
         assert_eq!(cache.total_handles(), 1);
         assert_eq!(cache.total_vertices(), 3);
         assert_eq!(cache.total_indices(), 3);
