@@ -324,3 +324,26 @@ The workflow runs Clippy independently even when the formatting check fails. The
 A native interactive session was not run in this environment, so there are no claimed frame-time, pan/rebuild/unload or screenshot measurements. Runtime counters are available for road mesh entities/assets, vertices, indices, chunks with geometry, materials, and per-frame source/budget/junction failures. Structurally, road render entity and mesh-asset counts are bounded by populated resident chunks multiplied by the eight available material buckets; the default unprotected resident-chunk budget is 64, while existing operation pins may temporarily raise the effective resident limit. Automated lifecycle tests verify stable asset counts across rebuild/unload cycles, but this is not a substitute for the requested native runtime observation.
 
 The milestone remains limited to a legacy Local preview and profile-driven rendering. New placement tools/profile UI and elevated/bridge/tunnel/intersection-control features remain in P03-T02D/E as specified.
+
+
+## 13. PR #11 review remediation
+
+The follow-up changes address the Codex, CodeRabbit and Claude findings reviewed against the PR head.
+
+- Committed road surfaces are now at Y=0.12 m, markings at Y=0.13 m, and junction patches at Y=0.125 m, above the terrain tile top at Y=0.10 m. The preview adds an independent 5 mm offset.
+- Junction boundary vertices are ordered by their actual polar angle before triangulation, and each triangle's winding is corrected. This covers acute multi-arm junctions and two-arm non-collinear legacy bends.
+- Chunk culling converts chunk bounds into the same tile-centre RoadPoint coordinate frame before expanding by profile half-width.
+- A revision-keyed RoadRenderIndex caches curve-to-chunk membership, topology adjacency and junction-to-chunk membership. It is invalidated on road graph notifications and rebuilt once in the map update, not once per rendered chunk.
+- Legacy collinear degree-two segments are merged when their profile and directed orientation match.
+- Mesh clipping has whole-layer and per-triangle inside fast paths and reuses two polygon buffers. Built-in cross-section layouts and maximum profile half-width are cached.
+- Road-only invalidations rebuild only the road root. Terrain-dirty and road-dirty chunks are processed under separate nearest-first per-frame budgets, both defaulting to two.
+- Preview mesh rebuild/material updates are skipped while endpoints and validity are unchanged. Child layers inherit root visibility. Remove-mode updates each shared material asset once, and mesh metrics use query counts rather than explicit entity iteration.
+- Immutable chunk road meshes use RenderAssetUsages::RENDER_WORLD. The mutable preview retains main-world asset data so its persistent mesh handles can be updated.
+
+The optional per-segment curve mesh cache was not added. The indexed curved source set is already bounded by the geometry network's 64-segment limit, and a second cache/lifetime layer without native measurements would add correctness risk. Terrain batching and vertex-color material consolidation remain out of scope for this PR. No frame-time improvement is claimed without a native benchmark.
+
+### Validation status after review fixes
+
+The earlier CI table in §12 is baseline evidence for implementation commit d3476c8a22dbecef2626a4d3b9648cb3e2c3bc6c, not for the later review-fix commits. The current review-fix head must pass its own formatting, Clippy, workspace check/test, WASM and MSRV workflow before merge.
+
+The current editing environment does not have cargo/rustc, so local native builds, tests and interactive visual checks were not run. No current-head CI result or frame-time measurement is claimed until verified from the matching GitHub Actions run.
