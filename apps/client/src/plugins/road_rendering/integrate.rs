@@ -105,10 +105,11 @@ pub struct RoadMeshAssetCache {
 impl RoadMeshAssetCache {
     pub fn release_chunk(&mut self, meshes: &mut Assets<Mesh>, chunk: ChunkCoord) {
         if let Some(assets) = self.by_chunk.remove(&chunk) {
+            let handle_count = assets.ids.len();
             for id in assets.ids {
                 meshes.remove(id);
             }
-            self.total_handles = self.total_handles.saturating_sub(1);
+            self.total_handles = self.total_handles.saturating_sub(handle_count);
             self.total_vertices = self.total_vertices.saturating_sub(assets.vertices);
             self.total_indices = self.total_indices.saturating_sub(assets.indices);
         }
