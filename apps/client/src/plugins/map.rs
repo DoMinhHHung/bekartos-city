@@ -1148,6 +1148,58 @@ fn terrain_color(tile: TileData) -> Color {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::asset::{AssetApp, AssetPlugin};
+
+    #[test]
+    fn chunk_base_assets_are_shared_and_replaced_without_asset_growth() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        app.add_plugins(AssetPlugin::default());
+        app.init_asset::<Mesh>();
+        app.init_asset::<StandardMaterial>();
+
+        let mut cache = ChunkBaseAssetCache::default();
+        let (first_tile, first_zone, second_tile, second_zone) = {
+            let mut meshes = app.world_mut().resource_mut::<Assets<Mesh>>();
+            let first = cache.meshes(&mut meshes, 16.0);
+            assert_eq!(meshes.len(), 2);
+            let repeated = cache.meshes(&mut meshes, 16.0);
+            assert_eq!(first.0.id(), repeated.0.id());
+            assert_eq!(first.1.id(), repeated.1.id());
+            assert_eq!(meshes.len(), 2);
+
+            let resized = cache.meshes(&mut meshes, 24.0);
+            assert_ne!(first.0.id(), resized.0.id());
+            assert_ne!(first.1.id(), resized.1.id());
+            assert!(meshes.get(first.0.id()).is_none());
+            assert!(meshes.get(first.1.id()).is_none());
+            assert!(meshes.get(resized.0.id()).is_some());
+            assert!(meshes.get(resized.1.id()).is_some());
+            assert_eq!(meshes.len(), 2);
+            (first.0, first.1, resized.0, resized.1)
+        };
+
+        assert_ne!(first_tile.id(), second_tile.id());
+        assert_ne!(first_zone.id(), second_zone.id());
+
+        {
+            let mut materials = app
+                .world_mut()
+                .resource_mut::<Assets<StandardMaterial>>();
+            let mut material_cache = HashMap::new();
+            let terrain = Color::srgb(0.18, 0.25, 0.19);
+            let first = cached_material(&mut materials, &mut material_cache, terrain, false);
+            for _ in 0..32 {
+                let repeated =
+                    cached_material(&mut materials, &mut material_cache, terrain, false);
+                assert_eq!(first.id(), repeated.id());
+            }
+            let overlay = cached_material(&mut materials, &mut material_cache, terrain, true);
+            assert_ne!(first.id(), overlay.id());
+            assert_eq!(material_cache.len(), 2);
+            assert_eq!(materials.len(), 2);
+        }
+    }
 
     #[test]
     fn grayscale_conversion_preserves_alpha_and_neutralizes_rgb() {
