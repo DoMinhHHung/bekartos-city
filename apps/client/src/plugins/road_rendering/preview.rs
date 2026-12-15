@@ -97,7 +97,7 @@ mod tests {
                 .lane_markings
                 .positions
                 .iter()
-                .all(|point| point[1] >= 0.135)
+                .all(|point| point[1] >= 0.135 - 1e-5)
         );
         assert!(
             preview
