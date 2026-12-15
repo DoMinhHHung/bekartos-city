@@ -993,12 +993,12 @@ fn update_road_preview(
     }
 
     let cached = *preview_cache;
-    let endpoints_changed = cached.map(|(old_start, old_end, _)| (old_start, old_end))
-        != Some((start, end));
+    let endpoints_changed =
+        cached.map(|(old_start, old_end, _)| (old_start, old_end)) != Some((start, end));
     let validity_inputs_changed =
         world.roads.is_changed() || world.budget.is_changed() || world.map.is_changed();
-    let valid = if let Some((_, _, old_valid))
-        = cached.filter(|(old_start, old_end, _)| *old_start == start && *old_end == end)
+    let valid = if let Some((_, _, old_valid)) =
+        cached.filter(|(old_start, old_end, _)| *old_start == start && *old_end == end)
         && !validity_inputs_changed
     {
         old_valid
