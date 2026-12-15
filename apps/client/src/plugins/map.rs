@@ -231,10 +231,12 @@ fn collect_dirty_chunks(
     mut road_changes: MessageReader<RoadGraphChanged>,
     map: Res<MapResource>,
     mut cache: ResMut<ChunkRenderCache>,
+    mut road_index: ResMut<RoadRenderIndex>,
 ) {
     let halo = road_halo_tiles(map.tile_size_meters);
     let mut road_changed_positions = BTreeSet::new();
     for change in road_changes.read() {
+        road_index.invalidate();
         road_changed_positions.insert(change.position);
         for dy in -halo..=halo {
             for dx in -halo..=halo {
@@ -708,7 +710,6 @@ mod visible_chunk_tests {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 struct ChunkVisualSpawn {
     root: Entity,
     road_root: Option<Entity>,
