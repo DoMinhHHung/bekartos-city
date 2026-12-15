@@ -10,8 +10,8 @@ mod integrate;
 
 pub use adapter::cpu_mesh_to_bevy;
 pub use builder::{
-    build_junction_patch, build_road_mesh, build_road_mesh_layers, BuildOptions, CpuRoadLayers,
-    CpuRoadMesh, JunctionArm, MapCoordContext, RoadMeshError, RoadMeshLimits,
+    build_junction_patch, build_road_mesh, BuildOptions, CpuRoadMesh, JunctionArm, MapCoordContext,
+    RoadMeshError, RoadMeshLimits,
 };
 pub use clip::{clip_mesh_to_rect, ChunkClipRect};
 pub use integrate::{
