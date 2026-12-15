@@ -1,14 +1,19 @@
+use bevy::asset::RenderAssetUsages;
 use bevy::render::mesh::{Indices, Mesh, PrimitiveTopology};
 
 use super::builder::CpuRoadMesh;
 
-pub fn cpu_mesh_to_bevy(cpu: &CpuRoadMesh) -> Mesh {
-    let mut mesh = Mesh::new(
-        PrimitiveTopology::TriangleList,
-        bevy::asset::RenderAssetUsages::default(),
-    );
+pub fn cpu_mesh_to_bevy(cpu: CpuRoadMesh) -> Mesh {
+    cpu_mesh_to_bevy_with_usage(cpu, RenderAssetUsages::RENDER_WORLD)
+}
 
-    replace_bevy_mesh(&mut mesh, cpu.clone());
+pub fn cpu_mesh_to_bevy_persistent(cpu: CpuRoadMesh) -> Mesh {
+    cpu_mesh_to_bevy_with_usage(cpu, RenderAssetUsages::default())
+}
+
+fn cpu_mesh_to_bevy_with_usage(cpu: CpuRoadMesh, usage: RenderAssetUsages) -> Mesh {
+    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, usage);
+    replace_bevy_mesh(&mut mesh, cpu);
     mesh
 }
 
@@ -40,7 +45,7 @@ mod tests {
             BuildOptions::default(),
         )
         .unwrap();
-        let mesh = cpu_mesh_to_bevy(&cpu);
+        let mesh = cpu_mesh_to_bevy(cpu);
         assert_eq!(mesh.primitive_topology(), PrimitiveTopology::TriangleList);
         assert!(mesh.attribute(Mesh::ATTRIBUTE_POSITION).is_some());
         assert!(mesh.attribute(Mesh::ATTRIBUTE_NORMAL).is_some());
