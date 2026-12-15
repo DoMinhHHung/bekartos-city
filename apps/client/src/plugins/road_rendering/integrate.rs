@@ -5,16 +5,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use bevy::prelude::*;
 use game_shared::{
     ChunkCoord, MapResource, RoadEdge, RoadEdgeId, RoadGeometryNetwork, RoadGraph, RoadNodeId,
-    RoadPoint, RoadPolyline, RoadProfile, RoadProfileCatalog, RoadSurface, TileCoord,
-    TransitWay, ROAD_GEOMETRY_QUANTA_PER_TILE,
+    RoadPoint, RoadPolyline, RoadProfile, RoadProfileCatalog, RoadSurface, TileCoord, TransitWay,
+    ROAD_GEOMETRY_QUANTA_PER_TILE,
 };
 
-use super::builder::{
-    build_road_mesh_layers, BuildOptions, CpuRoadMesh, MapCoordContext,
-};
+use super::builder::{build_road_mesh, BuildOptions, CpuRoadMesh, MapCoordContext};
 use super::clip::{clip_mesh_to_rect, ChunkClipRect};
 
-/// Material / geometry buckets for batched road entities.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum RoadMaterialBucket {
     SurfaceDirt,
@@ -58,7 +55,6 @@ impl RoadMaterialBucket {
     }
 }
 
-/// Shared material palette (bounded, client-wide).
 #[derive(Resource, Default)]
 pub struct RoadMaterialPalette {
     handles: BTreeMap<RoadMaterialBucket, Handle<StandardMaterial>>,
@@ -88,7 +84,6 @@ impl RoadMaterialPalette {
     }
 }
 
-/// Per-chunk road mesh asset handles for explicit release on unload/rebuild.
 #[derive(Resource, Default)]
 pub struct RoadMeshAssetCache {
     by_chunk: BTreeMap<ChunkCoord, Vec<AssetId<Mesh>>>,
@@ -253,7 +248,38 @@ fn centerline_touches_chunk(
     false
 }
 
-/// Build and clip all road layers that touch `chunk`, batched by material bucket.
+fn mesh_empty(mesh: &CpuRoadMesh) -> bool {
+    mesh.indices.is_empty() || mesh.positions.is_empty()
+}
+
+/// Split a combined C1 mesh into surface vs marking by vertex height.
+fn split_by_height(mesh: &CpuRoadMesh, surface_h: f32, marking_h: f32) -> (CpuRoadMesh, CpuRoadMesh) {
+    let mid = (surface_h + marking_h) * 0.5;
+    let mut surface = CpuRoadMesh::new(mesh.surface);
+    let mut markings = CpuRoadMesh::new(mesh.surface);
+    for tri in mesh.indices.chunks_exact(3) {
+        let ys = [
+            mesh.positions[tri[0] as usize][1],
+            mesh.positions[tri[1] as usize][1],
+            mesh.positions[tri[2] as usize][1],
+        ];
+        let avg = (ys[0] + ys[1] + ys[2]) / 3.0;
+        let dest = if avg >= mid {
+            &mut markings
+        } else {
+            &mut surface
+        };
+        let base = dest.positions.len() as u32;
+        for &idx in tri {
+            dest.positions.push(mesh.positions[idx as usize]);
+            dest.normals.push(mesh.normals[idx as usize]);
+            dest.uvs.push(mesh.uvs[idx as usize]);
+        }
+        dest.indices.extend_from_slice(&[base, base + 1, base + 2]);
+    }
+    (surface, markings)
+}
+
 pub fn build_chunk_road_buckets(
     map: &MapResource,
     roads: &RoadGraph,
@@ -280,7 +306,7 @@ pub fn build_chunk_road_buckets(
         if !centerline_touches_chunk(&poly, map, chunk, profile_half_width_m(profile)) {
             continue;
         }
-        append_layers_to_buckets(&mut buckets, &poly, profile, coords, options, rect);
+        append_to_buckets(&mut buckets, &poly, profile, coords, options, rect);
     }
 
     for record in curves.segments() {
@@ -291,14 +317,14 @@ pub fn build_chunk_road_buckets(
         if !centerline_touches_chunk(poly, map, chunk, profile_half_width_m(profile)) {
             continue;
         }
-        append_layers_to_buckets(&mut buckets, poly, profile, coords, options, rect);
+        append_to_buckets(&mut buckets, poly, profile, coords, options, rect);
     }
 
-    buckets.retain(|_, mesh| !mesh.is_empty());
+    buckets.retain(|_, mesh| !mesh_empty(mesh));
     buckets
 }
 
-fn append_layers_to_buckets(
+fn append_to_buckets(
     buckets: &mut BTreeMap<RoadMaterialBucket, CpuRoadMesh>,
     poly: &RoadPolyline,
     profile: &RoadProfile,
@@ -306,12 +332,14 @@ fn append_layers_to_buckets(
     options: BuildOptions,
     rect: ChunkClipRect,
 ) {
-    let Ok(layers) = build_road_mesh_layers(poly, profile, coords, options) else {
+    let Ok(combined) = build_road_mesh(poly, profile, coords, options) else {
         return;
     };
+    let (surface, markings) =
+        split_by_height(&combined, options.surface_height, options.marking_height);
     let surface_bucket = RoadMaterialBucket::from_surface(profile.surface);
-    if let Ok(clipped) = clip_mesh_to_rect(&layers.surface, rect) {
-        if !clipped.is_empty() {
+    if let Ok(clipped) = clip_mesh_to_rect(&surface, rect) {
+        if !mesh_empty(&clipped) {
             merge_into(
                 buckets
                     .entry(surface_bucket)
@@ -329,8 +357,8 @@ fn append_layers_to_buckets(
     } else {
         RoadMaterialBucket::MarkingLane
     };
-    if let Ok(clipped) = clip_mesh_to_rect(&layers.markings, rect) {
-        if !clipped.is_empty() {
+    if let Ok(clipped) = clip_mesh_to_rect(&markings, rect) {
+        if !mesh_empty(&clipped) {
             merge_into(
                 buckets
                     .entry(marking_bucket)
