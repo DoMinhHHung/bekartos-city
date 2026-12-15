@@ -565,7 +565,9 @@ fn merge_into(dst: &mut CpuRoadMesh, src: &CpuRoadMesh) -> Result<(), RoadMeshEr
 #[cfg(test)]
 mod tests {
     use super::*;
-    use game_shared::{AppConfig, RoadGeometryNetwork, RoadType};
+    use game_shared::{
+        profile_ids, AppConfig, RoadCurve, RoadGeometryNetwork, RoadType,
+    };
 
     #[test]
     fn chunk_local_coordinates_do_not_apply_finite_origin_twice() {
@@ -659,6 +661,89 @@ mod tests {
         assert!(buckets.contains_key(&RoadMaterialBucket::MarkingLane));
         assert!(!buckets.contains_key(&RoadMaterialBucket::MarkingBike));
         assert!(!buckets.contains_key(&RoadMaterialBucket::MarkingTram));
+    }
+
+    #[test]
+    fn legacy_road_crossing_three_chunks_is_clipped_into_each_chunk() {
+        let mut map = MapResource::new(64, 32, 16.0);
+        let mut roads = RoadGraph::default();
+        let curves = RoadGeometryNetwork::default();
+        let start = TileCoord { x: 8, y: 8 };
+        let end = TileCoord { x: 40, y: 8 };
+        let plan = roads
+            .plan_profile_segment(
+                &map,
+                start,
+                end,
+                profile_ids::SMALL_TWO_LANE_TWO_WAY,
+            )
+            .unwrap();
+        roads.apply_segment(&mut map, plan).unwrap();
+
+        for tile in [
+            start,
+            TileCoord { x: 24, y: 8 },
+            end,
+        ] {
+            let chunk = map.chunk_of(tile).unwrap();
+            let buckets = build_chunk_road_buckets(&map, &roads, &curves, chunk);
+            let surface = buckets
+                .get(&RoadMaterialBucket::SurfaceAsphalt)
+                .expect("road surface must reach each traversed chunk");
+            let (_, rect) = map_coord_context(&map, chunk).unwrap();
+            assert!(!surface.indices.is_empty());
+            assert!(surface.positions.iter().all(|position| {
+                rect.contains_xz(position[0], position[2])
+            }));
+        }
+    }
+
+    #[test]
+    fn committed_curve_renders_across_chunks_and_removal_clears_every_chunk() {
+        let map = MapResource::new(64, 32, 16.0);
+        let roads = RoadGraph::default();
+        let mut geometry = RoadGeometryNetwork::default();
+        let segment_id = roads.clone().reserve_segment_id().unwrap();
+        let curve = RoadCurve::quadratic(
+            RoadPoint::from_tile(TileCoord { x: 8, y: 8 }),
+            RoadPoint::from_tile(TileCoord { x: 24, y: 20 }),
+            RoadPoint::from_tile(TileCoord { x: 40, y: 8 }),
+        )
+        .unwrap();
+        let add = geometry
+            .prepare_add(
+                &map,
+                &roads,
+                segment_id,
+                curve,
+                profile_ids::SMALL_TWO_LANE_TWO_WAY,
+            )
+            .unwrap();
+        geometry.commit_add(&map, &roads, add).unwrap();
+
+        let chunks = [
+            map.chunk_of(TileCoord { x: 8, y: 8 }).unwrap(),
+            map.chunk_of(TileCoord { x: 24, y: 14 }).unwrap(),
+            map.chunk_of(TileCoord { x: 40, y: 8 }).unwrap(),
+        ];
+        for chunk in chunks {
+            let buckets = build_chunk_road_buckets(&map, &roads, &geometry, chunk);
+            assert!(
+                buckets
+                    .get(&RoadMaterialBucket::SurfaceAsphalt)
+                    .is_some_and(|mesh| !mesh.indices.is_empty()),
+                "curved road should render in chunk {chunk:?}"
+            );
+        }
+
+        let remove = geometry.prepare_remove(&roads, segment_id).unwrap();
+        geometry.commit_remove(&roads, remove).unwrap();
+        for chunk in chunks {
+            assert!(
+                build_chunk_road_buckets(&map, &roads, &geometry, chunk).is_empty(),
+                "removed curve must leave no road mesh in chunk {chunk:?}"
+            );
+        }
     }
 
     #[test]
