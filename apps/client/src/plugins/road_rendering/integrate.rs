@@ -705,9 +705,9 @@ mod tests {
         let mut geometry = RoadGeometryNetwork::default();
         let segment_id = roads.reserve_segment_id().unwrap();
         let curve = RoadCurve::quadratic(
-            RoadPoint::from_tile(TileCoord { x: 12, y: 8 }),
-            RoadPoint::from_tile(TileCoord { x: 16, y: 10 }),
-            RoadPoint::from_tile(TileCoord { x: 20, y: 8 }),
+            RoadPoint::from_tile(TileCoord { x: 15, y: 8 }),
+            RoadPoint::from_tile(TileCoord { x: 16, y: 9 }),
+            RoadPoint::from_tile(TileCoord { x: 17, y: 8 }),
         )
         .unwrap();
         let add = geometry
@@ -722,8 +722,8 @@ mod tests {
         geometry.commit_add(&map, &roads, add).unwrap();
 
         let chunks = [
-            map.chunk_of(TileCoord { x: 12, y: 8 }).unwrap(),
-            map.chunk_of(TileCoord { x: 20, y: 8 }).unwrap(),
+            map.chunk_of(TileCoord { x: 15, y: 8 }).unwrap(),
+            map.chunk_of(TileCoord { x: 16, y: 8 }).unwrap(),
         ];
         for chunk in chunks {
             let buckets = build_chunk_road_buckets(&map, &roads, &geometry, chunk);
