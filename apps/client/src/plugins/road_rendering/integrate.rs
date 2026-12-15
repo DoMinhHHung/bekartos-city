@@ -445,7 +445,7 @@ pub fn build_chunk_road_buckets_with_diagnostics(
     }
 
     report.diagnostics.junction_failures =
-        append_legacy_junctions(&mut report.buckets, roads, &legacy_edges, coords, rect);
+        append_legacy_junctions(&mut report.buckets, roads, curves, &legacy_edges, coords, rect);
     report.buckets.retain(|_, mesh| !mesh_empty(mesh));
     report
 }
@@ -550,73 +550,123 @@ fn append_clipped_layer(
 fn append_legacy_junctions(
     buckets: &mut BTreeMap<RoadMaterialBucket, CpuRoadMesh>,
     roads: &RoadGraph,
+    curves: &RoadGeometryNetwork,
     legacy_edges: &BTreeSet<RoadEdgeId>,
     coords: MapCoordContext,
     rect: ChunkClipRect,
 ) -> usize {
     let mut failures: usize = 0;
     let catalog = RoadProfileCatalog::builtin();
-    let mut nodes = BTreeSet::new();
+    let mut junction_points = BTreeSet::new();
     for edge_id in legacy_edges {
-        nodes.insert(edge_id.start);
-        nodes.insert(edge_id.end);
+        junction_points.insert(RoadPoint::from_tile(edge_id.start.0));
+        junction_points.insert(RoadPoint::from_tile(edge_id.end.0));
+    }
+    for record in curves.segments() {
+        let points = record.centerline().points();
+        if let (Some(first), Some(last)) = (points.first(), points.last()) {
+            junction_points.insert(*first);
+            junction_points.insert(*last);
+        }
     }
 
-    for node_id in nodes {
-        let Some(node) = roads.node(node_id) else {
-            continue;
-        };
-        if !(3..=8).contains(&node.degree()) {
-            continue;
+    for point in junction_points {
+        let mut arm_widths: BTreeMap<(i64, i64), f32> = BTreeMap::new();
+        let mut surface = None;
+
+        if let Ok(tile) = point.to_tile_coord() {
+            if let Some(node) = roads.node(RoadNodeId(tile)) {
+                for edge_id in node.connected_edges() {
+                    let Some(edge) = roads.edge(*edge_id) else {
+                        continue;
+                    };
+                    let Some(profile) = catalog.get(edge.profile_id) else {
+                        continue;
+                    };
+                    let other = if edge_id.start.0 == tile {
+                        edge_id.end.0
+                    } else if edge_id.end.0 == tile {
+                        edge_id.start.0
+                    } else {
+                        continue;
+                    };
+                    let dx = i64::from(other.x) - i64::from(tile.x);
+                    let dy = i64::from(other.y) - i64::from(tile.y);
+                    if let Some(key) = direction_key(dx, dy) {
+                        arm_widths
+                            .entry(key)
+                            .and_modify(|width| *width = width.max(profile_half_width_m(profile)))
+                            .or_insert_with(|| profile_half_width_m(profile));
+                    }
+                    if surface.is_none() {
+                        surface = Some(profile.surface);
+                    }
+                }
+            }
         }
 
-        let mut arms = Vec::with_capacity(node.degree());
-        let mut first_surface = None;
-        for edge_id in node.connected_edges() {
-            let Some(edge) = roads.edge(*edge_id) else {
+        for record in curves.segments() {
+            let Some(profile) = catalog.get(record.profile_id()) else {
                 continue;
             };
-            let Some(profile) = catalog.get(edge.profile_id) else {
+            let points = record.centerline().points();
+            if points.len() < 2 {
                 continue;
-            };
-            let other = if edge_id.start == node_id {
-                edge_id.end.0
-            } else if edge_id.end == node_id {
-                edge_id.start.0
-            } else {
-                continue;
-            };
-            let dx = (i64::from(other.x) - i64::from(node_id.0.x)) as f32;
-            let dy = (i64::from(other.y) - i64::from(node_id.0.y)) as f32;
-            let half_width = profile_half_width_m(profile);
-            if first_surface.is_none() {
-                first_surface = Some(profile.surface);
             }
-            arms.push(JunctionArm {
-                direction_map_xy: (dx, dy),
-                half_width_m: half_width,
-            });
+            let first = points[0];
+            let last = points[points.len() - 1];
+            let direction = if first == point {
+                Some((
+                    points[1].x().saturating_sub(first.x()),
+                    points[1].y().saturating_sub(first.y()),
+                ))
+            } else if last == point {
+                let previous = points[points.len() - 2];
+                Some((
+                    previous.x().saturating_sub(last.x()),
+                    previous.y().saturating_sub(last.y()),
+                ))
+            } else {
+                None
+            };
+            if let Some((dx, dy)) = direction {
+                if let Some(key) = direction_key(dx, dy) {
+                    arm_widths
+                        .entry(key)
+                        .and_modify(|width| *width = width.max(profile_half_width_m(profile)))
+                        .or_insert_with(|| profile_half_width_m(profile));
+                }
+                if surface.is_none() {
+                    surface = Some(profile.surface);
+                }
+            }
         }
-        if arms.len() < 3 {
+
+        if !(3..=8).contains(&arm_widths.len()) {
             continue;
         }
-        let Ok(center) = coords.point_to_local_world(RoadPoint::from_tile(node_id.0)) else {
+        let arms: Vec<JunctionArm> = arm_widths
+            .into_iter()
+            .map(|((dx, dy), half_width_m)| JunctionArm {
+                direction_map_xy: (dx as f32, dy as f32),
+                half_width_m,
+            })
+            .collect();
+        let Ok(center) = coords.point_to_local_world(point) else {
+            failures = failures.saturating_add(1);
             continue;
         };
-        let surface = first_surface.unwrap_or(RoadSurface::Asphalt);
+        let surface = surface.unwrap_or(RoadSurface::Asphalt);
         let options = BuildOptions::default();
-        let patch = match build_junction_patch(
+        let Ok(patch) = build_junction_patch(
             center,
             &arms,
             surface,
             options.surface_height + 0.002,
             &RoadMeshLimits::default(),
-        ) {
-            Ok(patch) => patch,
-            Err(_) => {
-                failures = failures.saturating_add(1);
-                continue;
-            }
+        ) else {
+            failures = failures.saturating_add(1);
+            continue;
         };
         if append_clipped_layer(
             buckets,
@@ -631,6 +681,21 @@ fn append_legacy_junctions(
         }
     }
     failures
+}
+
+fn direction_key(dx: i64, dy: i64) -> Option<(i64, i64)> {
+    if dx == 0 && dy == 0 {
+        return None;
+    }
+    let mut a = dx.unsigned_abs();
+    let mut b = dy.unsigned_abs();
+    while b != 0 {
+        let remainder = a % b;
+        a = b;
+        b = remainder;
+    }
+    let divisor = i64::try_from(a).ok()?;
+    Some((dx / divisor, dy / divisor))
 }
 
 fn merge_into(dst: &mut CpuRoadMesh, src: &CpuRoadMesh) -> Result<(), RoadMeshError> {
@@ -870,6 +935,54 @@ mod tests {
                 "removed curve must leave no road mesh in chunk {chunk:?}"
             );
         }
+    }
+
+    #[test]
+    fn curve_endpoint_joins_legacy_arms_with_a_shared_junction_patch() {
+        let mut map = MapResource::new(32, 32, 16.0);
+        let mut roads = RoadGraph::default();
+        let mut curves = RoadGeometryNetwork::default();
+        let center = TileCoord { x: 12, y: 12 };
+        for end in [
+            TileCoord { x: 8, y: 12 },
+            TileCoord { x: 16, y: 12 },
+        ] {
+            let plan = roads
+                .plan_segment(&map, center, end, RoadType::Local)
+                .unwrap();
+            roads.apply_segment(&mut map, plan).unwrap();
+        }
+        let curve = RoadCurve::quadratic(
+            RoadPoint::from_tile(center),
+            RoadPoint::from_tile(TileCoord { x: 12, y: 14 }),
+            RoadPoint::from_tile(TileCoord { x: 12, y: 16 }),
+        )
+        .unwrap();
+        let segment_id = roads.reserve_segment_id().unwrap();
+        let plan = curves
+            .prepare_add(
+                &map,
+                &roads,
+                segment_id,
+                curve,
+                profile_ids::SMALL_TWO_LANE_TWO_WAY,
+            )
+            .unwrap();
+        curves.commit_add(&map, &roads, plan).unwrap();
+
+        let chunk = map.chunk_of(center).unwrap();
+        let edges = collect_legacy_edges_for_chunk(&map, &roads, chunk);
+        let (coords, rect) = map_coord_context(&map, chunk).unwrap();
+        let mut buckets = BTreeMap::new();
+        let failures =
+            append_legacy_junctions(&mut buckets, &roads, &curves, &edges, coords, rect);
+
+        assert_eq!(failures, 0);
+        let patch = buckets
+            .get(&RoadMaterialBucket::SurfaceAsphalt)
+            .expect("mixed road endpoint patch must use the surface bucket");
+        assert_eq!(patch.positions.len(), 7);
+        assert_eq!(patch.indices.len(), 9);
     }
 
     #[test]
