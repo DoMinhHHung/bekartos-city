@@ -573,6 +573,17 @@ fn append_topology_junctions(
     let mut failures: usize = 0;
     let catalog = RoadProfileCatalog::builtin();
     let maximum_half_width = max_profile_half_width_m() + 0.35;
+    let mut adjacency = BTreeMap::new();
+    for edge in topology.topology_edges() {
+        adjacency
+            .entry(edge.start())
+            .or_insert_with(Vec::new)
+            .push((edge.segment_id(), edge.end()));
+        adjacency
+            .entry(edge.end())
+            .or_insert_with(Vec::new)
+            .push((edge.segment_id(), edge.start()));
+    }
 
     for junction in topology.junctions() {
         let point = junction.point();
@@ -596,38 +607,33 @@ fn append_topology_junctions(
         let mut arm_widths: BTreeMap<(i64, i64), f32> = BTreeMap::new();
         let mut surface = None;
 
-        for edge in topology.topology_edges() {
-            let Some(profile_id) = incidents.get(&edge.segment_id()) else {
-                continue;
-            };
-            let other = if edge.start() == point {
-                edge.end()
-            } else if edge.end() == point {
-                edge.start()
-            } else {
-                continue;
-            };
-            let (Some(dx), Some(dy)) = (
-                other.x().checked_sub(point.x()),
-                other.y().checked_sub(point.y()),
-            ) else {
-                failures = failures.saturating_add(1);
-                continue;
-            };
-            let Some(key) = direction_key(dx, dy) else {
-                continue;
-            };
-            let Some(profile) = catalog.get(*profile_id) else {
-                failures = failures.saturating_add(1);
-                continue;
-            };
-            let half_width = profile_half_width_m(profile);
-            arm_widths
-                .entry(key)
-                .and_modify(|width| *width = width.max(half_width))
-                .or_insert(half_width);
-            if surface.is_none() {
-                surface = Some(profile.surface);
+        if let Some(adjacent_edges) = adjacency.get(&point) {
+            for (segment_id, other) in adjacent_edges {
+                let Some(profile_id) = incidents.get(segment_id) else {
+                    continue;
+                };
+                let (Some(dx), Some(dy)) = (
+                    other.x().checked_sub(point.x()),
+                    other.y().checked_sub(point.y()),
+                ) else {
+                    failures = failures.saturating_add(1);
+                    continue;
+                };
+                let Some(key) = direction_key(dx, dy) else {
+                    continue;
+                };
+                let Some(profile) = catalog.get(*profile_id) else {
+                    failures = failures.saturating_add(1);
+                    continue;
+                };
+                let half_width = profile_half_width_m(profile);
+                arm_widths
+                    .entry(key)
+                    .and_modify(|width| *width = width.max(half_width))
+                    .or_insert(half_width);
+                if surface.is_none() {
+                    surface = Some(profile.surface);
+                }
             }
         }
 
