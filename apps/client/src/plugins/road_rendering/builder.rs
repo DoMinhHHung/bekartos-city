@@ -1119,6 +1119,15 @@ mod tests {
     }
 
     #[test]
+    fn default_road_layers_are_above_terrain_and_separated() {
+        let options = BuildOptions::default();
+        assert!(options.surface_height > 0.1);
+        assert!(options.marking_height > options.surface_height);
+        assert!((options.surface_height - 0.12).abs() < f32::EPSILON);
+        assert!((options.marking_height - 0.13).abs() < f32::EPSILON);
+    }
+
+    #[test]
     fn vertices_finite_indices_valid() {
         let mesh = build_road_mesh(
             &line_polyline((0, 0), (256, 0)),
