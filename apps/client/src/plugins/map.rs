@@ -3,15 +3,15 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 type RoadMeshVisualFilter = Or<(With<RoadSurfaceVisual>, With<RoadMarkingVisual>)>;
 type RoadMeshVisualQuery<'w, 's> = Query<'w, 's, (), RoadMeshVisualFilter>;
 
+use super::road_rendering::{
+    RoadChunkBuildDiagnostics, RoadMaterialPalette, RoadMeshAssetCache,
+    build_chunk_road_buckets_with_diagnostics, cpu_mesh_to_bevy, road_halo_tiles,
+    road_root_world_translation,
+};
 use bevy::{prelude::*, window::PrimaryWindow};
 use game_shared::{
     BuildingId, ChunkCoord, MapResource, RoadGeometryNetwork, RoadGraph, RoadGraphChanged,
     TileChanged, TileCoord, TileData, ZoneDensity, ZoneKind,
-};
-use super::road_rendering::{
-    build_chunk_road_buckets_with_diagnostics, cpu_mesh_to_bevy, road_halo_tiles,
-    road_root_world_translation, RoadChunkBuildDiagnostics, RoadMaterialPalette,
-    RoadMeshAssetCache,
 };
 use simulation::SimulationStartupSet;
 
@@ -146,17 +146,19 @@ impl ChunkBaseAssetCache {
             }
             let tile_visual_size = (tile_size - 0.75).max(1.0);
             let zone_size = (tile_size * 0.76).max(1.0);
-            self.tile_mesh = Some(meshes.add(Cuboid::new(
-                tile_visual_size,
-                0.2,
-                tile_visual_size,
-            )));
+            self.tile_mesh = Some(meshes.add(Cuboid::new(tile_visual_size, 0.2, tile_visual_size)));
             self.zone_mesh = Some(meshes.add(Cuboid::new(zone_size, 0.08, zone_size)));
             self.tile_size_bits = Some(tile_size.to_bits());
         }
         (
-            self.tile_mesh.as_ref().expect("tile mesh initialized").clone(),
-            self.zone_mesh.as_ref().expect("zone mesh initialized").clone(),
+            self.tile_mesh
+                .as_ref()
+                .expect("tile mesh initialized")
+                .clone(),
+            self.zone_mesh
+                .as_ref()
+                .expect("zone mesh initialized")
+                .clone(),
         )
     }
 }
@@ -690,8 +692,12 @@ fn spawn_chunk_visual(
 
                     if tile.zone != ZoneKind::None {
                         let zone_color = zone_overlay_color(tile.zone, tile.density);
-                        let zone_material =
-                            cached_material(materials, &mut base_assets.materials, zone_color, true);
+                        let zone_material = cached_material(
+                            materials,
+                            &mut base_assets.materials,
+                            zone_color,
+                            true,
+                        );
                         parent.spawn((
                             Mesh3d(zone_mesh.clone()),
                             MeshMaterial3d(zone_material),
@@ -700,8 +706,6 @@ fn spawn_chunk_visual(
                             BasePresentationColor(zone_color),
                         ));
                     }
-
-
                 }
             }
 
@@ -1127,7 +1131,6 @@ fn sync_remove_hover_visual(
     ));
 }
 
-
 fn zone_overlay_color(kind: ZoneKind, density: ZoneDensity) -> Color {
     match (kind, density) {
         (ZoneKind::Residential, ZoneDensity::Low) => Color::srgba(0.18, 0.78, 0.34, 0.48),
@@ -1187,15 +1190,12 @@ mod tests {
         assert_ne!(first_zone.id(), second_zone.id());
 
         {
-            let mut materials = app
-                .world_mut()
-                .resource_mut::<Assets<StandardMaterial>>();
+            let mut materials = app.world_mut().resource_mut::<Assets<StandardMaterial>>();
             let mut material_cache = HashMap::new();
             let terrain = Color::srgb(0.18, 0.25, 0.19);
             let first = cached_material(&mut materials, &mut material_cache, terrain, false);
             for _ in 0..32 {
-                let repeated =
-                    cached_material(&mut materials, &mut material_cache, terrain, false);
+                let repeated = cached_material(&mut materials, &mut material_cache, terrain, false);
                 assert_eq!(first.id(), repeated.id());
             }
             let overlay = cached_material(&mut materials, &mut material_cache, terrain, true);

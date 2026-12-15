@@ -14,16 +14,16 @@ use game_shared::{
 use simulation::CommandQueue;
 
 use super::{
-    road_rendering::{
-        build_local_road_preview, cpu_mesh_to_bevy, replace_bevy_mesh, CpuRoadMesh,
-        CpuRoadMeshLayers,
-    },
     buildings::ClientBuildingIndex,
     camera::{
         CameraRigState, CameraUpdateSet, CameraZoomFrameSuppression, CityCamera, screen_to_tile_3d,
         tile_to_ground_xz,
     },
     map::{ChunkRenderCache, MapUpdateSet, RemovePresentationState, RemoveTarget},
+    road_rendering::{
+        CpuRoadMesh, CpuRoadMeshLayers, build_local_road_preview, cpu_mesh_to_bevy,
+        replace_bevy_mesh,
+    },
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -270,11 +270,7 @@ fn spawn_road_preview(
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     commands
-        .spawn((
-            Transform::default(),
-            Visibility::Hidden,
-            RoadPreviewVisual,
-        ))
+        .spawn((Transform::default(), Visibility::Hidden, RoadPreviewVisual))
         .with_children(|parent| {
             for layer in [
                 RoadPreviewMeshLayer::Surface,
@@ -954,10 +950,7 @@ fn update_road_preview(
     world: RoadPreviewResources<'_>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    preview: Single<
-        (&mut Transform, &mut Visibility, &Children),
-        With<RoadPreviewVisual>,
-    >,
+    preview: Single<(&mut Transform, &mut Visibility, &Children), With<RoadPreviewVisual>>,
     preview_layers: Query<(
         &RoadPreviewMeshLayer,
         &Mesh3d,

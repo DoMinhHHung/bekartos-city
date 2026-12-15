@@ -1,4 +1,3 @@
-
 mod adapter;
 mod builder;
 mod clip;
@@ -7,9 +6,8 @@ mod preview;
 
 pub use adapter::{cpu_mesh_to_bevy, replace_bevy_mesh};
 pub use builder::{CpuRoadMesh, CpuRoadMeshLayers};
-pub use preview::build_local_road_preview;
 pub use integrate::{
-    build_chunk_road_buckets_with_diagnostics, road_halo_tiles,
-    road_root_world_translation, RoadChunkBuildDiagnostics, RoadMaterialPalette,
-    RoadMeshAssetCache,
+    RoadChunkBuildDiagnostics, RoadMaterialPalette, RoadMeshAssetCache,
+    build_chunk_road_buckets_with_diagnostics, road_halo_tiles, road_root_world_translation,
 };
+pub use preview::build_local_road_preview;

@@ -1,18 +1,17 @@
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use bevy::prelude::*;
 use game_shared::{
-    ChunkCoord, MapResource, RoadEdge, RoadEdgeId, RoadGeometryNetwork, RoadGraph, RoadNodeId,
-    RoadPoint, RoadPolyline, RoadProfile, RoadProfileCatalog, RoadSurface, TileCoord,
-    ROAD_GEOMETRY_QUANTA_PER_TILE,
+    ChunkCoord, MapResource, ROAD_GEOMETRY_QUANTA_PER_TILE, RoadEdge, RoadEdgeId,
+    RoadGeometryNetwork, RoadGraph, RoadNodeId, RoadPoint, RoadPolyline, RoadProfile,
+    RoadProfileCatalog, RoadSurface, TileCoord,
 };
 
 use super::builder::{
-    build_junction_patch, build_road_mesh_layers, BuildOptions, CpuRoadMesh, JunctionArm,
-    MapCoordContext, RoadMeshError, RoadMeshLimits,
+    BuildOptions, CpuRoadMesh, JunctionArm, MapCoordContext, RoadMeshError, RoadMeshLimits,
+    build_junction_patch, build_road_mesh_layers,
 };
-use super::clip::{clip_mesh_to_rect, ChunkClipRect};
+use super::clip::{ChunkClipRect, clip_mesh_to_rect};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum RoadMaterialBucket {
@@ -159,9 +158,7 @@ pub fn profile_half_width_m(profile: &RoadProfile) -> f32 {
         let half = pedestrian_half.max(tram_half);
         (half, half)
     } else if profile.lanes.is_one_way() {
-        let half = motor_lane
-            * profile.lanes.forward.max(profile.lanes.reverse) as f32
-            * 0.5;
+        let half = motor_lane * profile.lanes.forward.max(profile.lanes.reverse) as f32 * 0.5;
         (half, half)
     } else {
         (
@@ -214,8 +211,8 @@ fn map_coord_context(
     let origin_qx = i64::from(minimum.x).checked_mul(ROAD_GEOMETRY_QUANTA_PER_TILE)?;
     let origin_qy = i64::from(minimum.y).checked_mul(ROAD_GEOMETRY_QUANTA_PER_TILE)?;
 
-    let coords = MapCoordContext::infinite(tile_size)
-        .with_chunk_origin_quanta(origin_qx, origin_qy);
+    let coords =
+        MapCoordContext::infinite(tile_size).with_chunk_origin_quanta(origin_qx, origin_qy);
 
     let width_tiles = (maximum.x as i64 - minimum.x as i64) as f32;
     let height_tiles = (maximum.y as i64 - minimum.y as i64) as f32;
@@ -288,10 +285,7 @@ fn centerline_touches_chunk(
         return false;
     };
     let tile_size = map.tile_size_meters;
-    if !tile_size.is_finite()
-        || tile_size <= 0.0
-        || !half_width_m.is_finite()
-        || half_width_m < 0.0
+    if !tile_size.is_finite() || tile_size <= 0.0 || !half_width_m.is_finite() || half_width_m < 0.0
     {
         return false;
     }
@@ -399,14 +393,9 @@ pub fn build_chunk_road_buckets_with_diagnostics(
         if !centerline_touches_chunk(&poly, map, chunk, profile_half_width_m(profile)) {
             continue;
         }
-        if let Err(error) = append_to_buckets(
-            &mut report.buckets,
-            &poly,
-            profile,
-            coords,
-            options,
-            rect,
-        ) {
+        if let Err(error) =
+            append_to_buckets(&mut report.buckets, &poly, profile, coords, options, rect)
+        {
             report.diagnostics.source_failures =
                 report.diagnostics.source_failures.saturating_add(1);
             if error == RoadMeshError::BudgetExceeded {
@@ -426,14 +415,9 @@ pub fn build_chunk_road_buckets_with_diagnostics(
         if !centerline_touches_chunk(poly, map, chunk, profile_half_width_m(profile)) {
             continue;
         }
-        if let Err(error) = append_to_buckets(
-            &mut report.buckets,
-            poly,
-            profile,
-            coords,
-            options,
-            rect,
-        ) {
+        if let Err(error) =
+            append_to_buckets(&mut report.buckets, poly, profile, coords, options, rect)
+        {
             report.diagnostics.source_failures =
                 report.diagnostics.source_failures.saturating_add(1);
             if error == RoadMeshError::BudgetExceeded {
@@ -443,8 +427,14 @@ pub fn build_chunk_road_buckets_with_diagnostics(
         }
     }
 
-    report.diagnostics.junction_failures =
-        append_endpoint_junctions(&mut report.buckets, roads, curves, &legacy_edges, coords, rect);
+    report.diagnostics.junction_failures = append_endpoint_junctions(
+        &mut report.buckets,
+        roads,
+        curves,
+        &legacy_edges,
+        coords,
+        rect,
+    );
     report.buckets.retain(|_, mesh| !mesh_empty(mesh));
     report
 }
@@ -803,19 +793,20 @@ fn merge_into(dst: &mut CpuRoadMesh, src: &CpuRoadMesh) -> Result<(), RoadMeshEr
     dst.normals.extend_from_slice(&src.normals);
     dst.uvs.extend_from_slice(&src.uvs);
     for index in &src.indices {
-        dst.indices
-            .push(index.checked_add(base).ok_or(RoadMeshError::ArithmeticOverflow)?);
+        dst.indices.push(
+            index
+                .checked_add(base)
+                .ok_or(RoadMeshError::ArithmeticOverflow)?,
+        );
     }
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use super::super::adapter::cpu_mesh_to_bevy;
-    use game_shared::{
-        profile_ids, AppConfig, RoadCurve, RoadGeometryNetwork, RoadType,
-    };
+    use super::*;
+    use game_shared::{AppConfig, RoadCurve, RoadGeometryNetwork, RoadType, profile_ids};
 
     #[test]
     fn chunk_mesh_asset_handles_stay_bounded_across_rebuild_and_unload_cycles() {
@@ -839,10 +830,8 @@ mod tests {
 
             for _ in 0..16 {
                 cache.release_chunk(&mut meshes, chunk);
-                let surface =
-                    meshes.add(cpu_mesh_to_bevy(&CpuRoadMesh::new(RoadSurface::Asphalt)));
-                let marking =
-                    meshes.add(cpu_mesh_to_bevy(&CpuRoadMesh::new(RoadSurface::Asphalt)));
+                let surface = meshes.add(cpu_mesh_to_bevy(&CpuRoadMesh::new(RoadSurface::Asphalt)));
+                let marking = meshes.add(cpu_mesh_to_bevy(&CpuRoadMesh::new(RoadSurface::Asphalt)));
                 previous_handles.push(surface.clone());
                 previous_handles.push(marking.clone());
                 cache.record(chunk, &surface, 4, 6);
@@ -856,9 +845,11 @@ mod tests {
             }
 
             cache.release_chunk(&mut meshes, chunk);
-            assert!(previous_handles
-                .iter()
-                .all(|handle| meshes.get(handle.id()).is_none()));
+            assert!(
+                previous_handles
+                    .iter()
+                    .all(|handle| meshes.get(handle.id()).is_none())
+            );
             assert!(meshes.get(retained.id()).is_some());
             retained_id
         };
@@ -988,20 +979,11 @@ mod tests {
         let start = TileCoord { x: 4, y: 8 };
         let end = TileCoord { x: 8, y: 8 };
         let plan = roads
-            .plan_profile_segment(
-                &map,
-                start,
-                end,
-                game_shared::profile_ids::BUS_SERVICE_ONLY,
-            )
+            .plan_profile_segment(&map, start, end, game_shared::profile_ids::BUS_SERVICE_ONLY)
             .unwrap();
         roads.apply_segment(&mut map, plan).unwrap();
-        let buckets = build_chunk_road_buckets(
-            &map,
-            &roads,
-            &geometry,
-            map.chunk_of(start).unwrap(),
-        );
+        let buckets =
+            build_chunk_road_buckets(&map, &roads, &geometry, map.chunk_of(start).unwrap());
         assert!(buckets.contains_key(&RoadMaterialBucket::SurfaceAsphalt));
         assert!(buckets.contains_key(&RoadMaterialBucket::MarkingBus));
         assert!(buckets.contains_key(&RoadMaterialBucket::MarkingLane));
@@ -1017,20 +999,11 @@ mod tests {
         let start = TileCoord { x: 8, y: 8 };
         let end = TileCoord { x: 40, y: 8 };
         let plan = roads
-            .plan_profile_segment(
-                &map,
-                start,
-                end,
-                profile_ids::SMALL_TWO_LANE_TWO_WAY,
-            )
+            .plan_profile_segment(&map, start, end, profile_ids::SMALL_TWO_LANE_TWO_WAY)
             .unwrap();
         roads.apply_segment(&mut map, plan).unwrap();
 
-        for tile in [
-            start,
-            TileCoord { x: 24, y: 8 },
-            end,
-        ] {
+        for tile in [start, TileCoord { x: 24, y: 8 }, end] {
             let chunk = map.chunk_of(tile).unwrap();
             let buckets = build_chunk_road_buckets(&map, &roads, &curves, chunk);
             let surface = buckets
@@ -1038,9 +1011,12 @@ mod tests {
                 .expect("road surface must reach each traversed chunk");
             let (_, rect) = map_coord_context(&map, chunk).unwrap();
             assert!(!surface.indices.is_empty());
-            assert!(surface.positions.iter().all(|position| {
-                rect.contains_xz(position[0], position[2])
-            }));
+            assert!(
+                surface
+                    .positions
+                    .iter()
+                    .all(|position| { rect.contains_xz(position[0], position[2]) })
+            );
         }
     }
 
@@ -1133,14 +1109,8 @@ mod tests {
         let edges = collect_legacy_edges_for_chunk(&map, &roads, chunk);
         let (coords, rect) = map_coord_context(&map, chunk).unwrap();
         let mut buckets = BTreeMap::new();
-        let failures = append_endpoint_junctions(
-            &mut buckets,
-            &roads,
-            &curves,
-            &edges,
-            coords,
-            rect,
-        );
+        let failures =
+            append_endpoint_junctions(&mut buckets, &roads, &curves, &edges, coords, rect);
 
         assert_eq!(failures, 0);
         let patch = buckets
@@ -1156,10 +1126,7 @@ mod tests {
         let mut roads = RoadGraph::default();
         let mut curves = RoadGeometryNetwork::default();
         let center = TileCoord { x: 12, y: 12 };
-        for end in [
-            TileCoord { x: 8, y: 12 },
-            TileCoord { x: 16, y: 12 },
-        ] {
+        for end in [TileCoord { x: 8, y: 12 }, TileCoord { x: 16, y: 12 }] {
             let plan = roads
                 .plan_segment(&map, center, end, RoadType::Local)
                 .unwrap();
@@ -1211,7 +1178,9 @@ mod tests {
             TileCoord { x: 8, y: 12 },
             TileCoord { x: 12, y: 16 },
         ] {
-            let plan = roads.plan_segment(&map, center, end, RoadType::Local).unwrap();
+            let plan = roads
+                .plan_segment(&map, center, end, RoadType::Local)
+                .unwrap();
             roads.apply_segment(&mut map, plan).unwrap();
         }
         let before_edges = roads.edge_count();

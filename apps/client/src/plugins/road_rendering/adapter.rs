@@ -1,4 +1,3 @@
-
 use bevy::render::mesh::{Indices, Mesh, PrimitiveTopology};
 
 use super::builder::CpuRoadMesh;
@@ -23,10 +22,8 @@ pub fn replace_bevy_mesh(mesh: &mut Mesh, cpu: CpuRoadMesh) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::plugins::road_rendering::builder::{
-        build_road_mesh, BuildOptions, MapCoordContext,
-    };
-    use game_shared::{profile_ids, RoadPoint, RoadPolyline, RoadProfileCatalog};
+    use crate::plugins::road_rendering::builder::{BuildOptions, MapCoordContext, build_road_mesh};
+    use game_shared::{RoadPoint, RoadPolyline, RoadProfileCatalog, profile_ids};
 
     #[test]
     fn adapter_produces_triangle_list_mesh() {

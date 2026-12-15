@@ -1,4 +1,3 @@
-
 use super::builder::{CpuRoadMesh, RoadMeshError, RoadMeshLimits};
 
 #[derive(Clone, Copy, Debug)]
@@ -46,15 +45,19 @@ pub fn clip_mesh_to_rect_with_limits(
     }
 
     let mut out = CpuRoadMesh::new(mesh.surface);
-    out.positions.reserve(mesh.positions.len().min(limits.max_vertices));
-    out.normals.reserve(mesh.normals.len().min(limits.max_vertices));
+    out.positions
+        .reserve(mesh.positions.len().min(limits.max_vertices));
+    out.normals
+        .reserve(mesh.normals.len().min(limits.max_vertices));
     out.uvs.reserve(mesh.uvs.len().min(limits.max_vertices));
-    out.indices.reserve(mesh.indices.len().min(limits.max_indices));
+    out.indices
+        .reserve(mesh.indices.len().min(limits.max_indices));
 
     for tri in mesh.indices.as_chunks::<3>().0 {
         let mut polygon: Vec<Vertex> = Vec::with_capacity(8);
         for &raw_index in tri {
-            let index = usize::try_from(raw_index).map_err(|_| RoadMeshError::DegenerateTriangle)?;
+            let index =
+                usize::try_from(raw_index).map_err(|_| RoadMeshError::DegenerateTriangle)?;
             if index >= mesh.positions.len() {
                 return Err(RoadMeshError::DegenerateTriangle);
             }
@@ -67,7 +70,11 @@ pub fn clip_mesh_to_rect_with_limits(
             {
                 return Err(RoadMeshError::NonFiniteOutput);
             }
-            polygon.push(Vertex { pos: position, normal, uv });
+            polygon.push(Vertex {
+                pos: position,
+                normal,
+                uv,
+            });
         }
 
         polygon = clip_poly_xz(
@@ -99,8 +106,7 @@ pub fn clip_mesh_to_rect_with_limits(
             let a = polygon[0].pos;
             let b = polygon[index].pos;
             let c = polygon[index + 1].pos;
-            let up_cross =
-                (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]);
+            let up_cross = (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]);
             if !up_cross.is_finite() {
                 return Err(RoadMeshError::NonFiniteOutput);
             }
@@ -134,8 +140,7 @@ pub fn clip_mesh_to_rect_with_limits(
         if next_vertices > limits.max_vertices || next_indices > limits.max_indices {
             return Err(RoadMeshError::BudgetExceeded);
         }
-        let base = u32::try_from(out.positions.len())
-            .map_err(|_| RoadMeshError::BudgetExceeded)?;
+        let base = u32::try_from(out.positions.len()).map_err(|_| RoadMeshError::BudgetExceeded)?;
         for vertex in &polygon {
             if !vertex.normal.iter().all(|value| value.is_finite())
                 || !vertex.uv.iter().all(|value| value.is_finite())
@@ -211,11 +216,14 @@ fn intersect_z(a: Vertex, b: Vertex, z: f32) -> Vertex {
 }
 
 fn normalize_normal(normal: [f32; 3]) -> [f32; 3] {
-    let length_squared =
-        normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2];
+    let length_squared = normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2];
     if length_squared > 1e-12 && length_squared.is_finite() {
         let inverse = length_squared.sqrt().recip();
-        [normal[0] * inverse, normal[1] * inverse, normal[2] * inverse]
+        [
+            normal[0] * inverse,
+            normal[1] * inverse,
+            normal[2] * inverse,
+        ]
     } else {
         [0.0, 1.0, 0.0]
     }

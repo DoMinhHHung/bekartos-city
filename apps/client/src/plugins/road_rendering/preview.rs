@@ -1,12 +1,11 @@
-
 use bevy::prelude::Vec3;
 use game_shared::{
-    profile_ids, MapResource, RoadPoint, RoadPolyline, RoadProfileCatalog, RoadProfileId,
-    TileCoord, ROAD_GEOMETRY_QUANTA_PER_TILE,
+    MapResource, ROAD_GEOMETRY_QUANTA_PER_TILE, RoadPoint, RoadPolyline, RoadProfileCatalog,
+    RoadProfileId, TileCoord, profile_ids,
 };
 
 use super::builder::{
-    build_road_mesh_layers, BuildOptions, CpuRoadMeshLayers, MapCoordContext, RoadMeshError,
+    BuildOptions, CpuRoadMeshLayers, MapCoordContext, RoadMeshError, build_road_mesh_layers,
 };
 
 #[derive(Clone, Debug)]
@@ -23,18 +22,10 @@ pub fn build_local_road_preview(
     if start == end || map.tile_center(start).is_none() || map.tile_center(end).is_none() {
         return Err(RoadMeshError::DegenerateSegment);
     }
-    let polyline = RoadPolyline::new(vec![
-        RoadPoint::from_tile(start),
-        RoadPoint::from_tile(end),
-    ])
-    .map_err(|_| RoadMeshError::DegenerateSegment)?;
+    let polyline = RoadPolyline::new(vec![RoadPoint::from_tile(start), RoadPoint::from_tile(end)])
+        .map_err(|_| RoadMeshError::DegenerateSegment)?;
 
-    build_road_preview_polyline(
-        map,
-        &polyline,
-        profile_ids::SMALL_TWO_LANE_TWO_WAY,
-        start,
-    )
+    build_road_preview_polyline(map, &polyline, profile_ids::SMALL_TWO_LANE_TWO_WAY, start)
 }
 
 pub fn build_road_preview_polyline(
@@ -43,7 +34,9 @@ pub fn build_road_preview_polyline(
     profile_id: RoadProfileId,
     anchor: TileCoord,
 ) -> Result<RoadPreviewGeometry, RoadMeshError> {
-    let center = map.tile_center(anchor).ok_or(RoadMeshError::InvalidOptions)?;
+    let center = map
+        .tile_center(anchor)
+        .ok_or(RoadMeshError::InvalidOptions)?;
     let point = RoadPoint::from_tile(anchor);
     if polyline.points().first().copied() != Some(point) {
         return Err(RoadMeshError::InvalidOptions);
@@ -87,12 +80,14 @@ mod tests {
         assert!((preview.origin.z + center.y).abs() < 1e-5);
         assert!(!preview.layers.surface.indices.is_empty());
         assert!(!preview.layers.lane_markings.indices.is_empty());
-        assert!(preview
-            .layers
-            .surface
-            .positions
-            .iter()
-            .all(|point| point.iter().all(|value| value.is_finite())));
+        assert!(
+            preview
+                .layers
+                .surface
+                .positions
+                .iter()
+                .all(|point| point.iter().all(|value| value.is_finite()))
+        );
         let max_x = preview
             .layers
             .surface
@@ -106,16 +101,9 @@ mod tests {
     #[test]
     fn preview_root_matches_camera_ground_coordinates_for_positive_and_negative_map_y() {
         let map = MapResource::new(64, 32, 16.0);
-        for anchor in [
-            TileCoord { x: 8, y: 4 },
-            TileCoord { x: 8, y: 24 },
-        ] {
-            let preview = build_local_road_preview(
-                &map,
-                anchor,
-                TileCoord { x: 10, y: anchor.y },
-            )
-            .unwrap();
+        for anchor in [TileCoord { x: 8, y: 4 }, TileCoord { x: 8, y: 24 }] {
+            let preview =
+                build_local_road_preview(&map, anchor, TileCoord { x: 10, y: anchor.y }).unwrap();
             let center = map.tile_center(anchor).unwrap();
             assert!((preview.origin.x - center.x).abs() < 1e-5);
             assert!((preview.origin.z + center.y).abs() < 1e-5);
@@ -125,18 +113,12 @@ mod tests {
     #[test]
     fn reversed_drag_keeps_geometry_anchored_to_its_start_tile() {
         let map = MapResource::new(64, 32, 16.0);
-        let forward = build_local_road_preview(
-            &map,
-            TileCoord { x: 8, y: 8 },
-            TileCoord { x: 10, y: 8 },
-        )
-        .unwrap();
-        let reverse = build_local_road_preview(
-            &map,
-            TileCoord { x: 10, y: 8 },
-            TileCoord { x: 8, y: 8 },
-        )
-        .unwrap();
+        let forward =
+            build_local_road_preview(&map, TileCoord { x: 8, y: 8 }, TileCoord { x: 10, y: 8 })
+                .unwrap();
+        let reverse =
+            build_local_road_preview(&map, TileCoord { x: 10, y: 8 }, TileCoord { x: 8, y: 8 })
+                .unwrap();
         let forward_max = forward
             .layers
             .surface

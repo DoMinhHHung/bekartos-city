@@ -1,6 +1,5 @@
-
 use game_shared::{
-    RoadPoint, RoadPolyline, RoadProfile, RoadSurface, TransitWay, ROAD_GEOMETRY_QUANTA_PER_TILE,
+    ROAD_GEOMETRY_QUANTA_PER_TILE, RoadPoint, RoadPolyline, RoadProfile, RoadSurface, TransitWay,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -301,8 +300,7 @@ impl CrossSectionLayout {
         } else {
             if profile.bus_lanes.forward > 0 {
                 let inner = median * 0.5
-                    + motor_lane
-                        * (profile.lanes.forward - profile.bus_lanes.forward) as f32;
+                    + motor_lane * (profile.lanes.forward - profile.bus_lanes.forward) as f32;
                 let outer = median * 0.5 + motor_lane * profile.lanes.forward as f32;
                 if inner.abs() > marking_half_width * 2.0 {
                     bus_markings.push(Band {
@@ -317,10 +315,8 @@ impl CrossSectionLayout {
             }
             if profile.bus_lanes.reverse > 0 {
                 let inner = -(median * 0.5
-                    + motor_lane
-                        * (profile.lanes.reverse - profile.bus_lanes.reverse) as f32);
-                let outer =
-                    -(median * 0.5 + motor_lane * profile.lanes.reverse as f32);
+                    + motor_lane * (profile.lanes.reverse - profile.bus_lanes.reverse) as f32);
+                let outer = -(median * 0.5 + motor_lane * profile.lanes.reverse as f32);
                 if inner.abs() > marking_half_width * 2.0 {
                     bus_markings.push(Band {
                         left: inner - marking_half_width,
@@ -555,7 +551,11 @@ fn append_upward_triangle(
     c: u32,
     limits: &RoadMeshLimits,
 ) -> Result<(), RoadMeshError> {
-    if mesh.indices.len().checked_add(3).ok_or(RoadMeshError::ArithmeticOverflow)?
+    if mesh
+        .indices
+        .len()
+        .checked_add(3)
+        .ok_or(RoadMeshError::ArithmeticOverflow)?
         > limits.max_indices
     {
         return Err(RoadMeshError::BudgetExceeded);
@@ -563,8 +563,7 @@ fn append_upward_triangle(
     let pa = mesh.positions[a as usize];
     let pb = mesh.positions[b as usize];
     let pc = mesh.positions[c as usize];
-    let cross_y =
-        (pb[2] - pa[2]) * (pc[0] - pa[0]) - (pb[0] - pa[0]) * (pc[2] - pa[2]);
+    let cross_y = (pb[2] - pa[2]) * (pc[0] - pa[0]) - (pb[0] - pa[0]) * (pc[2] - pa[2]);
     if !cross_y.is_finite() {
         return Err(RoadMeshError::NonFiniteOutput);
     }
@@ -595,12 +594,20 @@ fn extrude_band_joined(
     let index_add = (n - 1)
         .checked_mul(6)
         .ok_or(RoadMeshError::ArithmeticOverflow)?;
-    if mesh.positions.len().checked_add(vertex_add).ok_or(RoadMeshError::ArithmeticOverflow)?
+    if mesh
+        .positions
+        .len()
+        .checked_add(vertex_add)
+        .ok_or(RoadMeshError::ArithmeticOverflow)?
         > limits.max_vertices
     {
         return Err(RoadMeshError::BudgetExceeded);
     }
-    if mesh.indices.len().checked_add(index_add).ok_or(RoadMeshError::ArithmeticOverflow)?
+    if mesh
+        .indices
+        .len()
+        .checked_add(index_add)
+        .ok_or(RoadMeshError::ArithmeticOverflow)?
         > limits.max_indices
     {
         return Err(RoadMeshError::BudgetExceeded);
@@ -644,9 +651,8 @@ fn extrude_band_joined(
     for i in 0..(n - 1) {
         let i0 = base + (i as u32) * 2;
         let next = &frames[i + 1];
-        let bevel_pair = (frame_positions_match(&frames[i], next))
-            && low_offset < 0.0
-            && high_offset > 0.0;
+        let bevel_pair =
+            (frame_positions_match(&frames[i], next)) && low_offset < 0.0 && high_offset > 0.0;
         append_upward_triangle(mesh, i0, i0 + 1, i0 + 2, limits)?;
         if bevel_pair {
             append_upward_triangle(mesh, i0, i0 + 3, i0 + 1, limits)?;
@@ -666,9 +672,17 @@ fn add_end_cap(
     is_start: bool,
     limits: &RoadMeshLimits,
 ) -> Result<(), RoadMeshError> {
-    if mesh.positions.len().checked_add(4).ok_or(RoadMeshError::ArithmeticOverflow)?
+    if mesh
+        .positions
+        .len()
+        .checked_add(4)
+        .ok_or(RoadMeshError::ArithmeticOverflow)?
         > limits.max_vertices
-        || mesh.indices.len().checked_add(6).ok_or(RoadMeshError::ArithmeticOverflow)?
+        || mesh
+            .indices
+            .len()
+            .checked_add(6)
+            .ok_or(RoadMeshError::ArithmeticOverflow)?
             > limits.max_indices
     {
         return Err(RoadMeshError::BudgetExceeded);
@@ -741,8 +755,7 @@ fn validate_mesh(mesh: &CpuRoadMesh) -> Result<(), RoadMeshError> {
         let pa = mesh.positions[a as usize];
         let pb = mesh.positions[b as usize];
         let pc = mesh.positions[c as usize];
-        let cross_y =
-            (pb[2] - pa[2]) * (pc[0] - pa[0]) - (pb[0] - pa[0]) * (pc[2] - pa[2]);
+        let cross_y = (pb[2] - pa[2]) * (pc[0] - pa[0]) - (pb[0] - pa[0]) * (pc[2] - pa[2]);
         if !cross_y.is_finite() || cross_y <= 1e-10 {
             return Err(RoadMeshError::DegenerateTriangle);
         }
@@ -774,7 +787,9 @@ pub fn build_road_mesh_layers(
     {
         return Err(RoadMeshError::InvalidOptions);
     }
-    profile.validate().map_err(|_| RoadMeshError::InvalidProfile)?;
+    profile
+        .validate()
+        .map_err(|_| RoadMeshError::InvalidProfile)?;
     let layout = CrossSectionLayout::from_profile(profile)?;
     let frames = sample_frames(points, &coords, options.limits.miter_limit)?;
 
@@ -913,14 +928,16 @@ fn append_mesh(
     if next_vertices > limits.max_vertices || next_indices > limits.max_indices {
         return Err(RoadMeshError::BudgetExceeded);
     }
-    let base = u32::try_from(destination.positions.len())
-        .map_err(|_| RoadMeshError::BudgetExceeded)?;
+    let base =
+        u32::try_from(destination.positions.len()).map_err(|_| RoadMeshError::BudgetExceeded)?;
     destination.positions.extend_from_slice(&source.positions);
     destination.normals.extend_from_slice(&source.normals);
     destination.uvs.extend_from_slice(&source.uvs);
     for index in &source.indices {
         destination.indices.push(
-            index.checked_add(base).ok_or(RoadMeshError::ArithmeticOverflow)?,
+            index
+                .checked_add(base)
+                .ok_or(RoadMeshError::ArithmeticOverflow)?,
         );
     }
     Ok(())
@@ -1027,7 +1044,7 @@ pub fn build_junction_patch(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use game_shared::{profile_ids, RoadPoint, RoadPolyline, RoadProfileCatalog};
+    use game_shared::{RoadPoint, RoadPolyline, RoadProfileCatalog, profile_ids};
 
     fn catalog_profile(id: game_shared::RoadProfileId) -> &'static RoadProfile {
         RoadProfileCatalog::builtin()
@@ -1112,15 +1129,21 @@ mod tests {
         )
         .unwrap();
         let bounds_z = |m: &CpuRoadMesh| {
-            let min = m.positions.iter().map(|p| p[2]).fold(f32::INFINITY, f32::min);
-            let max = m.positions.iter().map(|p| p[2]).fold(f32::NEG_INFINITY, f32::max);
+            let min = m
+                .positions
+                .iter()
+                .map(|p| p[2])
+                .fold(f32::INFINITY, f32::min);
+            let max = m
+                .positions
+                .iter()
+                .map(|p| p[2])
+                .fold(f32::NEG_INFINITY, f32::max);
             (min, max)
         };
         let (fwd_min, fwd_max) = bounds_z(&fwd);
         let (rev_min, rev_max) = bounds_z(&rev);
-        assert!(
-            (fwd_min - rev_min).abs() > 1e-4 || (fwd_max - rev_max).abs() > 1e-4
-        );
+        assert!((fwd_min - rev_min).abs() > 1e-4 || (fwd_max - rev_max).abs() > 1e-4);
     }
 
     #[test]
@@ -1258,10 +1281,22 @@ mod tests {
     #[test]
     fn junction_four_way_supports_unequal_arm_widths() {
         let arms = [
-            JunctionArm { direction_map_xy: (1.0, 0.0), half_width_m: 2.0 },
-            JunctionArm { direction_map_xy: (0.0, 1.0), half_width_m: 3.0 },
-            JunctionArm { direction_map_xy: (-1.0, 0.0), half_width_m: 1.5 },
-            JunctionArm { direction_map_xy: (0.0, -1.0), half_width_m: 2.5 },
+            JunctionArm {
+                direction_map_xy: (1.0, 0.0),
+                half_width_m: 2.0,
+            },
+            JunctionArm {
+                direction_map_xy: (0.0, 1.0),
+                half_width_m: 3.0,
+            },
+            JunctionArm {
+                direction_map_xy: (-1.0, 0.0),
+                half_width_m: 1.5,
+            },
+            JunctionArm {
+                direction_map_xy: (0.0, -1.0),
+                half_width_m: 2.5,
+            },
         ];
         let mesh = build_junction_patch(
             [12.0, 0.0, -8.0],
@@ -1316,8 +1351,16 @@ mod tests {
             .iter()
             .map(|band| (band.left + band.right) * 0.5)
             .collect();
-        assert!(centers.iter().any(|center| (*center - expected_outer).abs() < 1e-3));
-        assert!(centers.iter().any(|center| (*center + expected_outer).abs() < 1e-3));
+        assert!(
+            centers
+                .iter()
+                .any(|center| (*center - expected_outer).abs() < 1e-3)
+        );
+        assert!(
+            centers
+                .iter()
+                .any(|center| (*center + expected_outer).abs() < 1e-3)
+        );
     }
 
     #[test]
@@ -1347,10 +1390,18 @@ mod tests {
         assert!(frames[0].left[2] < 0.0);
 
         let profile = catalog_profile(profile_ids::MEDIUM_ASYMMETRIC_3_1);
-        let mesh = build_road_mesh(&points, profile, default_coords(), BuildOptions::default())
-            .unwrap();
-        let min_z = mesh.positions.iter().map(|p| p[2]).fold(f32::INFINITY, f32::min);
-        let max_z = mesh.positions.iter().map(|p| p[2]).fold(f32::NEG_INFINITY, f32::max);
+        let mesh =
+            build_road_mesh(&points, profile, default_coords(), BuildOptions::default()).unwrap();
+        let min_z = mesh
+            .positions
+            .iter()
+            .map(|p| p[2])
+            .fold(f32::INFINITY, f32::min);
+        let max_z = mesh
+            .positions
+            .iter()
+            .map(|p| p[2])
+            .fold(f32::NEG_INFINITY, f32::max);
         assert!(min_z.abs() > max_z.abs());
     }
 
@@ -1406,9 +1457,18 @@ mod tests {
     #[test]
     fn junction_rejects_zero_and_duplicate_directions() {
         let invalid_zero = [
-            JunctionArm { direction_map_xy: (1.0, 0.0), half_width_m: 2.0 },
-            JunctionArm { direction_map_xy: (-1.0, 0.0), half_width_m: 2.0 },
-            JunctionArm { direction_map_xy: (0.0, 0.0), half_width_m: 2.0 },
+            JunctionArm {
+                direction_map_xy: (1.0, 0.0),
+                half_width_m: 2.0,
+            },
+            JunctionArm {
+                direction_map_xy: (-1.0, 0.0),
+                half_width_m: 2.0,
+            },
+            JunctionArm {
+                direction_map_xy: (0.0, 0.0),
+                half_width_m: 2.0,
+            },
         ];
         assert_eq!(
             build_junction_patch(
@@ -1423,9 +1483,18 @@ mod tests {
         );
 
         let duplicate = [
-            JunctionArm { direction_map_xy: (1.0, 0.0), half_width_m: 2.0 },
-            JunctionArm { direction_map_xy: (2.0, 0.0), half_width_m: 2.5 },
-            JunctionArm { direction_map_xy: (0.0, 1.0), half_width_m: 2.0 },
+            JunctionArm {
+                direction_map_xy: (1.0, 0.0),
+                half_width_m: 2.0,
+            },
+            JunctionArm {
+                direction_map_xy: (2.0, 0.0),
+                half_width_m: 2.5,
+            },
+            JunctionArm {
+                direction_map_xy: (0.0, 1.0),
+                half_width_m: 2.0,
+            },
         ];
         assert_eq!(
             build_junction_patch(
