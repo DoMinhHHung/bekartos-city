@@ -706,7 +706,7 @@ mod tests {
         let segment_id = roads.reserve_segment_id().unwrap();
         let curve = RoadCurve::quadratic(
             RoadPoint::from_tile(TileCoord { x: 15, y: 8 }),
-            RoadPoint::from_tile(TileCoord { x: 16, y: 9 }),
+            RoadPoint::new(16 * 256, 8 * 256 + 64).unwrap(),
             RoadPoint::from_tile(TileCoord { x: 17, y: 8 }),
         )
         .unwrap();
