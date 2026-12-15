@@ -5,11 +5,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use bevy::prelude::*;
 use game_shared::{
     ChunkCoord, MapResource, RoadEdge, RoadEdgeId, RoadGeometryNetwork, RoadGraph, RoadNodeId,
-    RoadPoint, RoadPolyline, RoadProfile, RoadProfileCatalog, RoadSurface, TileCoord, TransitWay,
+    RoadPoint, RoadPolyline, RoadProfile, RoadProfileCatalog, RoadSurface, TileCoord,
     ROAD_GEOMETRY_QUANTA_PER_TILE,
 };
 
-use super::builder::{build_road_mesh, BuildOptions, CpuRoadMesh, MapCoordContext};
+use super::builder::{
+    build_junction_patch, build_road_mesh_layers, BuildOptions, CpuRoadMesh, JunctionArm,
+    MapCoordContext, RoadMeshError, RoadMeshLimits,
+};
 use super::clip::{clip_mesh_to_rect, ChunkClipRect};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -84,29 +87,59 @@ impl RoadMaterialPalette {
     }
 }
 
+#[derive(Default)]
+struct ChunkMeshAssets {
+    ids: Vec<AssetId<Mesh>>,
+    vertices: usize,
+    indices: usize,
+}
+
 #[derive(Resource, Default)]
 pub struct RoadMeshAssetCache {
-    by_chunk: BTreeMap<ChunkCoord, Vec<AssetId<Mesh>>>,
+    by_chunk: BTreeMap<ChunkCoord, ChunkMeshAssets>,
     total_handles: usize,
+    total_vertices: usize,
+    total_indices: usize,
 }
 
 impl RoadMeshAssetCache {
     pub fn release_chunk(&mut self, meshes: &mut Assets<Mesh>, chunk: ChunkCoord) {
-        if let Some(ids) = self.by_chunk.remove(&chunk) {
-            for id in ids {
+        if let Some(assets) = self.by_chunk.remove(&chunk) {
+            for id in assets.ids {
                 meshes.remove(id);
-                self.total_handles = self.total_handles.saturating_sub(1);
             }
+            self.total_handles = self.total_handles.saturating_sub(1);
+            self.total_vertices = self.total_vertices.saturating_sub(assets.vertices);
+            self.total_indices = self.total_indices.saturating_sub(assets.indices);
         }
     }
 
-    pub fn record(&mut self, chunk: ChunkCoord, handle: &Handle<Mesh>) {
-        self.by_chunk.entry(chunk).or_default().push(handle.id());
+    pub fn record(
+        &mut self,
+        chunk: ChunkCoord,
+        handle: &Handle<Mesh>,
+        vertices: usize,
+        indices: usize,
+    ) {
+        let entry = self.by_chunk.entry(chunk).or_default();
+        entry.ids.push(handle.id());
+        entry.vertices = entry.vertices.saturating_add(vertices);
+        entry.indices = entry.indices.saturating_add(indices);
         self.total_handles = self.total_handles.saturating_add(1);
+        self.total_vertices = self.total_vertices.saturating_add(vertices);
+        self.total_indices = self.total_indices.saturating_add(indices);
     }
 
     pub fn total_handles(&self) -> usize {
         self.total_handles
+    }
+
+    pub fn total_vertices(&self) -> usize {
+        self.total_vertices
+    }
+
+    pub fn total_indices(&self) -> usize {
+        self.total_indices
     }
 
     pub fn chunk_count(&self) -> usize {
@@ -114,26 +147,59 @@ impl RoadMeshAssetCache {
     }
 }
 
-pub fn max_profile_half_width_m() -> f32 {
-    let catalog = RoadProfileCatalog::builtin();
-    let mut max_w = 0u32;
-    for p in catalog.iter() {
-        max_w = max_w.max(p.cross_section.total_width_mm);
-    }
-    max_w as f32 / 2000.0
+pub fn profile_half_width_m(profile: &RoadProfile) -> f32 {
+    let cs = profile.cross_section;
+    let mm = |value: u32| value as f32 / 1000.0;
+    let motor_lane = mm(cs.motor_lane_width_mm);
+    let median = mm(cs.median_mm);
+
+    let (left_base, right_base) = if profile.lanes.is_non_motorized() {
+        let pedestrian_half = mm(cs.pedestrian_path_width_mm) * 0.5;
+        let tram_half = mm(cs.tram_track_width_mm) * profile.transit.track_count() as f32 * 0.5;
+        let half = pedestrian_half.max(tram_half);
+        (half, half)
+    } else if profile.lanes.is_one_way() {
+        let half = motor_lane
+            * profile.lanes.forward.max(profile.lanes.reverse) as f32
+            * 0.5;
+        (half, half)
+    } else {
+        (
+            median * 0.5 + motor_lane * profile.lanes.forward as f32,
+            median * 0.5 + motor_lane * profile.lanes.reverse as f32,
+        )
+    };
+
+    let left = left_base
+        + mm(cs.shoulder_left_mm)
+        + mm(cs.parking_left_mm)
+        + mm(cs.bike_left_mm)
+        + mm(cs.sidewalk_left_mm)
+        + mm(cs.verge_left_mm);
+    let right = right_base
+        + mm(cs.shoulder_right_mm)
+        + mm(cs.parking_right_mm)
+        + mm(cs.bike_right_mm)
+        + mm(cs.sidewalk_right_mm)
+        + mm(cs.verge_right_mm);
+    left.max(right)
 }
 
-pub fn profile_half_width_m(profile: &RoadProfile) -> f32 {
-    profile.cross_section.total_width_mm as f32 / 2000.0
+pub fn max_profile_half_width_m() -> f32 {
+    RoadProfileCatalog::builtin()
+        .iter()
+        .map(profile_half_width_m)
+        .fold(0.0_f32, f32::max)
 }
 
 pub fn road_halo_tiles(tile_size_meters: f32) -> i32 {
     if !tile_size_meters.is_finite() || tile_size_meters <= 0.0 {
         return 1;
     }
-    let half = max_profile_half_width_m();
-    let tiles = (half / tile_size_meters).ceil() as i32;
-    tiles.max(1)
+    (max_profile_half_width_m() / tile_size_meters)
+        .ceil()
+        .max(1.0)
+        .min(i32::MAX as f32) as i32
 }
 
 fn map_coord_context(
@@ -148,16 +214,8 @@ fn map_coord_context(
     let origin_qx = (minimum.x as i64).checked_mul(ROAD_GEOMETRY_QUANTA_PER_TILE as i64)?;
     let origin_qy = (minimum.y as i64).checked_mul(ROAD_GEOMETRY_QUANTA_PER_TILE as i64)?;
 
-    let mut coords = if map.is_infinite() {
-        MapCoordContext::infinite(tile_size)
-    } else {
-        let (w, h) = map
-            .bounds
-            .map(|b| (b.width_tiles, b.height_tiles))
-            .unwrap_or((0, 0));
-        MapCoordContext::finite(tile_size, w, h)
-    };
-    coords = coords.with_chunk_origin_quanta(origin_qx, origin_qy);
+    let coords = MapCoordContext::infinite(tile_size)
+        .with_chunk_origin_quanta(origin_qx, origin_qy);
 
     let width_tiles = (maximum.x as i64 - minimum.x as i64) as f32;
     let height_tiles = (maximum.y as i64 - minimum.y as i64) as f32;
@@ -230,22 +288,55 @@ fn centerline_touches_chunk(
         return false;
     };
     let tile_size = map.tile_size_meters;
-    if !tile_size.is_finite() || tile_size <= 0.0 {
+    if !tile_size.is_finite()
+        || tile_size <= 0.0
+        || !half_width_m.is_finite()
+        || half_width_m < 0.0
+    {
         return false;
     }
-    let expand_tiles = (half_width_m / tile_size).ceil() as i32;
-    let min_x = minimum.x.saturating_sub(expand_tiles);
-    let max_x = maximum.x.saturating_add(expand_tiles);
-    let min_y = minimum.y.saturating_sub(expand_tiles);
-    let max_y = maximum.y.saturating_add(expand_tiles);
-    for p in centerline.points() {
-        let tx = (p.x() as f32 / ROAD_GEOMETRY_QUANTA_PER_TILE as f32).floor() as i32;
-        let ty = (p.y() as f32 / ROAD_GEOMETRY_QUANTA_PER_TILE as f32).floor() as i32;
-        if tx >= min_x && tx < max_x && ty >= min_y && ty < max_y {
-            return true;
-        }
-    }
-    false
+
+    let expansion = ((f64::from(half_width_m) / f64::from(tile_size))
+        * ROAD_GEOMETRY_QUANTA_PER_TILE as f64)
+        .ceil()
+        .min(i64::MAX as f64) as i64;
+    let Some(min_x) = i64::from(minimum.x)
+        .checked_mul(ROAD_GEOMETRY_QUANTA_PER_TILE)
+        .and_then(|value| value.checked_sub(expansion))
+    else {
+        return false;
+    };
+    let Some(max_x) = i64::from(maximum.x)
+        .checked_mul(ROAD_GEOMETRY_QUANTA_PER_TILE)
+        .and_then(|value| value.checked_add(expansion))
+    else {
+        return false;
+    };
+    let Some(min_y) = i64::from(minimum.y)
+        .checked_mul(ROAD_GEOMETRY_QUANTA_PER_TILE)
+        .and_then(|value| value.checked_sub(expansion))
+    else {
+        return false;
+    };
+    let Some(max_y) = i64::from(maximum.y)
+        .checked_mul(ROAD_GEOMETRY_QUANTA_PER_TILE)
+        .and_then(|value| value.checked_add(expansion))
+    else {
+        return false;
+    };
+
+    centerline.points().windows(2).any(|pair| {
+        let a = pair[0];
+        let b = pair[1];
+        let segment_min_x = a.x().min(b.x());
+        let segment_max_x = a.x().max(b.x());
+        let segment_min_y = a.y().min(b.y());
+        let segment_max_y = a.y().max(b.y());
+        segment_max_x >= min_x
+            && segment_min_x <= max_x
+            && segment_max_y >= min_y
+            && segment_min_y <= max_y
+    })
 }
 
 fn mesh_empty(mesh: &CpuRoadMesh) -> bool {
@@ -292,21 +383,22 @@ pub fn build_chunk_road_buckets(
     };
     let catalog = RoadProfileCatalog::builtin();
     let options = BuildOptions::default();
+    let legacy_edges = collect_legacy_edges_for_chunk(map, roads, chunk);
 
-    for edge_id in collect_legacy_edges_for_chunk(map, roads, chunk) {
-        let Some(edge) = roads.edge(edge_id) else {
+    for edge_id in &legacy_edges {
+        let Some(edge) = roads.edge(*edge_id) else {
             continue;
         };
         let Some(profile) = catalog.get(edge.profile_id) else {
             continue;
         };
-        let Some(poly) = oriented_legacy_polyline(edge_id, edge) else {
+        let Some(poly) = oriented_legacy_polyline(*edge_id, edge) else {
             continue;
         };
         if !centerline_touches_chunk(&poly, map, chunk, profile_half_width_m(profile)) {
             continue;
         }
-        append_to_buckets(&mut buckets, &poly, profile, coords, options, rect);
+        let _ = append_to_buckets(&mut buckets, &poly, profile, coords, options, rect);
     }
 
     for record in curves.segments() {
@@ -317,8 +409,10 @@ pub fn build_chunk_road_buckets(
         if !centerline_touches_chunk(poly, map, chunk, profile_half_width_m(profile)) {
             continue;
         }
-        append_to_buckets(&mut buckets, poly, profile, coords, options, rect);
+        let _ = append_to_buckets(&mut buckets, poly, profile, coords, options, rect);
     }
+
+    append_legacy_junctions(&mut buckets, map, roads, &legacy_edges, chunk, coords, rect);
 
     buckets.retain(|_, mesh| !mesh_empty(mesh));
     buckets
@@ -331,48 +425,167 @@ fn append_to_buckets(
     coords: MapCoordContext,
     options: BuildOptions,
     rect: ChunkClipRect,
-) {
-    let Ok(combined) = build_road_mesh(poly, profile, coords, options) else {
-        return;
-    };
-    let (surface, markings) =
-        split_by_height(&combined, options.surface_height, options.marking_height);
+) -> Result<(), RoadMeshError> {
+    let layers = build_road_mesh_layers(poly, profile, coords, options)?;
     let surface_bucket = RoadMaterialBucket::from_surface(profile.surface);
-    if let Ok(clipped) = clip_mesh_to_rect(&surface, rect) {
-        if !mesh_empty(&clipped) {
-            merge_into(
-                buckets
-                    .entry(surface_bucket)
-                    .or_insert_with(|| CpuRoadMesh::new(profile.surface)),
-                &clipped,
-            );
-        }
+    append_clipped_layer(
+        buckets,
+        surface_bucket,
+        &layers.surface,
+        rect,
+        profile.surface,
+    )?;
+    append_clipped_layer(
+        buckets,
+        RoadMaterialBucket::MarkingLane,
+        &layers.lane_markings,
+        rect,
+        profile.surface,
+    )?;
+    append_clipped_layer(
+        buckets,
+        RoadMaterialBucket::MarkingBus,
+        &layers.bus_markings,
+        rect,
+        profile.surface,
+    )?;
+    append_clipped_layer(
+        buckets,
+        RoadMaterialBucket::MarkingBike,
+        &layers.bike_markings,
+        rect,
+        profile.surface,
+    )?;
+    append_clipped_layer(
+        buckets,
+        RoadMaterialBucket::MarkingTram,
+        &layers.tram_markings,
+        rect,
+        profile.surface,
+    )?;
+    Ok(())
+}
+
+fn append_clipped_layer(
+    buckets: &mut BTreeMap<RoadMaterialBucket, CpuRoadMesh>,
+    bucket: RoadMaterialBucket,
+    source: &CpuRoadMesh,
+    rect: ChunkClipRect,
+    surface: RoadSurface,
+) -> Result<(), RoadMeshError> {
+    if mesh_empty(source) {
+        return Ok(());
     }
-    let marking_bucket = if matches!(profile.transit, TransitWay::TramTracks { .. }) {
-        RoadMaterialBucket::MarkingTram
-    } else if profile.bus_lanes.total() > 0 {
-        RoadMaterialBucket::MarkingBus
-    } else if profile.cross_section.bike_any() {
-        RoadMaterialBucket::MarkingBike
-    } else {
-        RoadMaterialBucket::MarkingLane
-    };
-    if let Ok(clipped) = clip_mesh_to_rect(&markings, rect) {
-        if !mesh_empty(&clipped) {
-            merge_into(
-                buckets
-                    .entry(marking_bucket)
-                    .or_insert_with(|| CpuRoadMesh::new(profile.surface)),
-                &clipped,
-            );
+    let clipped = clip_mesh_to_rect(source, rect)?;
+    if mesh_empty(&clipped) {
+        return Ok(());
+    }
+    let destination = buckets
+        .entry(bucket)
+        .or_insert_with(|| CpuRoadMesh::new(surface));
+    merge_into(destination, &clipped)
+}
+
+fn append_legacy_junctions(
+    buckets: &mut BTreeMap<RoadMaterialBucket, CpuRoadMesh>,
+    map: &MapResource,
+    roads: &RoadGraph,
+    legacy_edges: &BTreeSet<RoadEdgeId>,
+    chunk: ChunkCoord,
+    coords: MapCoordContext,
+    rect: ChunkClipRect,
+) {
+    let catalog = RoadProfileCatalog::builtin();
+    let mut nodes = BTreeSet::new();
+    for edge_id in legacy_edges {
+        nodes.insert(edge_id.start);
+        nodes.insert(edge_id.end);
+    }
+
+    for node_id in nodes {
+        let Some(node) = roads.node(node_id) else {
+            continue;
+        };
+        if !(3..=8).contains(&node.degree()) {
+            continue;
         }
+
+        let mut arms = Vec::with_capacity(node.degree());
+        let mut first_surface = None;
+        for edge_id in node.connected_edges() {
+            let Some(edge) = roads.edge(*edge_id) else {
+                continue;
+            };
+            let Some(profile) = catalog.get(edge.profile_id) else {
+                continue;
+            };
+            let other = if edge_id.start == node_id {
+                edge_id.end.0
+            } else if edge_id.end == node_id {
+                edge_id.start.0
+            } else {
+                continue;
+            };
+            let dx = (i64::from(other.x) - i64::from(node_id.0.x)) as f32;
+            let dy = (i64::from(other.y) - i64::from(node_id.0.y)) as f32;
+            let half_width = profile_half_width_m(profile);
+            if first_surface.is_none() {
+                first_surface = Some(profile.surface);
+            }
+            arms.push(JunctionArm {
+                direction_map_xy: (dx, dy),
+                half_width_m: half_width,
+            });
+        }
+        if arms.len() < 3 {
+            continue;
+        }
+        let Ok(center) = coords.point_to_local_world(RoadPoint::from_tile(node_id.0)) else {
+            continue;
+        };
+        let surface = first_surface.unwrap_or(RoadSurface::Asphalt);
+        let options = BuildOptions::default();
+        let Ok(patch) = build_junction_patch(
+            center,
+            &arms,
+            surface,
+            options.surface_height + 0.002,
+            &RoadMeshLimits::default(),
+        ) else {
+            continue;
+        };
+        let _ = append_clipped_layer(
+            buckets,
+            RoadMaterialBucket::from_surface(surface),
+            &patch,
+            rect,
+            surface,
+        );
     }
 }
 
-fn merge_into(dst: &mut CpuRoadMesh, src: &CpuRoadMesh) {
-    let base = dst.positions.len() as u32;
+fn merge_into(dst: &mut CpuRoadMesh, src: &CpuRoadMesh) -> Result<(), RoadMeshError> {
+    let next_vertices = dst
+        .positions
+        .len()
+        .checked_add(src.positions.len())
+        .ok_or(RoadMeshError::ArithmeticOverflow)?;
+    let next_indices = dst
+        .indices
+        .len()
+        .checked_add(src.indices.len())
+        .ok_or(RoadMeshError::ArithmeticOverflow)?;
+    let limits = RoadMeshLimits::default();
+    if next_vertices > limits.max_vertices || next_indices > limits.max_indices {
+        return Err(RoadMeshError::BudgetExceeded);
+    }
+    let base = u32::try_from(dst.positions.len()).map_err(|_| RoadMeshError::BudgetExceeded)?;
     dst.positions.extend_from_slice(&src.positions);
     dst.normals.extend_from_slice(&src.normals);
     dst.uvs.extend_from_slice(&src.uvs);
-    dst.indices.extend(src.indices.iter().map(|i| i + base));
+    for index in &src.indices {
+        dst.indices
+            .push(index.checked_add(base).ok_or(RoadMeshError::ArithmeticOverflow)?);
+    }
+    Ok(())
 }
