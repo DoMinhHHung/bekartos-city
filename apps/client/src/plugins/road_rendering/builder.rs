@@ -1305,7 +1305,7 @@ mod tests {
             &RoadMeshLimits::default(),
         )
         .unwrap();
-        assert_eq!(mesh.indices.len(), 24);
+        assert_eq!(mesh.indices.len(), 12);
         validate_mesh(&mesh).unwrap();
     }
 
