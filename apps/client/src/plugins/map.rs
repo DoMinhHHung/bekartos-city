@@ -659,6 +659,7 @@ fn spawn_chunk_visual(
     map.ensure_chunk(chunk)?;
     let mut road_diagnostics = RoadChunkBuildDiagnostics::default();
     let (minimum, maximum) = map.chunk_bounds(chunk)?;
+    road_assets.release_chunk(meshes, chunk);
 
     let tile_size = map.tile_size_meters;
     let (tile_mesh, zone_mesh) = base_assets.meshes(meshes, tile_size);
@@ -705,7 +706,6 @@ fn spawn_chunk_visual(
             }
 
             if let Some(road_origin) = road_root_world_translation(map, chunk) {
-                road_assets.release_chunk(meshes, chunk);
                 let road_build =
                     build_chunk_road_buckets_with_diagnostics(map, roads, curves, chunk);
                 road_diagnostics = road_build.diagnostics;
