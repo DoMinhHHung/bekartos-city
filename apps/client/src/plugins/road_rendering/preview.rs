@@ -51,6 +51,9 @@ pub fn build_road_preview_polyline(
 ) -> Result<RoadPreviewGeometry, RoadMeshError> {
     let center = map.tile_center(anchor).ok_or(RoadMeshError::InvalidOptions)?;
     let point = RoadPoint::from_tile(anchor);
+    if polyline.points().first().copied() != Some(point) {
+        return Err(RoadMeshError::InvalidOptions);
+    }
     let q = ROAD_GEOMETRY_QUANTA_PER_TILE;
     let origin_qx = point
         .x()
@@ -147,6 +150,26 @@ mod tests {
         let tile = TileCoord { x: 3, y: 4 };
         assert!(build_local_road_preview(&map, tile, tile).is_err());
         assert!(build_local_road_preview(&map, tile, TileCoord { x: 40, y: 4 }).is_err());
+    }
+
+    #[test]
+    fn preview_rejects_an_anchor_that_does_not_match_its_first_point() {
+        let map = MapResource::new(32, 32, 16.0);
+        let polyline = RoadPolyline::new(vec![
+            RoadPoint::from_tile(TileCoord { x: 4, y: 8 }),
+            RoadPoint::from_tile(TileCoord { x: 8, y: 8 }),
+        ])
+        .unwrap();
+
+        assert!(
+            build_road_preview_polyline(
+                &map,
+                &polyline,
+                profile_ids::SMALL_TWO_LANE_TWO_WAY,
+                TileCoord { x: 5, y: 8 },
+            )
+            .is_err()
+        );
     }
 
     #[test]

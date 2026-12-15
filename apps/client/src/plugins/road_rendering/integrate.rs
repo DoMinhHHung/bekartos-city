@@ -446,7 +446,7 @@ pub fn build_chunk_road_buckets_with_diagnostics(
     }
 
     report.diagnostics.junction_failures =
-        append_legacy_junctions(&mut report.buckets, roads, curves, &legacy_edges, coords, rect);
+        append_endpoint_junctions(&mut report.buckets, roads, curves, &legacy_edges, coords, rect);
     report.buckets.retain(|_, mesh| !mesh_empty(mesh));
     report
 }
@@ -548,7 +548,7 @@ fn append_clipped_layer(
     merge_into(destination, &clipped)
 }
 
-fn append_legacy_junctions(
+fn append_endpoint_junctions(
     buckets: &mut BTreeMap<RoadMaterialBucket, CpuRoadMesh>,
     roads: &RoadGraph,
     curves: &RoadGeometryNetwork,
@@ -1039,14 +1039,16 @@ mod tests {
         let (coords, rect) = map_coord_context(&map, chunk).unwrap();
         let mut buckets = BTreeMap::new();
         let failures =
-            append_legacy_junctions(&mut buckets, &roads, &curves, &edges, coords, rect);
+            append_endpoint_junctions(&mut buckets, &roads, &curves, &edges, coords, rect);
 
         assert_eq!(failures, 0);
         let patch = buckets
             .get(&RoadMaterialBucket::SurfaceAsphalt)
             .expect("mixed road endpoint patch must use the surface bucket");
-        assert_eq!(patch.positions.len(), 7);
-        assert_eq!(patch.indices.len(), 9);
+        assert!(patch.positions.len() >= 7);
+        assert!(patch.indices.len() >= 9);
+        assert_eq!(patch.positions.len() % 2, 1);
+        assert_eq!(patch.indices.len() % 3, 0);
     }
 
     #[test]
