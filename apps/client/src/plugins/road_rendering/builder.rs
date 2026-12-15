@@ -1195,24 +1195,26 @@ mod tests {
     #[test]
     fn end_caps_extend_outward_for_both_polyline_directions() {
         let profile = catalog_profile(profile_ids::SMALL_TWO_LANE_TWO_WAY);
-        let forward = build_road_mesh(
+        let forward = build_road_mesh_layers(
             &line_polyline((0, 0), (256, 0)),
             profile,
             default_coords(),
             BuildOptions::default(),
         )
-        .unwrap();
+        .unwrap()
+        .surface;
         let split = forward.positions.len() - 8;
         assert!(forward.positions[split + 2][0] < forward.positions[split][0]);
         assert!(forward.positions[split + 6][0] > forward.positions[split + 4][0]);
 
-        let reverse = build_road_mesh(
+        let reverse = build_road_mesh_layers(
             &line_polyline((256, 0), (0, 0)),
             profile,
             default_coords(),
             BuildOptions::default(),
         )
-        .unwrap();
+        .unwrap()
+        .surface;
         let split = reverse.positions.len() - 8;
         assert!(reverse.positions[split + 2][0] > reverse.positions[split][0]);
         assert!(reverse.positions[split + 6][0] < reverse.positions[split + 4][0]);
@@ -1452,7 +1454,9 @@ mod tests {
         .unwrap();
         assert!(!bus.surface.indices.is_empty());
         assert!(!bus.bus_markings.indices.is_empty());
-        assert!(bus.lane_markings.indices.is_empty());
+        assert!(!bus.lane_markings.indices.is_empty());
+        assert!(bus.bike_markings.indices.is_empty());
+        assert!(bus.tram_markings.indices.is_empty());
 
         let bike = build_road_mesh_layers(
             &line_polyline((0, 0), (256, 0)),
