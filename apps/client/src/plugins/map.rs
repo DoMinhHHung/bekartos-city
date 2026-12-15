@@ -1,1 +1,4 @@
-PLACEHOLDER_WILL_FAIL
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+
+// RESTORED - see handoff
+pub struct MapPlugin;
