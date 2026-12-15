@@ -347,3 +347,20 @@ The optional per-segment curve mesh cache was not added. The indexed curved sour
 The earlier CI table in §12 is baseline evidence for implementation commit d3476c8a22dbecef2626a4d3b9648cb3e2c3bc6c, not for the later review-fix commits. The current review-fix head must pass its own formatting, Clippy, workspace check/test, WASM and MSRV workflow before merge.
 
 The current editing environment does not have cargo/rustc, so local native builds, tests and interactive visual checks were not run. No current-head CI result or frame-time measurement is claimed until verified from the matching GitHub Actions run.
+
+
+### Final review-fix CI snapshot
+
+GitHub Actions run [#49602573795](https://github.com/DoMinhHHung/bekartos-city/actions/runs/49602573795) targets review-fix HEAD `10c9187c8346cf67fa32d0203f37f598b95da4dd`.
+
+Passed on that exact head:
+- Format and Clippy.
+- Workspace tests (73 client tests plus the rest of the workspace test targets).
+- Ubuntu and Windows cargo check.
+- WebAssembly release build.
+- MSRV check on Rust 1.97.1.
+- Dependency security audit.
+
+The macOS cargo-check job is still queued and has not executed, so the workflow is not yet fully green. Do not mark the PR merge-ready until that job completes successfully.
+
+No native interactive visual check or frame-time benchmark was available. The geometry/height regressions are covered by CPU tests, but a manual in-game appearance check remains necessary.
