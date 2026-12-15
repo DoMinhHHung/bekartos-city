@@ -1,6 +1,6 @@
 //! Clip road CPU meshes to a chunk-local XZ AABB (presentation only).
 
-use super::builder::{CpuRoadMesh, RoadMeshError};
+use super::builder::{CpuRoadMesh, RoadMeshError, RoadMeshLimits};
 
 /// Inclusive-exclusive local XZ bounds in meters relative to chunk origin.
 #[derive(Clone, Copy, Debug)]
@@ -27,60 +27,138 @@ pub fn clip_mesh_to_rect(
     mesh: &CpuRoadMesh,
     rect: ChunkClipRect,
 ) -> Result<CpuRoadMesh, RoadMeshError> {
-    if mesh.indices.len() % 3 != 0 {
-        return Err(RoadMeshError::DegenerateTriangle);
+    let limits = RoadMeshLimits::default();
+    clip_mesh_to_rect_with_limits(mesh, rect, &limits)
+}
+
+pub fn clip_mesh_to_rect_with_limits(
+    mesh: &CpuRoadMesh,
+    rect: ChunkClipRect,
+    limits: &RoadMeshLimits,
+) -> Result<CpuRoadMesh, RoadMeshError> {
+    if !rect.min_x.is_finite()
+        || !rect.max_x.is_finite()
+        || !rect.min_z.is_finite()
+        || !rect.max_z.is_finite()
+        || rect.min_x >= rect.max_x
+        || rect.min_z >= rect.max_z
+        || mesh.indices.len() % 3 != 0
+        || mesh.positions.len() != mesh.normals.len()
+        || mesh.positions.len() != mesh.uvs.len()
+        || limits.max_vertices == 0
+        || limits.max_vertices > u32::MAX as usize
+        || limits.max_indices == 0
+    {
+        return Err(RoadMeshError::InvalidOptions);
     }
+
     let mut out = CpuRoadMesh::new(mesh.surface);
-    out.positions.reserve(mesh.positions.len());
-    out.normals.reserve(mesh.normals.len());
-    out.uvs.reserve(mesh.uvs.len());
-    out.indices.reserve(mesh.indices.len());
+    out.positions.reserve(mesh.positions.len().min(limits.max_vertices));
+    out.normals.reserve(mesh.normals.len().min(limits.max_vertices));
+    out.uvs.reserve(mesh.uvs.len().min(limits.max_vertices));
+    out.indices.reserve(mesh.indices.len().min(limits.max_indices));
 
     for tri in mesh.indices.chunks_exact(3) {
-        let mut poly: Vec<Vertex> = Vec::with_capacity(8);
-        for &idx in tri {
-            let i = idx as usize;
-            if i >= mesh.positions.len()
-                || i >= mesh.normals.len()
-                || i >= mesh.uvs.len()
-            {
+        let mut polygon: Vec<Vertex> = Vec::with_capacity(8);
+        for &raw_index in tri {
+            let index = usize::try_from(raw_index).map_err(|_| RoadMeshError::DegenerateTriangle)?;
+            if index >= mesh.positions.len() {
                 return Err(RoadMeshError::DegenerateTriangle);
             }
-            poly.push(Vertex {
-                pos: mesh.positions[i],
-                normal: mesh.normals[i],
-                uv: mesh.uvs[i],
-            });
-        }
-        poly = clip_poly_xz(poly, |x, z| x >= rect.min_x, |a, b| intersect_x(a, b, rect.min_x));
-        poly = clip_poly_xz(poly, |x, z| x <= rect.max_x, |a, b| intersect_x(a, b, rect.max_x));
-        poly = clip_poly_xz(poly, |x, z| z >= rect.min_z, |a, b| intersect_z(a, b, rect.min_z));
-        poly = clip_poly_xz(poly, |x, z| z <= rect.max_z, |a, b| intersect_z(a, b, rect.max_z));
-        if poly.len() < 3 {
-            continue;
-        }
-        // Fan triangulate from vertex 0.
-        let base = out.positions.len() as u32;
-        for v in &poly {
-            if !v.pos[0].is_finite() || !v.pos[1].is_finite() || !v.pos[2].is_finite() {
+            let position = mesh.positions[index];
+            let normal = mesh.normals[index];
+            let uv = mesh.uvs[index];
+            if !position.iter().all(|value| value.is_finite())
+                || !normal.iter().all(|value| value.is_finite())
+                || !uv.iter().all(|value| value.is_finite())
+            {
                 return Err(RoadMeshError::NonFiniteOutput);
             }
-            out.positions.push(v.pos);
-            out.normals.push(v.normal);
-            out.uvs.push(v.uv);
+            polygon.push(Vertex { pos: position, normal, uv });
         }
-        for i in 1..(poly.len() - 1) {
-            let i0 = base;
-            let i1 = base + i as u32;
-            let i2 = base + i as u32 + 1;
-            let pa = out.positions[i0 as usize];
-            let pb = out.positions[i1 as usize];
-            let pc = out.positions[i2 as usize];
-            let cross = (pb[0] - pa[0]) * (pc[2] - pa[2]) - (pb[2] - pa[2]) * (pc[0] - pa[0]);
-            if cross.abs() < 1e-12 {
+
+        polygon = clip_poly_xz(
+            polygon,
+            |x, _| x >= rect.min_x,
+            |a, b| intersect_x(a, b, rect.min_x),
+        );
+        polygon = clip_poly_xz(
+            polygon,
+            |x, _| x <= rect.max_x,
+            |a, b| intersect_x(a, b, rect.max_x),
+        );
+        polygon = clip_poly_xz(
+            polygon,
+            |_, z| z >= rect.min_z,
+            |a, b| intersect_z(a, b, rect.min_z),
+        );
+        polygon = clip_poly_xz(
+            polygon,
+            |_, z| z <= rect.max_z,
+            |a, b| intersect_z(a, b, rect.max_z),
+        );
+        if polygon.len() < 3 {
+            continue;
+        }
+
+        let mut triangles = Vec::with_capacity(polygon.len() - 2);
+        for index in 1..(polygon.len() - 1) {
+            let a = polygon[0].pos;
+            let b = polygon[index].pos;
+            let c = polygon[index + 1].pos;
+            let up_cross =
+                (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]);
+            if !up_cross.is_finite() {
+                return Err(RoadMeshError::NonFiniteOutput);
+            }
+            if up_cross.abs() <= 1e-10 {
                 continue;
             }
-            out.indices.extend_from_slice(&[i0, i1, i2]);
+            if up_cross > 0.0 {
+                triangles.push([0usize, index, index + 1]);
+            } else {
+                triangles.push([0usize, index + 1, index]);
+            }
+        }
+        if triangles.is_empty() {
+            continue;
+        }
+
+        let next_vertices = out
+            .positions
+            .len()
+            .checked_add(polygon.len())
+            .ok_or(RoadMeshError::ArithmeticOverflow)?;
+        let added_indices = triangles
+            .len()
+            .checked_mul(3)
+            .ok_or(RoadMeshError::ArithmeticOverflow)?;
+        let next_indices = out
+            .indices
+            .len()
+            .checked_add(added_indices)
+            .ok_or(RoadMeshError::ArithmeticOverflow)?;
+        if next_vertices > limits.max_vertices || next_indices > limits.max_indices {
+            return Err(RoadMeshError::BudgetExceeded);
+        }
+        let base = u32::try_from(out.positions.len())
+            .map_err(|_| RoadMeshError::BudgetExceeded)?;
+        for vertex in &polygon {
+            if !vertex.normal.iter().all(|value| value.is_finite())
+                || !vertex.uv.iter().all(|value| value.is_finite())
+            {
+                return Err(RoadMeshError::NonFiniteOutput);
+            }
+            out.positions.push(vertex.pos);
+            out.normals.push(vertex.normal);
+            out.uvs.push(vertex.uv);
+        }
+        for [a, b, c] in triangles {
+            out.indices.extend_from_slice(&[
+                base + u32::try_from(a).map_err(|_| RoadMeshError::BudgetExceeded)?,
+                base + u32::try_from(b).map_err(|_| RoadMeshError::BudgetExceeded)?,
+                base + u32::try_from(c).map_err(|_| RoadMeshError::BudgetExceeded)?,
+            ]);
         }
     }
     Ok(out)
@@ -139,6 +217,17 @@ fn intersect_z(a: Vertex, b: Vertex, z: f32) -> Vertex {
     lerp_vertex(a, b, t)
 }
 
+fn normalize_normal(normal: [f32; 3]) -> [f32; 3] {
+    let length_squared =
+        normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2];
+    if length_squared > 1e-12 && length_squared.is_finite() {
+        let inverse = length_squared.sqrt().recip();
+        [normal[0] * inverse, normal[1] * inverse, normal[2] * inverse]
+    } else {
+        [0.0, 1.0, 0.0]
+    }
+}
+
 fn lerp_vertex(a: Vertex, b: Vertex, t: f32) -> Vertex {
     Vertex {
         pos: [
@@ -146,11 +235,11 @@ fn lerp_vertex(a: Vertex, b: Vertex, t: f32) -> Vertex {
             a.pos[1] + (b.pos[1] - a.pos[1]) * t,
             a.pos[2] + (b.pos[2] - a.pos[2]) * t,
         ],
-        normal: [
+        normal: normalize_normal([
             a.normal[0] + (b.normal[0] - a.normal[0]) * t,
             a.normal[1] + (b.normal[1] - a.normal[1]) * t,
             a.normal[2] + (b.normal[2] - a.normal[2]) * t,
-        ],
+        ]),
         uv: [
             a.uv[0] + (b.uv[0] - a.uv[0]) * t,
             a.uv[1] + (b.uv[1] - a.uv[1]) * t,
