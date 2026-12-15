@@ -55,7 +55,10 @@ pub fn build_road_preview_polyline(
     let profile = RoadProfileCatalog::builtin()
         .get(profile_id)
         .ok_or(RoadMeshError::InvalidProfile)?;
-    let layers = build_road_mesh_layers(polyline, profile, coords, BuildOptions::default())?;
+    let mut options = BuildOptions::default();
+    options.surface_height += 0.005;
+    options.marking_height += 0.005;
+    let layers = build_road_mesh_layers(polyline, profile, coords, options)?;
 
     Ok(RoadPreviewGeometry {
         layers,
