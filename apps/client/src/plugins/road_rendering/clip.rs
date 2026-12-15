@@ -46,7 +46,12 @@ pub fn clip_mesh_to_rect_with_limits(
 
     // Validate once and compute the full layer bounds. Most mesh layers belong to
     // one chunk, so the common path can bypass per-triangle polygon clipping.
-    let mut bounds = [f32::INFINITY, f32::NEG_INFINITY, f32::INFINITY, f32::NEG_INFINITY];
+    let mut bounds = [
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+    ];
     for ((position, normal), uv) in mesh.positions.iter().zip(&mesh.normals).zip(&mesh.uvs) {
         if !position.iter().all(|value| value.is_finite())
             || !normal.iter().all(|value| value.is_finite())
@@ -85,10 +90,13 @@ pub fn clip_mesh_to_rect_with_limits(
         return Ok(mesh.clone());
     }
 
-    out.positions.reserve(mesh.positions.len().min(limits.max_vertices));
-    out.normals.reserve(mesh.normals.len().min(limits.max_vertices));
+    out.positions
+        .reserve(mesh.positions.len().min(limits.max_vertices));
+    out.normals
+        .reserve(mesh.normals.len().min(limits.max_vertices));
     out.uvs.reserve(mesh.uvs.len().min(limits.max_vertices));
-    out.indices.reserve(mesh.indices.len().min(limits.max_indices));
+    out.indices
+        .reserve(mesh.indices.len().min(limits.max_indices));
 
     // Reuse both clipping buffers across triangles. No per-triangle Vec allocation.
     let mut polygon = Vec::with_capacity(8);
@@ -105,9 +113,15 @@ pub fn clip_mesh_to_rect_with_limits(
             mesh.positions[indices[2]],
         ];
         let min_x = positions.iter().map(|p| p[0]).fold(f32::INFINITY, f32::min);
-        let max_x = positions.iter().map(|p| p[0]).fold(f32::NEG_INFINITY, f32::max);
+        let max_x = positions
+            .iter()
+            .map(|p| p[0])
+            .fold(f32::NEG_INFINITY, f32::max);
         let min_z = positions.iter().map(|p| p[2]).fold(f32::INFINITY, f32::min);
-        let max_z = positions.iter().map(|p| p[2]).fold(f32::NEG_INFINITY, f32::max);
+        let max_z = positions
+            .iter()
+            .map(|p| p[2])
+            .fold(f32::NEG_INFINITY, f32::max);
         if max_x < rect.min_x || min_x > rect.max_x || max_z < rect.min_z || min_z > rect.max_z {
             continue;
         }
@@ -116,14 +130,21 @@ pub fn clip_mesh_to_rect_with_limits(
             p[0] >= rect.min_x && p[0] <= rect.max_x && p[2] >= rect.min_z && p[2] <= rect.max_z
         });
         if wholly_inside {
-            let next_vertices = out.positions.len().checked_add(3)
+            let next_vertices = out
+                .positions
+                .len()
+                .checked_add(3)
                 .ok_or(RoadMeshError::ArithmeticOverflow)?;
-            let next_indices = out.indices.len().checked_add(3)
+            let next_indices = out
+                .indices
+                .len()
+                .checked_add(3)
                 .ok_or(RoadMeshError::ArithmeticOverflow)?;
             if next_vertices > limits.max_vertices || next_indices > limits.max_indices {
                 return Err(RoadMeshError::BudgetExceeded);
             }
-            let base = u32::try_from(out.positions.len()).map_err(|_| RoadMeshError::BudgetExceeded)?;
+            let base =
+                u32::try_from(out.positions.len()).map_err(|_| RoadMeshError::BudgetExceeded)?;
             for index in indices {
                 out.positions.push(mesh.positions[index]);
                 out.normals.push(mesh.normals[index]);
@@ -184,7 +205,8 @@ pub fn clip_mesh_to_rect_with_limits(
                 return Err(RoadMeshError::NonFiniteOutput);
             }
             if up_cross.abs() > 1e-10 {
-                added_indices = added_indices.checked_add(3)
+                added_indices = added_indices
+                    .checked_add(3)
                     .ok_or(RoadMeshError::ArithmeticOverflow)?;
             }
         }
@@ -192,9 +214,15 @@ pub fn clip_mesh_to_rect_with_limits(
             continue;
         }
 
-        let next_vertices = out.positions.len().checked_add(polygon.len())
+        let next_vertices = out
+            .positions
+            .len()
+            .checked_add(polygon.len())
             .ok_or(RoadMeshError::ArithmeticOverflow)?;
-        let next_indices = out.indices.len().checked_add(added_indices)
+        let next_indices = out
+            .indices
+            .len()
+            .checked_add(added_indices)
             .ok_or(RoadMeshError::ArithmeticOverflow)?;
         if next_vertices > limits.max_vertices || next_indices > limits.max_indices {
             return Err(RoadMeshError::BudgetExceeded);
@@ -214,8 +242,8 @@ pub fn clip_mesh_to_rect_with_limits(
                 continue;
             }
             let second = base + u32::try_from(index).map_err(|_| RoadMeshError::BudgetExceeded)?;
-            let third = base + u32::try_from(index + 1)
-                .map_err(|_| RoadMeshError::BudgetExceeded)?;
+            let third =
+                base + u32::try_from(index + 1).map_err(|_| RoadMeshError::BudgetExceeded)?;
             if up_cross > 0.0 {
                 out.indices.extend_from_slice(&[base, second, third]);
             } else {
@@ -225,7 +253,6 @@ pub fn clip_mesh_to_rect_with_limits(
     }
     Ok(out)
 }
-
 
 #[derive(Clone, Copy)]
 struct Vertex {
