@@ -7,7 +7,7 @@ use game_shared::{
 };
 use super::road_rendering::{
     build_chunk_road_buckets, cpu_mesh_to_bevy, road_halo_tiles, road_root_world_translation,
-    RoadMaterialBucket, RoadMaterialPalette, RoadMeshAssetCache,
+    RoadMaterialPalette, RoadMeshAssetCache,
 };
 use simulation::SimulationStartupSet;
 
