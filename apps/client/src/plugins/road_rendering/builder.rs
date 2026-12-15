@@ -1,5 +1,8 @@
+use std::{collections::BTreeMap, sync::OnceLock};
+
 use game_shared::{
-    ROAD_GEOMETRY_QUANTA_PER_TILE, RoadPoint, RoadPolyline, RoadProfile, RoadSurface, TransitWay,
+    ROAD_GEOMETRY_QUANTA_PER_TILE, RoadPoint, RoadPolyline, RoadProfile, RoadProfileCatalog,
+    RoadProfileId, RoadSurface, TransitWay,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -120,8 +123,8 @@ impl Default for BuildOptions {
     fn default() -> Self {
         Self {
             limits: RoadMeshLimits::default(),
-            surface_height: 0.02,
-            marking_height: 0.025,
+            surface_height: 0.12,
+            marking_height: 0.13,
         }
     }
 }
@@ -162,6 +165,7 @@ struct Band {
     right: f32,
 }
 
+#[derive(Clone)]
 struct CrossSectionLayout {
     surface_bands: Vec<Band>,
     lane_markings: Vec<Band>,
@@ -173,6 +177,22 @@ struct CrossSectionLayout {
 }
 
 impl CrossSectionLayout {
+    fn cached(profile: &RoadProfile) -> Result<&'static Self, RoadMeshError> {
+        static LAYOUTS: OnceLock<BTreeMap<RoadProfileId, Result<CrossSectionLayout, RoadMeshError>>> =
+            OnceLock::new();
+        let layouts = LAYOUTS.get_or_init(|| {
+            RoadProfileCatalog::builtin()
+                .iter()
+                .map(|candidate| (candidate.id, Self::from_profile(candidate)))
+                .collect()
+        });
+        layouts
+            .get(&profile.id)
+            .ok_or(RoadMeshError::InvalidProfile)?
+            .as_ref()
+            .map_err(|error| *error)
+    }
+
     fn from_profile(profile: &RoadProfile) -> Result<Self, RoadMeshError> {
         let cs = profile.cross_section;
         let mm = |v: u32| v as f32 / 1000.0;
@@ -787,10 +807,8 @@ pub fn build_road_mesh_layers(
     {
         return Err(RoadMeshError::InvalidOptions);
     }
-    profile
-        .validate()
-        .map_err(|_| RoadMeshError::InvalidProfile)?;
-    let layout = CrossSectionLayout::from_profile(profile)?;
+    RoadProfileCatalog::ensure_builtin_valid().map_err(|_| RoadMeshError::InvalidProfile)?;
+    let layout = CrossSectionLayout::cached(profile)?;
     let frames = sample_frames(points, &coords, options.limits.miter_limit)?;
 
     let mut layers = CpuRoadMeshLayers {
@@ -974,7 +992,7 @@ pub fn build_junction_patch(
     height: f32,
     limits: &RoadMeshLimits,
 ) -> Result<CpuRoadMesh, RoadMeshError> {
-    if !(3..=8).contains(&arms.len())
+    if !(2..=8).contains(&arms.len())
         || !center_local[0].is_finite()
         || !center_local[1].is_finite()
         || !center_local[2].is_finite()
@@ -982,6 +1000,7 @@ pub fn build_junction_patch(
     {
         return Err(RoadMeshError::InvalidJunction);
     }
+
     let mut sorted: Vec<(f32, JunctionArm)> = Vec::with_capacity(arms.len());
     for arm in arms {
         let (dx, dy) = arm.direction_map_xy;
@@ -1005,42 +1024,77 @@ pub fn build_junction_patch(
         sorted.push((angle, *arm));
     }
     sorted.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-    let n = sorted.len();
-    if 1 + n * 2 > limits.max_vertices || n * 3 > limits.max_indices {
+
+    if sorted.len() == 2 {
+        let (a, b) = (sorted[0].1.direction_map_xy, sorted[1].1.direction_map_xy);
+        let cross = a.0 * b.1 - a.1 * b.0;
+        let scale = (a.0 * a.0 + a.1 * a.1).sqrt()
+            * (b.0 * b.0 + b.1 * b.1).sqrt();
+        if !cross.is_finite() || cross.abs() <= scale * 1e-4 {
+            return Err(RoadMeshError::InvalidJunction);
+        }
+    }
+
+    let boundary_capacity = sorted.len().checked_mul(2).ok_or(RoadMeshError::ArithmeticOverflow)?;
+    let vertex_count = boundary_capacity.checked_add(1).ok_or(RoadMeshError::ArithmeticOverflow)?;
+    let index_count = boundary_capacity.checked_mul(3).ok_or(RoadMeshError::ArithmeticOverflow)?;
+    if vertex_count > limits.max_vertices || index_count > limits.max_indices {
         return Err(RoadMeshError::BudgetExceeded);
     }
-    let mut mesh = CpuRoadMesh::new(surface);
-    mesh.positions
-        .push([center_local[0], height, center_local[2]]);
-    mesh.normals.push([0.0, 1.0, 0.0]);
-    mesh.uvs.push([0.5, 0.5]);
+
+    // Sort actual outer corners: left/right pair order is not a polygon order at acute nodes.
+    let mut boundary = Vec::with_capacity(boundary_capacity);
     for (angle, arm) in &sorted {
-        let dir_x = angle.cos();
-        let dir_y = angle.sin();
-        let along = [dir_x, 0.0, -dir_y];
-        let left = [-dir_y, 0.0, -dir_x];
+        let along = [angle.cos(), 0.0, -angle.sin()];
+        let left = [-angle.sin(), 0.0, -angle.cos()];
         let throat = 0.35_f32.max(arm.half_width_m * 0.4);
         let cx = center_local[0] + along[0] * throat;
         let cz = center_local[2] + along[2] * throat;
-        let hw = arm.half_width_m;
-        mesh.positions
-            .push([cx + left[0] * hw, height, cz + left[2] * hw]);
-        mesh.positions
-            .push([cx - left[0] * hw, height, cz - left[2] * hw]);
-        mesh.normals.push([0.0, 1.0, 0.0]);
-        mesh.normals.push([0.0, 1.0, 0.0]);
-        mesh.uvs.push([0.0, 0.0]);
-        mesh.uvs.push([1.0, 0.0]);
+        for side in [-1.0_f32, 1.0_f32] {
+            let point = [
+                cx + left[0] * arm.half_width_m * side,
+                height,
+                cz + left[2] * arm.half_width_m * side,
+            ];
+            let angle = (point[2] - center_local[2]).atan2(point[0] - center_local[0]);
+            boundary.push((angle, point));
+        }
     }
-    for i in 0..n {
-        let right = 1 + (i as u32) * 2 + 1;
-        let next_left = 1 + (((i + 1) % n) as u32) * 2;
-        mesh.indices.extend_from_slice(&[0, next_left, right]);
+    boundary.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+
+    let mut mesh = CpuRoadMesh::new(surface);
+    mesh.positions.push([center_local[0], height, center_local[2]]);
+    mesh.normals.push([0.0, 1.0, 0.0]);
+    mesh.uvs.push([0.5, 0.5]);
+    for (index, (_, point)) in boundary.iter().enumerate() {
+        if !point.iter().all(|value| value.is_finite()) {
+            return Err(RoadMeshError::NonFiniteOutput);
+        }
+        mesh.positions.push(*point);
+        mesh.normals.push([0.0, 1.0, 0.0]);
+        mesh.uvs.push([index as f32 / boundary_capacity as f32, 1.0]);
+    }
+
+    for index in 0..boundary_capacity {
+        let next = (index + 1) % boundary_capacity;
+        let a = mesh.positions[0];
+        let b = mesh.positions[index + 1];
+        let c = mesh.positions[next + 1];
+        let cross_y = (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]);
+        if !cross_y.is_finite() || cross_y.abs() <= 1e-6 {
+            return Err(RoadMeshError::DegenerateTriangle);
+        }
+        let first = u32::try_from(index + 1).map_err(|_| RoadMeshError::BudgetExceeded)?;
+        let second = u32::try_from(next + 1).map_err(|_| RoadMeshError::BudgetExceeded)?;
+        if cross_y > 0.0 {
+            mesh.indices.extend_from_slice(&[0, first, second]);
+        } else {
+            mesh.indices.extend_from_slice(&[0, second, first]);
+        }
     }
     validate_mesh(&mesh)?;
     Ok(mesh)
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1182,6 +1236,35 @@ mod tests {
             BuildOptions::default(),
         )
         .unwrap();
+        validate_mesh(&mesh).unwrap();
+    }
+
+    #[test]
+    fn acute_three_arm_junction_keeps_all_triangles_upward() {
+        let arms = [
+            JunctionArm { direction_map_xy: (1.0, 0.0), half_width_m: 5.0 },
+            JunctionArm { direction_map_xy: (2.0, 1.0), half_width_m: 5.0 },
+            JunctionArm { direction_map_xy: (-1.0, 0.0), half_width_m: 5.0 },
+        ];
+        let mesh = build_junction_patch(
+            [0.0, 0.0, 0.0], &arms, RoadSurface::Asphalt, 0.125,
+            &RoadMeshLimits::default(),
+        ).unwrap();
+        assert_eq!(mesh.indices.len(), 18);
+        validate_mesh(&mesh).unwrap();
+    }
+
+    #[test]
+    fn non_collinear_two_arm_bend_can_be_filled() {
+        let arms = [
+            JunctionArm { direction_map_xy: (1.0, 0.0), half_width_m: 3.0 },
+            JunctionArm { direction_map_xy: (0.0, 1.0), half_width_m: 3.0 },
+        ];
+        let mesh = build_junction_patch(
+            [0.0, 0.0, 0.0], &arms, RoadSurface::Asphalt, 0.125,
+            &RoadMeshLimits::default(),
+        ).unwrap();
+        assert_eq!(mesh.indices.len(), 12);
         validate_mesh(&mesh).unwrap();
     }
 
