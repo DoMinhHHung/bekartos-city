@@ -1,0 +1,186 @@
+//! Shared road-mesh path for the legacy Local placement preview.
+
+use bevy::prelude::Vec3;
+use game_shared::{
+    profile_ids, MapResource, RoadPoint, RoadPolyline, RoadProfileCatalog, RoadProfileId,
+    TileCoord, ROAD_GEOMETRY_QUANTA_PER_TILE,
+};
+
+use super::builder::{
+    build_road_mesh_layers, BuildOptions, CpuRoadMeshLayers, MapCoordContext, RoadMeshError,
+};
+
+#[derive(Clone, Debug)]
+pub struct RoadPreviewGeometry {
+    pub layers: CpuRoadMeshLayers,
+    pub origin: Vec3,
+}
+
+/// Build the current legacy Local drag preview with the committed-road builder.
+pub fn build_local_road_preview(
+    map: &MapResource,
+    start: TileCoord,
+    end: TileCoord,
+) -> Result<RoadPreviewGeometry, RoadMeshError> {
+    if start == end || map.tile_center(start).is_none() || map.tile_center(end).is_none() {
+        return Err(RoadMeshError::DegenerateSegment);
+    }
+    let polyline = RoadPolyline::new(vec![
+        RoadPoint::from_tile(start),
+        RoadPoint::from_tile(end),
+    ])
+    .map_err(|_| RoadMeshError::DegenerateSegment)?;
+
+    build_road_preview_polyline(
+        map,
+        &polyline,
+        profile_ids::SMALL_TWO_LANE_TWO_WAY,
+        start,
+    )
+}
+
+/// Build arbitrary authoritative polyline input using the same profile-mesh builder.
+///
+/// The anchor is a tile whose world center becomes the preview root. Vertices stay local
+/// to that anchor so finite-map offsets and large absolute coordinates are applied once.
+pub fn build_road_preview_polyline(
+    map: &MapResource,
+    polyline: &RoadPolyline,
+    profile_id: RoadProfileId,
+    anchor: TileCoord,
+) -> Result<RoadPreviewGeometry, RoadMeshError> {
+    let center = map.tile_center(anchor).ok_or(RoadMeshError::InvalidOptions)?;
+    let point = RoadPoint::from_tile(anchor);
+    let q = ROAD_GEOMETRY_QUANTA_PER_TILE;
+    let origin_qx = point
+        .x()
+        .checked_add(q / 2)
+        .ok_or(RoadMeshError::ArithmeticOverflow)?;
+    let origin_qy = point
+        .y()
+        .checked_add(q / 2)
+        .ok_or(RoadMeshError::ArithmeticOverflow)?;
+    let coords = MapCoordContext::infinite(map.tile_size_meters)
+        .with_chunk_origin_quanta(origin_qx, origin_qy);
+    let profile = RoadProfileCatalog::builtin()
+        .get(profile_id)
+        .ok_or(RoadMeshError::InvalidProfile)?;
+    let layers = build_road_mesh_layers(polyline, profile, coords, BuildOptions::default())?;
+
+    Ok(RoadPreviewGeometry {
+        layers,
+        origin: Vec3::new(center.x, 0.0, center.y),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use game_shared::{RoadGeometryNetwork, RoadGraph};
+
+    #[test]
+    fn local_preview_uses_the_profile_mesh_and_finite_map_origin_once() {
+        let map = MapResource::new(64, 32, 16.0);
+        let start = TileCoord { x: 15, y: 8 };
+        let end = TileCoord { x: 17, y: 8 };
+        let preview = build_local_road_preview(&map, start, end).unwrap();
+        let center = map.tile_center(start).unwrap();
+
+        assert!((preview.origin.x - center.x).abs() < 1e-5);
+        assert!((preview.origin.z - center.y).abs() < 1e-5);
+        assert!(!preview.layers.surface.indices.is_empty());
+        assert!(!preview.layers.lane_markings.indices.is_empty());
+        assert!(preview
+            .layers
+            .surface
+            .positions
+            .iter()
+            .all(|point| point.iter().all(|value| value.is_finite())));
+        let max_x = preview
+            .layers
+            .surface
+            .positions
+            .iter()
+            .map(|point| point[0])
+            .fold(f32::NEG_INFINITY, f32::max);
+        assert!(max_x > map.tile_size_meters * 1.5);
+    }
+
+    #[test]
+    fn reversed_drag_keeps_geometry_anchored_to_its_start_tile() {
+        let map = MapResource::new(64, 32, 16.0);
+        let forward = build_local_road_preview(
+            &map,
+            TileCoord { x: 8, y: 8 },
+            TileCoord { x: 10, y: 8 },
+        )
+        .unwrap();
+        let reverse = build_local_road_preview(
+            &map,
+            TileCoord { x: 10, y: 8 },
+            TileCoord { x: 8, y: 8 },
+        )
+        .unwrap();
+        let forward_max = forward
+            .layers
+            .surface
+            .positions
+            .iter()
+            .map(|point| point[0])
+            .fold(f32::NEG_INFINITY, f32::max);
+        let reverse_min = reverse
+            .layers
+            .surface
+            .positions
+            .iter()
+            .map(|point| point[0])
+            .fold(f32::INFINITY, f32::min);
+
+        assert!(forward_max > 30.0);
+        assert!(reverse_min < -30.0);
+        assert_ne!(forward.origin, reverse.origin);
+    }
+
+    #[test]
+    fn zero_length_and_out_of_bounds_previews_fail_closed() {
+        let map = MapResource::new(32, 32, 16.0);
+        let tile = TileCoord { x: 3, y: 4 };
+        assert!(build_local_road_preview(&map, tile, tile).is_err());
+        assert!(build_local_road_preview(&map, tile, TileCoord { x: 40, y: 4 }).is_err());
+    }
+
+    #[test]
+    fn stored_curved_centerline_uses_the_same_preview_builder() {
+        let map = MapResource::new(64, 32, 16.0);
+        let mut roads = RoadGraph::default();
+        let mut network = RoadGeometryNetwork::default();
+        let segment_id = roads.reserve_segment_id().unwrap();
+        let curve = game_shared::RoadCurve::quadratic(
+            RoadPoint::from_tile(TileCoord { x: 15, y: 8 }),
+            RoadPoint::new(16 * 256, 8 * 256 + 64).unwrap(),
+            RoadPoint::from_tile(TileCoord { x: 17, y: 8 }),
+        )
+        .unwrap();
+        let plan = network
+            .prepare_add(
+                &map,
+                &roads,
+                segment_id,
+                curve,
+                profile_ids::SMALL_TWO_LANE_TWO_WAY,
+            )
+            .unwrap();
+        network.commit_add(&map, &roads, plan).unwrap();
+
+        let record = network.segments().next().unwrap();
+        assert!(record.centerline().points().len() > 2);
+        let preview = build_road_preview_polyline(
+            &map,
+            record.centerline(),
+            record.profile_id(),
+            TileCoord { x: 15, y: 8 },
+        )
+        .unwrap();
+        assert!(!preview.layers.surface.indices.is_empty());
+    }
+}

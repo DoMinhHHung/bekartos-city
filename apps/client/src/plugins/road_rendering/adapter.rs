@@ -13,12 +13,16 @@ pub fn cpu_mesh_to_bevy(cpu: &CpuRoadMesh) -> Mesh {
         bevy::asset::RenderAssetUsages::default(),
     );
 
-    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, cpu.positions.clone());
-    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, cpu.normals.clone());
-    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, cpu.uvs.clone());
-    mesh.insert_indices(Indices::U32(cpu.indices.clone()));
-
+    replace_bevy_mesh(&mut mesh, cpu.clone());
     mesh
+}
+
+/// Replace the buffers of an existing Mesh while preserving its asset handle and object.
+pub fn replace_bevy_mesh(mesh: &mut Mesh, cpu: CpuRoadMesh) {
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, cpu.positions);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, cpu.normals);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, cpu.uvs);
+    mesh.insert_indices(Indices::U32(cpu.indices));
 }
 
 #[cfg(test)]
