@@ -554,7 +554,7 @@ fn append_legacy_junctions(
     coords: MapCoordContext,
     rect: ChunkClipRect,
 ) -> usize {
-    let mut failures = 0;
+    let mut failures: usize = 0;
     let catalog = RoadProfileCatalog::builtin();
     let mut nodes = BTreeSet::new();
     for edge_id in legacy_edges {

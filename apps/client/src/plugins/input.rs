@@ -1020,12 +1020,12 @@ fn update_road_preview(
     ];
 
     for child in children.iter() {
-        let Ok((layer, mesh_handle, material_handle)) = preview_layers.get(*child) else {
+        let Ok((layer, mesh_handle, material_handle)) = preview_layers.get(child) else {
             continue;
         };
         if let Some(cpu_mesh) = layer_meshes[layer.index()].take() {
             if let Some(mesh) = meshes.get_mut(&mesh_handle.0) {
-                replace_bevy_mesh(mesh, cpu_mesh);
+                replace_bevy_mesh(&mut mesh, cpu_mesh);
             }
         }
         if let Some(material) = materials.get_mut(&material_handle.0) {
