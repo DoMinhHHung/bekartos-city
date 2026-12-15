@@ -604,21 +604,29 @@ fn collect_legacy_chains(
         // Continue through intersections only along the same directed line.
         // Side branches remain separate sources and are joined by the junction patch.
         while points.len() < 512 {
-            let Some(end) = points.last().copied() else { break };
+            let Some(end) = points.last().copied() else {
+                break;
+            };
             let previous = points[points.len() - 2];
             let Some(wanted_direction) =
                 direction_key(end.x() - previous.x(), end.y() - previous.y())
             else {
                 break;
             };
-            let Ok(tile) = end.to_tile_coord() else { break };
-            let Some(node) = roads.node(RoadNodeId(tile)) else { break };
+            let Ok(tile) = end.to_tile_coord() else {
+                break;
+            };
+            let Some(node) = roads.node(RoadNodeId(tile)) else {
+                break;
+            };
 
             let next = node.connected_edges().copied().find(|id| {
                 if !remaining.contains(id) {
                     return false;
                 }
-                let Some(candidate) = roads.edge(*id) else { return false };
+                let Some(candidate) = roads.edge(*id) else {
+                    return false;
+                };
                 if candidate.profile_id != profile_id {
                     return false;
                 }
@@ -649,21 +657,31 @@ fn collect_legacy_chains(
         // Backward extension uses the same orientation rule so asymmetric lane
         // layouts are never reversed just to produce a longer visual batch.
         while points.len() < 512 {
-            let Some(start) = points.first().copied() else { break };
-            let Some(next_point) = points.get(1).copied() else { break };
+            let Some(start) = points.first().copied() else {
+                break;
+            };
+            let Some(next_point) = points.get(1).copied() else {
+                break;
+            };
             let Some(wanted_direction) =
                 direction_key(next_point.x() - start.x(), next_point.y() - start.y())
             else {
                 break;
             };
-            let Ok(tile) = start.to_tile_coord() else { break };
-            let Some(node) = roads.node(RoadNodeId(tile)) else { break };
+            let Ok(tile) = start.to_tile_coord() else {
+                break;
+            };
+            let Some(node) = roads.node(RoadNodeId(tile)) else {
+                break;
+            };
 
             let next = node.connected_edges().copied().find(|id| {
                 if !remaining.contains(id) {
                     return false;
                 }
-                let Some(candidate) = roads.edge(*id) else { return false };
+                let Some(candidate) = roads.edge(*id) else {
+                    return false;
+                };
                 if candidate.profile_id != profile_id {
                     return false;
                 }
@@ -1554,7 +1572,9 @@ mod tests {
             (TileCoord { x: 12, y: 8 }, center),
             (center, TileCoord { x: 12, y: 16 }),
         ] {
-            let plan = roads.plan_segment(&map, start, end, RoadType::Local).unwrap();
+            let plan = roads
+                .plan_segment(&map, start, end, RoadType::Local)
+                .unwrap();
             roads.apply_segment(&mut map, plan).unwrap();
         }
 
@@ -1562,7 +1582,11 @@ mod tests {
         let edges = collect_legacy_edges_for_chunk(&map, &roads, map.chunk_of(center).unwrap());
         let (chains, failures) = collect_legacy_chains(&roads, &edges);
         assert_eq!(failures, 0);
-        assert_eq!(chains.len(), 2, "horizontal and vertical runs remain separate");
+        assert_eq!(
+            chains.len(),
+            2,
+            "horizontal and vertical runs remain separate"
+        );
         assert!(chains.iter().all(|(_, chain)| chain.points().len() >= 3));
     }
 }
