@@ -1,4 +1,3 @@
-//! Shared road-mesh path for the legacy Local placement preview.
 
 use bevy::prelude::Vec3;
 use game_shared::{
@@ -16,7 +15,6 @@ pub struct RoadPreviewGeometry {
     pub origin: Vec3,
 }
 
-/// Build the current legacy Local drag preview with the committed-road builder.
 pub fn build_local_road_preview(
     map: &MapResource,
     start: TileCoord,
@@ -39,10 +37,6 @@ pub fn build_local_road_preview(
     )
 }
 
-/// Build arbitrary authoritative polyline input using the same profile-mesh builder.
-///
-/// The anchor is a tile whose world center becomes the preview root. Vertices stay local
-/// to that anchor so finite-map offsets and large absolute coordinates are applied once.
 pub fn build_road_preview_polyline(
     map: &MapResource,
     polyline: &RoadPolyline,

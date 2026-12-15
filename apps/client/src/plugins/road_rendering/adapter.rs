@@ -1,12 +1,8 @@
-//! Thin adapter from CPU road mesh buffers to Bevy 0.20.1 Mesh.
 
 use bevy::render::mesh::{Indices, Mesh, PrimitiveTopology};
 
 use super::builder::CpuRoadMesh;
 
-/// Convert deterministic CPU buffers into a Bevy Mesh.
-///
-/// Keeps all geometry computation outside Bevy types.
 pub fn cpu_mesh_to_bevy(cpu: &CpuRoadMesh) -> Mesh {
     let mut mesh = Mesh::new(
         PrimitiveTopology::TriangleList,
@@ -17,7 +13,6 @@ pub fn cpu_mesh_to_bevy(cpu: &CpuRoadMesh) -> Mesh {
     mesh
 }
 
-/// Replace the buffers of an existing Mesh while preserving its asset handle and object.
 pub fn replace_bevy_mesh(mesh: &mut Mesh, cpu: CpuRoadMesh) {
     mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, cpu.positions);
     mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, cpu.normals);

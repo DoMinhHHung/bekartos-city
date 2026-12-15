@@ -1,4 +1,3 @@
-//! MapPlugin integration helpers: collect, build and clip roads per chunk.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -343,7 +342,6 @@ fn centerline_touches_chunk(
 fn mesh_empty(mesh: &CpuRoadMesh) -> bool {
     mesh.indices.is_empty() || mesh.positions.is_empty()
 }
-
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RoadChunkBuildDiagnostics {

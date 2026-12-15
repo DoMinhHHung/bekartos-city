@@ -1,4 +1,3 @@
-//! CPU-side deterministic road mesh generation (P03-T02C C1).
 
 use game_shared::{
     RoadPoint, RoadPolyline, RoadProfile, RoadSurface, TransitWay, ROAD_GEOMETRY_QUANTA_PER_TILE,
@@ -82,7 +81,6 @@ impl MapCoordContext {
         self
     }
 
-    /// Integer quanta - finite origin - chunk origin, then f32 meters, then world -Z.
     #[inline]
     pub fn point_to_local_world(&self, p: RoadPoint) -> Result<[f32; 3], RoadMeshError> {
         if !self.tile_size_meters.is_finite() || self.tile_size_meters <= 0.0 {

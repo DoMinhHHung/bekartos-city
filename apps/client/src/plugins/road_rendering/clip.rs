@@ -1,8 +1,6 @@
-//! Clip road CPU meshes to a chunk-local XZ AABB (presentation only).
 
 use super::builder::{CpuRoadMesh, RoadMeshError, RoadMeshLimits};
 
-/// Inclusive-exclusive local XZ bounds in meters relative to chunk origin.
 #[derive(Clone, Copy, Debug)]
 pub struct ChunkClipRect {
     pub min_x: f32,
@@ -18,12 +16,6 @@ impl ChunkClipRect {
     }
 }
 
-/// Clip a triangle mesh against the chunk rectangle in XZ.
-///
-/// Uses sequential Sutherland–Hodgman style half-plane clips on each triangle
-/// (XZ plane). Height (Y), normals and UVs are linearly interpolated at cut
-/// edges. Degenerate results are dropped. Output winding preserves the input
-/// triangle orientation when the cross product sign is maintained.
 pub fn clip_mesh_to_rect(
     mesh: &CpuRoadMesh,
     rect: ChunkClipRect,

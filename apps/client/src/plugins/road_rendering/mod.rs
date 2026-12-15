@@ -1,7 +1,3 @@
-//! Deterministic CPU-side road mesh builder and Bevy adapter (P03-T02C).
-//!
-//! C1: CPU builder, joins, junction patch, fixed-point conversion.
-//! C2: chunk clip, material buckets, MapPlugin integration helpers.
 
 mod adapter;
 mod builder;
