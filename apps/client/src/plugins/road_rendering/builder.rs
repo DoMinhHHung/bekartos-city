@@ -137,6 +137,15 @@ pub struct CpuRoadMesh {
     pub surface: RoadSurface,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct CpuRoadMeshLayers {
+    pub surface: CpuRoadMesh,
+    pub lane_markings: CpuRoadMesh,
+    pub bus_markings: CpuRoadMesh,
+    pub bike_markings: CpuRoadMesh,
+    pub tram_markings: CpuRoadMesh,
+}
+
 impl CpuRoadMesh {
     pub fn new(surface: RoadSurface) -> Self {
         Self {
@@ -157,7 +166,10 @@ struct Band {
 
 struct CrossSectionLayout {
     surface_bands: Vec<Band>,
-    marking_bands: Vec<Band>,
+    lane_markings: Vec<Band>,
+    bus_markings: Vec<Band>,
+    bike_markings: Vec<Band>,
+    tram_markings: Vec<Band>,
     left_extent: f32,
     right_extent: f32,
 }
@@ -180,7 +192,10 @@ impl CrossSectionLayout {
         }
 
         let mut surface = Vec::new();
-        let mut markings = Vec::new();
+        let mut lane_markings = Vec::new();
+        let mut bus_markings = Vec::new();
+        let mut bike_markings = Vec::new();
+        let mut tram_markings = Vec::new();
 
         let (mut left_extent, mut right_extent) = if profile.lanes.is_non_motorized() {
             let mut half = 0.0_f32;
@@ -211,7 +226,7 @@ impl CrossSectionLayout {
             });
             for i in 1..(n as u32) {
                 let offset = -w * 0.5 + motor_lane * i as f32;
-                markings.push(Band {
+                lane_markings.push(Band {
                     left: offset - 0.03,
                     right: offset + 0.03,
                 });
@@ -232,7 +247,7 @@ impl CrossSectionLayout {
                     right: median * 0.5,
                 });
             } else {
-                markings.push(Band {
+                lane_markings.push(Band {
                     left: -0.04,
                     right: 0.04,
                 });
@@ -243,14 +258,14 @@ impl CrossSectionLayout {
             });
             for i in 1..profile.lanes.forward {
                 let offset = median * 0.5 + motor_lane * i as f32;
-                markings.push(Band {
+                lane_markings.push(Band {
                     left: offset - 0.03,
                     right: offset + 0.03,
                 });
             }
             for i in 1..profile.lanes.reverse {
                 let offset = -(median * 0.5 + motor_lane * i as f32);
-                markings.push(Band {
+                lane_markings.push(Band {
                     left: offset - 0.03,
                     right: offset + 0.03,
                 });
@@ -266,20 +281,20 @@ impl CrossSectionLayout {
                 let carriageway_half = motor_lane * lane_count as f32 * 0.5;
                 let bus_inner = carriageway_half - motor_lane * bus_count as f32;
                 if bus_inner > marking_half_width * 2.0 {
-                    markings.push(Band {
+                    bus_markings.push(Band {
                         left: bus_inner - marking_half_width,
                         right: bus_inner + marking_half_width,
                     });
-                    markings.push(Band {
+                    bus_markings.push(Band {
                         left: -bus_inner - marking_half_width,
                         right: -bus_inner + marking_half_width,
                     });
                 }
-                markings.push(Band {
+                bus_markings.push(Band {
                     left: carriageway_half - marking_half_width * 2.0,
                     right: carriageway_half - marking_half_width,
                 });
-                markings.push(Band {
+                bus_markings.push(Band {
                     left: -carriageway_half + marking_half_width,
                     right: -carriageway_half + marking_half_width * 2.0,
                 });
@@ -291,12 +306,12 @@ impl CrossSectionLayout {
                         * (profile.lanes.forward - profile.bus_lanes.forward) as f32;
                 let outer = median * 0.5 + motor_lane * profile.lanes.forward as f32;
                 if inner.abs() > marking_half_width * 2.0 {
-                    markings.push(Band {
+                    bus_markings.push(Band {
                         left: inner - marking_half_width,
                         right: inner + marking_half_width,
                     });
                 }
-                markings.push(Band {
+                bus_markings.push(Band {
                     left: outer - marking_half_width * 2.0,
                     right: outer - marking_half_width,
                 });
@@ -308,12 +323,12 @@ impl CrossSectionLayout {
                 let outer =
                     -(median * 0.5 + motor_lane * profile.lanes.reverse as f32);
                 if inner.abs() > marking_half_width * 2.0 {
-                    markings.push(Band {
+                    bus_markings.push(Band {
                         left: inner - marking_half_width,
                         right: inner + marking_half_width,
                     });
                 }
-                markings.push(Band {
+                bus_markings.push(Band {
                     left: outer + marking_half_width,
                     right: outer + marking_half_width * 2.0,
                 });
@@ -329,11 +344,11 @@ impl CrossSectionLayout {
                 let track_center = -total_tram * 0.5 + tram_track * (i as f32 + 0.5);
                 let left_rail = track_center - rail_offset;
                 let right_rail = track_center + rail_offset;
-                markings.push(Band {
+                tram_markings.push(Band {
                     left: left_rail - rail_half,
                     right: left_rail + rail_half,
                 });
-                markings.push(Band {
+                tram_markings.push(Band {
                     left: right_rail - rail_half,
                     right: right_rail + rail_half,
                 });
@@ -366,21 +381,21 @@ impl CrossSectionLayout {
         let bike_left = mm(cs.bike_left_mm);
         let bike_right = mm(cs.bike_right_mm);
         if bike_left > 0.0 {
-            markings.push(Band {
+            bike_markings.push(Band {
                 left: left_extent - 0.04,
                 right: left_extent + 0.04,
             });
-            markings.push(Band {
+            bike_markings.push(Band {
                 left: left_extent + bike_left - 0.04,
                 right: left_extent + bike_left + 0.04,
             });
         }
         if bike_right > 0.0 {
-            markings.push(Band {
+            bike_markings.push(Band {
                 left: right_extent - 0.04,
                 right: right_extent + 0.04,
             });
-            markings.push(Band {
+            bike_markings.push(Band {
                 left: right_extent - bike_right - 0.04,
                 right: right_extent - bike_right + 0.04,
             });
@@ -396,11 +411,20 @@ impl CrossSectionLayout {
         if (span - expected_total).abs() > 1e-3 {
             return Err(RoadMeshError::InvalidProfileWidth);
         }
-        surface.retain(|b| (b.right - b.left).abs() > 1e-6);
-        markings.retain(|b| (b.right - b.left).abs() > 1e-6);
+        let retain_valid = |bands: &mut Vec<Band>| {
+            bands.retain(|b| (b.right - b.left).abs() > 1e-6);
+        };
+        retain_valid(&mut surface);
+        retain_valid(&mut lane_markings);
+        retain_valid(&mut bus_markings);
+        retain_valid(&mut bike_markings);
+        retain_valid(&mut tram_markings);
         Ok(Self {
             surface_bands: surface,
-            marking_bands: markings,
+            lane_markings,
+            bus_markings,
+            bike_markings,
+            tram_markings,
             left_extent,
             right_extent,
         })
@@ -728,12 +752,12 @@ fn validate_mesh(mesh: &CpuRoadMesh) -> Result<(), RoadMeshError> {
     Ok(())
 }
 
-pub fn build_road_mesh(
+pub fn build_road_mesh_layers(
     polyline: &RoadPolyline,
     profile: &RoadProfile,
     coords: MapCoordContext,
     options: BuildOptions,
-) -> Result<CpuRoadMesh, RoadMeshError> {
+) -> Result<CpuRoadMeshLayers, RoadMeshError> {
     let points = polyline.points();
     if points.len() < 2 {
         return Err(RoadMeshError::EmptyPolyline);
@@ -755,10 +779,18 @@ pub fn build_road_mesh(
     profile.validate().map_err(|_| RoadMeshError::InvalidProfile)?;
     let layout = CrossSectionLayout::from_profile(profile)?;
     let frames = sample_frames(points, &coords, options.limits.miter_limit)?;
-    let mut mesh = CpuRoadMesh::new(profile.surface);
+
+    let mut layers = CpuRoadMeshLayers {
+        surface: CpuRoadMesh::new(profile.surface),
+        lane_markings: CpuRoadMesh::new(profile.surface),
+        bus_markings: CpuRoadMesh::new(profile.surface),
+        bike_markings: CpuRoadMesh::new(profile.surface),
+        tram_markings: CpuRoadMesh::new(profile.surface),
+    };
+
     for band in &layout.surface_bands {
         extrude_band_joined(
-            &mut mesh,
+            &mut layers.surface,
             &frames,
             band.left,
             band.right,
@@ -766,9 +798,9 @@ pub fn build_road_mesh(
             &options.limits,
         )?;
     }
-    for band in &layout.marking_bands {
+    for band in &layout.lane_markings {
         extrude_band_joined(
-            &mut mesh,
+            &mut layers.lane_markings,
             &frames,
             band.left,
             band.right,
@@ -776,9 +808,40 @@ pub fn build_road_mesh(
             &options.limits,
         )?;
     }
+    for band in &layout.bus_markings {
+        extrude_band_joined(
+            &mut layers.bus_markings,
+            &frames,
+            band.left,
+            band.right,
+            options.marking_height,
+            &options.limits,
+        )?;
+    }
+    for band in &layout.bike_markings {
+        extrude_band_joined(
+            &mut layers.bike_markings,
+            &frames,
+            band.left,
+            band.right,
+            options.marking_height,
+            &options.limits,
+        )?;
+    }
+    for band in &layout.tram_markings {
+        extrude_band_joined(
+            &mut layers.tram_markings,
+            &frames,
+            band.left,
+            band.right,
+            options.marking_height,
+            &options.limits,
+        )?;
+    }
+
     if let (Some(first), Some(last)) = (frames.first(), frames.last()) {
         add_end_cap(
-            &mut mesh,
+            &mut layers.surface,
             first,
             layout.left_extent,
             layout.right_extent,
@@ -787,7 +850,7 @@ pub fn build_road_mesh(
             &options.limits,
         )?;
         add_end_cap(
-            &mut mesh,
+            &mut layers.surface,
             last,
             layout.left_extent,
             layout.right_extent,
@@ -796,8 +859,89 @@ pub fn build_road_mesh(
             &options.limits,
         )?;
     }
-    validate_mesh(&mesh)?;
-    Ok(mesh)
+
+    let total_vertices = [
+        &layers.surface,
+        &layers.lane_markings,
+        &layers.bus_markings,
+        &layers.bike_markings,
+        &layers.tram_markings,
+    ]
+    .into_iter()
+    .try_fold(0usize, |sum, mesh| sum.checked_add(mesh.positions.len()))
+    .ok_or(RoadMeshError::ArithmeticOverflow)?;
+    let total_indices = [
+        &layers.surface,
+        &layers.lane_markings,
+        &layers.bus_markings,
+        &layers.bike_markings,
+        &layers.tram_markings,
+    ]
+    .into_iter()
+    .try_fold(0usize, |sum, mesh| sum.checked_add(mesh.indices.len()))
+    .ok_or(RoadMeshError::ArithmeticOverflow)?;
+    if total_vertices > options.limits.max_vertices || total_indices > options.limits.max_indices {
+        return Err(RoadMeshError::BudgetExceeded);
+    }
+
+    for mesh in [
+        &layers.surface,
+        &layers.lane_markings,
+        &layers.bus_markings,
+        &layers.bike_markings,
+        &layers.tram_markings,
+    ] {
+        validate_mesh(mesh)?;
+    }
+    Ok(layers)
+}
+
+fn append_mesh(
+    destination: &mut CpuRoadMesh,
+    source: &CpuRoadMesh,
+    limits: &RoadMeshLimits,
+) -> Result<(), RoadMeshError> {
+    let next_vertices = destination
+        .positions
+        .len()
+        .checked_add(source.positions.len())
+        .ok_or(RoadMeshError::ArithmeticOverflow)?;
+    let next_indices = destination
+        .indices
+        .len()
+        .checked_add(source.indices.len())
+        .ok_or(RoadMeshError::ArithmeticOverflow)?;
+    if next_vertices > limits.max_vertices || next_indices > limits.max_indices {
+        return Err(RoadMeshError::BudgetExceeded);
+    }
+    let base = u32::try_from(destination.positions.len())
+        .map_err(|_| RoadMeshError::BudgetExceeded)?;
+    destination.positions.extend_from_slice(&source.positions);
+    destination.normals.extend_from_slice(&source.normals);
+    destination.uvs.extend_from_slice(&source.uvs);
+    for index in &source.indices {
+        destination.indices.push(
+            index.checked_add(base).ok_or(RoadMeshError::ArithmeticOverflow)?,
+        );
+    }
+    Ok(())
+}
+
+pub fn build_road_mesh(
+    polyline: &RoadPolyline,
+    profile: &RoadProfile,
+    coords: MapCoordContext,
+    options: BuildOptions,
+) -> Result<CpuRoadMesh, RoadMeshError> {
+    let layers = build_road_mesh_layers(polyline, profile, coords, options)?;
+    let mut combined = CpuRoadMesh::new(profile.surface);
+    append_mesh(&mut combined, &layers.surface, &options.limits)?;
+    append_mesh(&mut combined, &layers.lane_markings, &options.limits)?;
+    append_mesh(&mut combined, &layers.bus_markings, &options.limits)?;
+    append_mesh(&mut combined, &layers.bike_markings, &options.limits)?;
+    append_mesh(&mut combined, &layers.tram_markings, &options.limits)?;
+    validate_mesh(&combined)?;
+    Ok(combined)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1292,6 +1436,39 @@ mod tests {
             .unwrap_err(),
             RoadMeshError::InvalidJunction
         );
+    }
+
+    #[test]
+    fn road_mesh_layers_preserve_lane_bus_bike_and_tram_categories() {
+        let bus = build_road_mesh_layers(
+            &line_polyline((0, 0), (256, 0)),
+            catalog_profile(profile_ids::BUS_SERVICE_ONLY),
+            default_coords(),
+            BuildOptions::default(),
+        )
+        .unwrap();
+        assert!(!bus.surface.indices.is_empty());
+        assert!(!bus.bus_markings.indices.is_empty());
+        assert!(bus.lane_markings.indices.is_empty());
+
+        let bike = build_road_mesh_layers(
+            &line_polyline((0, 0), (256, 0)),
+            catalog_profile(profile_ids::SMALL_BIKE_LANE_STREET),
+            default_coords(),
+            BuildOptions::default(),
+        )
+        .unwrap();
+        assert!(!bike.bike_markings.indices.is_empty());
+
+        let tram = build_road_mesh_layers(
+            &line_polyline((0, 0), (256, 0)),
+            catalog_profile(profile_ids::TRAM_ONLY),
+            default_coords(),
+            BuildOptions::default(),
+        )
+        .unwrap();
+        assert!(!tram.tram_markings.indices.is_empty());
+        assert!(tram.bus_markings.indices.is_empty());
     }
 
     #[test]
