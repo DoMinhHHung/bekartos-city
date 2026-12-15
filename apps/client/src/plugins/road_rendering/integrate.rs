@@ -656,7 +656,9 @@ mod tests {
         );
         assert!(buckets.contains_key(&RoadMaterialBucket::SurfaceAsphalt));
         assert!(buckets.contains_key(&RoadMaterialBucket::MarkingBus));
-        assert!(!buckets.contains_key(&RoadMaterialBucket::MarkingLane));
+        assert!(buckets.contains_key(&RoadMaterialBucket::MarkingLane));
+        assert!(!buckets.contains_key(&RoadMaterialBucket::MarkingBike));
+        assert!(!buckets.contains_key(&RoadMaterialBucket::MarkingTram));
     }
 
     #[test]
