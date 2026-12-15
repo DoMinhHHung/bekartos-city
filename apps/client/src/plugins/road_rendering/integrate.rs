@@ -487,7 +487,8 @@ fn build_chunk_road_buckets(
     build_chunk_road_buckets_with_diagnostics(map, roads, curves, chunk).buckets
 }
 
-pub fn build_chunk_road_buckets_with_diagnostics(
+#[cfg(test)]
+fn build_chunk_road_buckets_with_diagnostics(
     map: &MapResource,
     roads: &RoadGraph,
     curves: &RoadGeometryNetwork,
@@ -782,6 +783,7 @@ fn append_clipped_layer(
     merge_into(destination, &clipped)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn append_endpoint_junctions(
     buckets: &mut BTreeMap<RoadMaterialBucket, CpuRoadMesh>,
     roads: &RoadGraph,
