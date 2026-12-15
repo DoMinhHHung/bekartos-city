@@ -1461,7 +1461,7 @@ mod tests {
     }
 
     #[test]
-    fn legacy_t_junction_builds_surface_patch_without_authoritative_mutation() {
+    fn legacy_t_junction_builds_patch_from_empty_bucket_without_mutation() {
         let mut map = MapResource::new(32, 32, 16.0);
         let mut roads = RoadGraph::default();
         let geometry = RoadGeometryNetwork::default();
@@ -1476,10 +1476,32 @@ mod tests {
                 .unwrap();
             roads.apply_segment(&mut map, plan).unwrap();
         }
+
         let before_edges = roads.edge_count();
         let chunk = map.chunk_of(center).unwrap();
-        let buckets = build_chunk_road_buckets(&map, &roads, &geometry, chunk);
-        assert!(buckets.contains_key(&RoadMaterialBucket::SurfaceAsphalt));
+        let edges = collect_legacy_edges_for_chunk(&map, &roads, chunk);
+        let (coords, rect) = map_coord_context(&map, chunk).unwrap();
+        let mut road_index = RoadRenderIndex::default();
+        road_index.rebuild_if_stale(&map, &geometry);
+        let mut buckets = BTreeMap::new();
+        let failures = append_endpoint_junctions(
+            &mut buckets,
+            &roads,
+            &geometry,
+            &edges,
+            coords,
+            rect,
+            chunk,
+            &road_index,
+        );
+
+        assert_eq!(failures, 0);
+        let patch = buckets
+            .get(&RoadMaterialBucket::SurfaceAsphalt)
+            .expect("T-junction patch must populate an empty surface bucket");
+        assert!(patch.positions.len() >= 7);
+        assert!(patch.indices.len() >= 9);
+        assert_eq!(patch.indices.len() % 3, 0);
         assert_eq!(roads.edge_count(), before_edges);
     }
 
