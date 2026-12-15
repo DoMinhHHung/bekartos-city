@@ -83,6 +83,8 @@ mod tests {
         assert!((preview.origin.z + center.y).abs() < 1e-5);
         assert!(!preview.layers.surface.indices.is_empty());
         assert!(!preview.layers.lane_markings.indices.is_empty());
+        assert!(preview.layers.surface.positions.iter().all(|point| point[1] >= 0.125));
+        assert!(preview.layers.lane_markings.positions.iter().all(|point| point[1] >= 0.135));
         assert!(
             preview
                 .layers
