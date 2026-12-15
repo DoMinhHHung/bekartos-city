@@ -12,6 +12,7 @@ pub struct ChunkClipRect {
 }
 
 impl ChunkClipRect {
+    #[cfg(test)]
     pub fn contains_xz(&self, x: f32, z: f32) -> bool {
         x >= self.min_x && x <= self.max_x && z >= self.min_z && z <= self.max_z
     }
