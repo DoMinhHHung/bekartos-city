@@ -997,7 +997,7 @@ fn update_road_preview(
         != Some((start, end));
     let validity_inputs_changed =
         world.roads.is_changed() || world.budget.is_changed() || world.map.is_changed();
-    let valid = if let Some((old_start, old_end, old_valid))
+    let valid = if let Some((_, _, old_valid))
         = cached.filter(|(old_start, old_end, _)| *old_start == start && *old_end == end)
         && !validity_inputs_changed
     {
