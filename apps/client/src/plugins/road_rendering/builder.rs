@@ -62,6 +62,7 @@ impl MapCoordContext {
         }
     }
 
+    #[cfg(test)]
     pub fn finite(tile_size_meters: f32, width_tiles: usize, height_tiles: usize) -> Self {
         let half_extent = |tiles: usize| {
             i64::try_from(tiles)
@@ -896,6 +897,7 @@ pub fn build_road_mesh_layers(
     Ok(layers)
 }
 
+#[cfg(test)]
 fn append_mesh(
     destination: &mut CpuRoadMesh,
     source: &CpuRoadMesh,
@@ -927,6 +929,7 @@ fn append_mesh(
     Ok(())
 }
 
+#[cfg(test)]
 pub fn build_road_mesh(
     polyline: &RoadPolyline,
     profile: &RoadProfile,
@@ -1310,7 +1313,7 @@ mod tests {
         let lane_width = profile.cross_section.motor_lane_width_mm as f32 / 1000.0;
         let expected_outer = lane_width - 0.06;
         let centers: Vec<f32> = layout
-            .marking_bands
+            .bus_markings
             .iter()
             .map(|band| (band.left + band.right) * 0.5)
             .collect();
@@ -1323,7 +1326,7 @@ mod tests {
         let profile = catalog_profile(profile_ids::TRAM_ONLY);
         let layout = CrossSectionLayout::from_profile(profile).unwrap();
         let rails: Vec<f32> = layout
-            .marking_bands
+            .tram_markings
             .iter()
             .filter(|band| ((band.right - band.left) - 0.08).abs() < 1e-4)
             .map(|band| (band.left + band.right) * 0.5)
