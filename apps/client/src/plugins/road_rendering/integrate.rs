@@ -732,6 +732,68 @@ mod tests {
     };
 
     #[test]
+    fn chunk_mesh_asset_handles_stay_bounded_across_rebuild_and_unload_cycles() {
+        use bevy::asset::AssetApp;
+
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        app.add_plugins(AssetPlugin::default());
+        app.init_asset::<Mesh>();
+
+        let mut cache = RoadMeshAssetCache::default();
+        let chunk = ChunkCoord { x: 0, y: 0 };
+        let retained_chunk = ChunkCoord { x: 1, y: 0 };
+        let mut previous_handles = Vec::new();
+        let mut retained_id = None;
+
+        {
+            let mut meshes = app.world_mut().resource_mut::<Assets<Mesh>>();
+            let retained = meshes.add(cpu_mesh_to_bevy(&CpuRoadMesh::new(RoadSurface::Asphalt)));
+            retained_id = Some(retained.id());
+            cache.record(retained_chunk, &retained, 3, 3);
+
+            for _ in 0..16 {
+                cache.release_chunk(&mut meshes, chunk);
+                let surface =
+                    meshes.add(cpu_mesh_to_bevy(&CpuRoadMesh::new(RoadSurface::Asphalt)));
+                let marking =
+                    meshes.add(cpu_mesh_to_bevy(&CpuRoadMesh::new(RoadSurface::Asphalt)));
+                previous_handles.push(surface.clone());
+                previous_handles.push(marking.clone());
+                cache.record(chunk, &surface, 4, 6);
+                cache.record(chunk, &marking, 2, 3);
+
+                assert_eq!(cache.total_handles(), 3);
+                assert_eq!(cache.total_vertices(), 9);
+                assert_eq!(cache.total_indices(), 12);
+                assert_eq!(cache.chunk_count(), 2);
+                assert!(meshes.get(&retained.id()).is_some());
+            }
+
+            cache.release_chunk(&mut meshes, chunk);
+            assert!(previous_handles
+                .iter()
+                .all(|handle| meshes.get(&handle.id()).is_none()));
+            assert!(meshes.get(&retained.id()).is_some());
+        }
+
+        assert_eq!(retained_id, cache.by_chunk.get(&retained_chunk).and_then(|entry| entry.ids.first().copied()));
+        assert_eq!(cache.total_handles(), 1);
+        assert_eq!(cache.total_vertices(), 3);
+        assert_eq!(cache.total_indices(), 3);
+        assert_eq!(cache.chunk_count(), 1);
+
+        {
+            let mut meshes = app.world_mut().resource_mut::<Assets<Mesh>>();
+            cache.release_chunk(&mut meshes, retained_chunk);
+        }
+        assert_eq!(cache.total_handles(), 0);
+        assert_eq!(cache.total_vertices(), 0);
+        assert_eq!(cache.total_indices(), 0);
+        assert_eq!(cache.chunk_count(), 0);
+    }
+
+    #[test]
     fn source_bucket_merge_is_atomic_when_one_material_bucket_exceeds_its_budget() {
         let mut destination = BTreeMap::new();
         let mut full_lane = CpuRoadMesh::new(RoadSurface::Asphalt);
