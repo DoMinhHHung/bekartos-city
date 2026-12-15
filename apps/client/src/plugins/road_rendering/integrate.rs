@@ -589,3 +589,122 @@ fn merge_into(dst: &mut CpuRoadMesh, src: &CpuRoadMesh) -> Result<(), RoadMeshEr
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use game_shared::{AppConfig, RoadGeometryNetwork, RoadType};
+
+    #[test]
+    fn chunk_local_coordinates_do_not_apply_finite_origin_twice() {
+        let finite = MapResource::new(33, 17, 16.0);
+        for chunk in [ChunkCoord { x: 0, y: 0 }, ChunkCoord { x: 2, y: 1 }] {
+            let (minimum, _) = finite.chunk_bounds(chunk).unwrap();
+            let (coords, _) = map_coord_context(&finite, chunk).unwrap();
+            let local = coords
+                .point_to_local_world(RoadPoint::from_tile(minimum))
+                .unwrap();
+            let root = road_root_world_translation(&finite, chunk).unwrap();
+            let center = finite.tile_center(minimum).unwrap();
+            assert!((root.x + local[0] - center.x).abs() < 1e-4);
+            assert!((root.z + local[2] + center.y).abs() < 1e-4);
+        }
+
+        let infinite = MapResource::from_config(&AppConfig::default());
+        let chunk = ChunkCoord { x: -2, y: 3 };
+        let (minimum, _) = infinite.chunk_bounds(chunk).unwrap();
+        let (coords, _) = map_coord_context(&infinite, chunk).unwrap();
+        let local = coords
+            .point_to_local_world(RoadPoint::from_tile(minimum))
+            .unwrap();
+        let root = road_root_world_translation(&infinite, chunk).unwrap();
+        let center = infinite.tile_center(minimum).unwrap();
+        assert!((root.x + local[0] - center.x).abs() < 1e-4);
+        assert!((root.z + local[2] + center.y).abs() < 1e-4);
+    }
+
+    #[test]
+    fn segment_aabb_culling_keeps_crossing_lines_without_interior_vertices() {
+        let map = MapResource::from_config(&AppConfig::default());
+        let polyline = RoadPolyline::new(vec![
+            RoadPoint::from_tile(TileCoord { x: -1, y: 8 }),
+            RoadPoint::from_tile(TileCoord { x: 17, y: 8 }),
+        ])
+        .unwrap();
+        assert!(centerline_touches_chunk(
+            &polyline,
+            &map,
+            ChunkCoord { x: 0, y: 0 },
+            0.0,
+        ));
+    }
+
+    #[test]
+    fn segment_aabb_culling_uses_integer_quanta_at_large_coordinates() {
+        let map = MapResource::from_config(&AppConfig::default());
+        let chunk = ChunkCoord {
+            x: 125_000_000,
+            y: -125_000_000,
+        };
+        let polyline = RoadPolyline::new(vec![
+            RoadPoint::from_tile(TileCoord {
+                x: 1_999_999_999,
+                y: -1_999_999_999,
+            }),
+            RoadPoint::from_tile(TileCoord {
+                x: 2_000_000_017,
+                y: -1_999_999_999,
+            }),
+        ])
+        .unwrap();
+        assert!(centerline_touches_chunk(&polyline, &map, chunk, 0.0));
+    }
+
+    #[test]
+    fn chunk_road_buckets_keep_lane_facility_categories_separate() {
+        let mut map = MapResource::new(32, 32, 16.0);
+        let mut roads = RoadGraph::default();
+        let geometry = RoadGeometryNetwork::default();
+        let start = TileCoord { x: 4, y: 8 };
+        let end = TileCoord { x: 8, y: 8 };
+        let plan = roads
+            .plan_profile_segment(
+                &map,
+                start,
+                end,
+                game_shared::profile_ids::BUS_SERVICE_ONLY,
+            )
+            .unwrap();
+        roads.apply_segment(&mut map, plan).unwrap();
+        let buckets = build_chunk_road_buckets(
+            &map,
+            &roads,
+            &geometry,
+            map.chunk_of(start).unwrap(),
+        );
+        assert!(buckets.contains_key(&RoadMaterialBucket::SurfaceAsphalt));
+        assert!(buckets.contains_key(&RoadMaterialBucket::MarkingBus));
+        assert!(!buckets.contains_key(&RoadMaterialBucket::MarkingLane));
+    }
+
+    #[test]
+    fn legacy_t_junction_builds_surface_patch_without_authoritative_mutation() {
+        let mut map = MapResource::new(32, 32, 16.0);
+        let mut roads = RoadGraph::default();
+        let geometry = RoadGeometryNetwork::default();
+        let center = TileCoord { x: 12, y: 12 };
+        for end in [
+            TileCoord { x: 16, y: 12 },
+            TileCoord { x: 8, y: 12 },
+            TileCoord { x: 12, y: 16 },
+        ] {
+            let plan = roads.plan_segment(&map, center, end, RoadType::Local).unwrap();
+            roads.apply_segment(&mut map, plan).unwrap();
+        }
+        let before_edges = roads.edge_count();
+        let chunk = map.chunk_of(center).unwrap();
+        let buckets = build_chunk_road_buckets(&map, &roads, &geometry, chunk);
+        assert!(buckets.contains_key(&RoadMaterialBucket::SurfaceAsphalt));
+        assert_eq!(roads.edge_count(), before_edges);
+    }
+}
