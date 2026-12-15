@@ -114,6 +114,46 @@ impl Default for ChunkRenderCache {
     }
 }
 
+type BaseMaterialKey = (u32, u32, u32, u32, bool);
+
+#[derive(Resource, Default)]
+struct ChunkBaseAssetCache {
+    tile_size_bits: Option<u32>,
+    tile_mesh: Option<Handle<Mesh>>,
+    zone_mesh: Option<Handle<Mesh>>,
+    materials: HashMap<BaseMaterialKey, Handle<StandardMaterial>>,
+}
+
+impl ChunkBaseAssetCache {
+    fn meshes(
+        &mut self,
+        meshes: &mut Assets<Mesh>,
+        tile_size: f32,
+    ) -> (Handle<Mesh>, Handle<Mesh>) {
+        if self.tile_size_bits != Some(tile_size.to_bits()) {
+            if let Some(handle) = self.tile_mesh.take() {
+                meshes.remove(handle.id());
+            }
+            if let Some(handle) = self.zone_mesh.take() {
+                meshes.remove(handle.id());
+            }
+            let tile_visual_size = (tile_size - 0.75).max(1.0);
+            let zone_size = (tile_size * 0.76).max(1.0);
+            self.tile_mesh = Some(meshes.add(Cuboid::new(
+                tile_visual_size,
+                0.2,
+                tile_visual_size,
+            )));
+            self.zone_mesh = Some(meshes.add(Cuboid::new(zone_size, 0.08, zone_size)));
+            self.tile_size_bits = Some(tile_size.to_bits());
+        }
+        (
+            self.tile_mesh.as_ref().expect("tile mesh initialized").clone(),
+            self.zone_mesh.as_ref().expect("zone mesh initialized").clone(),
+        )
+    }
+}
+
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct MapUpdateSet;
 
@@ -125,6 +165,7 @@ impl Plugin for MapPlugin {
             .init_resource::<ChunkStreamingMetrics>()
             .init_resource::<RoadMaterialPalette>()
             .init_resource::<RoadMeshAssetCache>()
+            .init_resource::<ChunkBaseAssetCache>()
             .init_resource::<RemovePresentationState>()
             .init_resource::<AppliedRemovePresentationState>()
             .add_systems(
@@ -204,6 +245,7 @@ fn stream_chunks(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut road_palette: ResMut<RoadMaterialPalette>,
     mut road_assets: ResMut<RoadMeshAssetCache>,
+    mut base_assets: ResMut<ChunkBaseAssetCache>,
     render_meshes: Query<(), With<Mesh3d>>,
     road_meshes: Query<(), Or<(With<RoadSurfaceVisual>, With<RoadMarkingVisual>)>>,
 ) {
@@ -272,6 +314,7 @@ fn stream_chunks(
             &mut materials,
             &mut road_palette,
             &mut road_assets,
+            &mut base_assets,
             chunk,
         ) {
             if let Some(previous) = cache.resident.insert(chunk, entity) {
@@ -301,6 +344,7 @@ fn stream_chunks(
             &mut materials,
             &mut road_palette,
             &mut road_assets,
+            &mut base_assets,
             chunk,
         ) {
             cache.resident.insert(chunk, entity);
@@ -579,17 +623,14 @@ fn spawn_chunk_visual(
     materials: &mut Assets<StandardMaterial>,
     road_palette: &mut RoadMaterialPalette,
     road_assets: &mut RoadMeshAssetCache,
+    base_assets: &mut ChunkBaseAssetCache,
     chunk: ChunkCoord,
 ) -> Option<Entity> {
     map.ensure_chunk(chunk)?;
     let (minimum, maximum) = map.chunk_bounds(chunk)?;
 
     let tile_size = map.tile_size_meters;
-    let tile_visual_size = (tile_size - 0.75).max(1.0);
-    let tile_mesh = meshes.add(Cuboid::new(tile_visual_size, 0.2, tile_visual_size));
-    let zone_size = (tile_size * 0.76).max(1.0);
-    let zone_mesh = meshes.add(Cuboid::new(zone_size, 0.08, zone_size));
-    let mut material_cache = HashMap::new();
+    let (tile_mesh, zone_mesh) = base_assets.meshes(meshes, tile_size);
 
     let root = commands
         .spawn((ChunkVisualRoot, Transform::default(), Visibility::Visible))
@@ -606,7 +647,7 @@ fn spawn_chunk_visual(
 
                     let terrain = terrain_color(tile);
                     let terrain_material =
-                        cached_material(materials, &mut material_cache, terrain, false);
+                        cached_material(materials, &mut base_assets.materials, terrain, false);
                     parent.spawn((
                         Mesh3d(tile_mesh.clone()),
                         MeshMaterial3d(terrain_material),
@@ -618,7 +659,7 @@ fn spawn_chunk_visual(
                     if tile.zone != ZoneKind::None {
                         let zone_color = zone_overlay_color(tile.zone, tile.density);
                         let zone_material =
-                            cached_material(materials, &mut material_cache, zone_color, true);
+                            cached_material(materials, &mut base_assets.materials, zone_color, true);
                         parent.spawn((
                             Mesh3d(zone_mesh.clone()),
                             MeshMaterial3d(zone_material),
@@ -678,7 +719,7 @@ fn spawn_chunk_visual(
 
 fn cached_material(
     materials: &mut Assets<StandardMaterial>,
-    cache: &mut HashMap<(u32, u32, u32, u32, bool), Handle<StandardMaterial>>,
+    cache: &mut HashMap<BaseMaterialKey, Handle<StandardMaterial>>,
     color: Color,
     transparent: bool,
 ) -> Handle<StandardMaterial> {
