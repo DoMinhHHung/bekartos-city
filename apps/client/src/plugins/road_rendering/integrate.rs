@@ -1008,14 +1008,14 @@ mod tests {
 
         let retained_id = {
             let mut meshes = app.world_mut().resource_mut::<Assets<Mesh>>();
-            let retained = meshes.add(cpu_mesh_to_bevy(&CpuRoadMesh::new(RoadSurface::Asphalt)));
+            let retained = meshes.add(cpu_mesh_to_bevy(CpuRoadMesh::new(RoadSurface::Asphalt)));
             let retained_id = retained.id();
             cache.record(retained_chunk, &retained, 3, 3);
 
             for _ in 0..16 {
                 cache.release_chunk(&mut meshes, chunk);
-                let surface = meshes.add(cpu_mesh_to_bevy(&CpuRoadMesh::new(RoadSurface::Asphalt)));
-                let marking = meshes.add(cpu_mesh_to_bevy(&CpuRoadMesh::new(RoadSurface::Asphalt)));
+                let surface = meshes.add(cpu_mesh_to_bevy(CpuRoadMesh::new(RoadSurface::Asphalt)));
+                let marking = meshes.add(cpu_mesh_to_bevy(CpuRoadMesh::new(RoadSurface::Asphalt)));
                 previous_handles.push(surface.clone());
                 previous_handles.push(marking.clone());
                 cache.record(chunk, &surface, 4, 6);
