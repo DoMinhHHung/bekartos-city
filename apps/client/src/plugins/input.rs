@@ -21,7 +21,7 @@ use super::{
     },
     map::{ChunkRenderCache, MapUpdateSet, RemovePresentationState, RemoveTarget},
     road_rendering::{
-        CpuRoadMesh, CpuRoadMeshLayers, build_local_road_preview, cpu_mesh_to_bevy,
+        CpuRoadMesh, CpuRoadMeshLayers, build_local_road_preview, cpu_mesh_to_bevy_persistent,
         replace_bevy_mesh,
     },
 };
@@ -280,7 +280,7 @@ fn spawn_road_preview(
                 RoadPreviewMeshLayer::TramMarkings,
             ] {
                 let empty = CpuRoadMesh::new(RoadSurface::Asphalt);
-                let mesh = meshes.add(cpu_mesh_to_bevy(&empty));
+                let mesh = meshes.add(cpu_mesh_to_bevy_persistent(empty));
                 let material = materials.add(StandardMaterial {
                     base_color: layer.color(true),
                     unlit: true,
@@ -291,7 +291,7 @@ fn spawn_road_preview(
                     Mesh3d(mesh),
                     MeshMaterial3d(material),
                     Transform::default(),
-                    Visibility::Visible,
+                    Visibility::Inherited,
                     layer,
                 ));
             }
@@ -956,6 +956,7 @@ fn update_road_preview(
         &Mesh3d,
         &MeshMaterial3d<StandardMaterial>,
     )>,
+    mut preview_cache: Local<Option<(TileCoord, TileCoord, bool)>>,
 ) {
     let (mut transform, mut visibility, children) = preview.into_inner();
 
@@ -964,12 +965,14 @@ fn update_road_preview(
         || selected_tool.0 != BuildTool::Road
         || !mouse_buttons.pressed(MouseButton::Left)
     {
-        *visibility = Visibility::Hidden;
+        visibility.set_if_neq(Visibility::Hidden);
+        *preview_cache = None;
         return;
     }
 
     let Some(start) = drag_start.0 else {
-        *visibility = Visibility::Hidden;
+        visibility.set_if_neq(Visibility::Hidden);
+        *preview_cache = None;
         return;
     };
     let camera_ref = *camera;
@@ -978,55 +981,84 @@ fn update_road_preview(
         .cursor_position()
         .and_then(|cursor| screen_to_tile_3d(camera_ref, &camera_transform, cursor, &world.map))
     else {
-        *visibility = Visibility::Hidden;
+        visibility.set_if_neq(Visibility::Hidden);
+        *preview_cache = None;
         return;
     };
 
     if start == end {
-        *visibility = Visibility::Hidden;
+        visibility.set_if_neq(Visibility::Hidden);
+        *preview_cache = None;
         return;
     }
 
-    let Ok(geometry) = build_local_road_preview(&world.map, start, end) else {
-        *visibility = Visibility::Hidden;
-        return;
+    let cached = *preview_cache;
+    let endpoints_changed = cached.map(|(old_start, old_end, _)| (old_start, old_end))
+        != Some((start, end));
+    let validity_inputs_changed =
+        world.roads.is_changed() || world.budget.is_changed() || world.map.is_changed();
+    let valid = if let Some((old_start, old_end, old_valid))
+        = cached.filter(|(old_start, old_end, _)| *old_start == start && *old_end == end)
+        && !validity_inputs_changed
+    {
+        old_valid
+    } else {
+        road_preview_is_valid(&world.roads, &world.map, &world.budget, start, end)
     };
-    let valid = road_preview_is_valid(&world.roads, &world.map, &world.budget, start, end);
+    let validity_changed = cached.map(|(_, _, old_valid)| old_valid) != Some(valid);
 
-    transform.translation = geometry.origin;
-    transform.rotation = Quat::IDENTITY;
-    transform.scale = Vec3::ONE;
-
-    let CpuRoadMeshLayers {
-        surface,
-        lane_markings,
-        bus_markings,
-        bike_markings,
-        tram_markings,
-    } = geometry.layers;
-    let mut layer_meshes = [
-        Some(surface),
-        Some(lane_markings),
-        Some(bus_markings),
-        Some(bike_markings),
-        Some(tram_markings),
-    ];
-
-    for child in children.iter() {
-        let Ok((layer, mesh_handle, material_handle)) = preview_layers.get(child) else {
-            continue;
+    if endpoints_changed {
+        let Ok(geometry) = build_local_road_preview(&world.map, start, end) else {
+            visibility.set_if_neq(Visibility::Hidden);
+            *preview_cache = None;
+            return;
         };
-        if let Some(cpu_mesh) = layer_meshes[layer.index()].take()
-            && let Some(mut mesh) = meshes.get_mut(&mesh_handle.0)
-        {
-            replace_bevy_mesh(&mut mesh, cpu_mesh);
-        }
-        if let Some(mut material) = materials.get_mut(&material_handle.0) {
-            material.base_color = layer.color(valid);
+        let mut next_transform = *transform;
+        next_transform.translation = geometry.origin;
+        next_transform.rotation = Quat::IDENTITY;
+        next_transform.scale = Vec3::ONE;
+        transform.set_if_neq(next_transform);
+
+        let CpuRoadMeshLayers {
+            surface,
+            lane_markings,
+            bus_markings,
+            bike_markings,
+            tram_markings,
+        } = geometry.layers;
+        let mut layer_meshes = [
+            Some(surface),
+            Some(lane_markings),
+            Some(bus_markings),
+            Some(bike_markings),
+            Some(tram_markings),
+        ];
+
+        for child in children.iter() {
+            let Ok((layer, mesh_handle, _)) = preview_layers.get(child) else {
+                continue;
+            };
+            if let Some(cpu_mesh) = layer_meshes[layer.index()].take()
+                && let Some(mut mesh) = meshes.get_mut(&mesh_handle.0)
+            {
+                replace_bevy_mesh(&mut mesh, cpu_mesh);
+            }
         }
     }
 
-    *visibility = Visibility::Visible;
+    if validity_changed {
+        for child in children.iter() {
+            let Ok((layer, _, material_handle)) = preview_layers.get(child) else {
+                continue;
+            };
+            if let Some(mut material) = materials.get_mut(&material_handle.0) {
+                material.base_color = layer.color(valid);
+            }
+        }
+    }
+
+    *preview_cache = Some((start, end, valid));
+    visibility.set_if_neq(Visibility::Visible);
 }
 
 fn occupied_lot_would_reject_preview(has_building: bool, tile: TileData, kind: BuildKind) -> bool {
