@@ -351,9 +351,9 @@ The current editing environment does not have cargo/rustc, so local native build
 
 ### Final review-fix CI snapshot
 
-GitHub Actions run [#49602573795](https://github.com/DoMinhHHung/bekartos-city/actions/runs/49602573795) targets review-fix HEAD `10c9187c8346cf67fa32d0203f37f598b95da4dd`.
+GitHub Actions run [#49603135645](https://github.com/DoMinhHHung/bekartos-city/actions/runs/49603135645) targets review-fix source HEAD `21f11c2f51e89ceae0050817d123293aff2dd040`.
 
-Passed on that exact head:
+Passed on that source head:
 - Format and Clippy.
 - Workspace tests (73 client tests plus the rest of the workspace test targets).
 - Ubuntu and Windows cargo check.
@@ -361,6 +361,6 @@ Passed on that exact head:
 - MSRV check on Rust 1.97.1.
 - Dependency security audit.
 
-The macOS cargo-check job is still queued and has not executed, so the workflow is not yet fully green. Do not mark the PR merge-ready until that job completes successfully.
+The macOS cargo-check job remains queued and has not executed, so the workflow is not fully green. Keep the PR open until that job completes successfully. The follow-up commit that updates this validation record changes documentation only; no source or test files changed.
 
 No native interactive visual check or frame-time benchmark was available. The geometry/height regressions are covered by CPU tests, but a manual in-game appearance check remains necessary.
