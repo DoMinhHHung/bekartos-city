@@ -1103,13 +1103,17 @@ fn apply_presentation_color<'a>(
     >,
     grayscale: bool,
 ) {
+    // Chunk tiles share a small material palette. Update each distinct asset once,
+    // rather than repeatedly mutating the same StandardMaterial per entity.
+    let mut updates = HashMap::new();
     for (base, handle) in visuals {
-        if let Some(mut material) = materials.get_mut(&handle.0) {
-            material.base_color = if grayscale {
-                to_grayscale(base.0)
-            } else {
-                base.0
-            };
+        updates.entry(handle.0.id()).or_insert_with(|| {
+            if grayscale { to_grayscale(base.0) } else { base.0 }
+        });
+    }
+    for (asset_id, color) in updates {
+        if let Some(mut material) = materials.get_mut(asset_id) {
+            material.base_color = color;
         }
     }
 }
