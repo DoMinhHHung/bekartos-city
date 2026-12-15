@@ -5,8 +5,8 @@ type RoadMeshVisualQuery<'w, 's> = Query<'w, 's, (), RoadMeshVisualFilter>;
 
 use super::road_rendering::{
     RoadChunkBuildDiagnostics, RoadMaterialPalette, RoadMeshAssetCache,
-    build_chunk_road_buckets_with_diagnostics, cpu_mesh_to_bevy, road_halo_tiles,
-    road_root_world_translation,
+    build_chunk_road_buckets_with_index, cpu_mesh_to_bevy, road_halo_tiles,
+    road_root_world_translation, RoadRenderIndex,
 };
 use bevy::{prelude::*, window::PrimaryWindow};
 use game_shared::{
@@ -47,6 +47,9 @@ pub struct RemovePresentationState {
 pub struct ChunkVisualRoot;
 
 #[derive(Component)]
+pub struct ChunkRoadVisualRoot;
+
+#[derive(Component)]
 pub struct TileVisual;
 
 #[derive(Component)]
@@ -64,14 +67,18 @@ struct RemoveHoverVisual;
 #[derive(Resource, Debug)]
 pub struct ChunkRenderCache {
     pub resident: BTreeMap<ChunkCoord, Entity>,
+    pub road_roots: BTreeMap<ChunkCoord, Entity>,
     pub load_queue: VecDeque<ChunkCoord>,
     pub dirty: BTreeSet<ChunkCoord>,
+    pub road_dirty: BTreeSet<ChunkCoord>,
     pub protected: HashSet<ChunkCoord>,
     pub modal_protected: HashSet<ChunkCoord>,
     pub road_drag_protected: HashSet<ChunkCoord>,
     pub residency_generation: u64,
     pub resident_budget: usize,
     pub load_budget_per_frame: usize,
+    pub dirty_rebuild_budget_per_frame: usize,
+    pub road_rebuild_budget_per_frame: usize,
     pub padding: i32,
 }
 
@@ -85,6 +92,7 @@ pub struct ChunkStreamingMetrics {
     pub loaded_chunks_this_frame: usize,
     pub unloaded_chunks_this_frame: usize,
     pub dirty_rebuilds_this_frame: usize,
+    pub road_rebuilds_this_frame: usize,
     pub render_mesh_entities: usize,
     pub estimated_tile_payload_bytes: usize,
     pub road_mesh_entities: usize,
@@ -108,14 +116,18 @@ impl Default for ChunkRenderCache {
     fn default() -> Self {
         Self {
             resident: BTreeMap::new(),
+            road_roots: BTreeMap::new(),
             load_queue: VecDeque::new(),
             dirty: BTreeSet::new(),
+            road_dirty: BTreeSet::new(),
             protected: HashSet::new(),
             modal_protected: HashSet::new(),
             road_drag_protected: HashSet::new(),
             residency_generation: 0,
             resident_budget: DEFAULT_RESIDENT_CHUNK_BUDGET,
             load_budget_per_frame: DEFAULT_LOAD_BUDGET_PER_FRAME,
+            dirty_rebuild_budget_per_frame: 2,
+            road_rebuild_budget_per_frame: 2,
             padding: DEFAULT_CHUNK_PADDING,
         }
     }
@@ -174,6 +186,7 @@ impl Plugin for MapPlugin {
             .init_resource::<ChunkStreamingMetrics>()
             .init_resource::<RoadMaterialPalette>()
             .init_resource::<RoadMeshAssetCache>()
+            .init_resource::<RoadRenderIndex>()
             .init_resource::<ChunkBaseAssetCache>()
             .init_resource::<RemovePresentationState>()
             .init_resource::<AppliedRemovePresentationState>()
@@ -219,13 +232,10 @@ fn collect_dirty_chunks(
     map: Res<MapResource>,
     mut cache: ResMut<ChunkRenderCache>,
 ) {
-    for change in tile_changes.read() {
-        if let Some(chunk) = map.chunk_of(change.position) {
-            cache.dirty.insert(chunk);
-        }
-    }
     let halo = road_halo_tiles(map.tile_size_meters);
+    let mut road_changed_positions = BTreeSet::new();
     for change in road_changes.read() {
+        road_changed_positions.insert(change.position);
         for dy in -halo..=halo {
             for dx in -halo..=halo {
                 if let (Some(nx), Some(ny)) = (
@@ -233,9 +243,19 @@ fn collect_dirty_chunks(
                     change.position.y.checked_add(dy),
                 ) && let Some(chunk) = map.chunk_of(TileCoord { x: nx, y: ny })
                 {
-                    cache.dirty.insert(chunk);
+                    cache.road_dirty.insert(chunk);
                 }
             }
+        }
+    }
+    for change in tile_changes.read() {
+        // Road commits also emit TileChanged. The terrain/zone meshes are unchanged
+        // for those positions, so keep this invalidation on the road-only path.
+        if road_changed_positions.contains(&change.position) {
+            continue;
+        }
+        if let Some(chunk) = map.chunk_of(change.position) {
+            cache.dirty.insert(chunk);
         }
     }
 }
@@ -254,6 +274,7 @@ fn stream_chunks(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut road_palette: ResMut<RoadMaterialPalette>,
     mut road_assets: ResMut<RoadMeshAssetCache>,
+    mut road_index: ResMut<RoadRenderIndex>,
     mut base_assets: ResMut<ChunkBaseAssetCache>,
     render_meshes: Query<(), With<Mesh3d>>,
     road_meshes: RoadMeshVisualQuery,
@@ -261,6 +282,7 @@ fn stream_chunks(
     metrics.road_mesh_source_failures_this_frame = 0;
     metrics.road_mesh_budget_failures_this_frame = 0;
     metrics.road_mesh_junction_failures_this_frame = 0;
+    road_index.rebuild_if_stale(&map, &curves);
 
     let (camera_ref, camera_transform) = *camera;
     let camera_global = GlobalTransform::from(*camera_transform);
@@ -300,52 +322,81 @@ fn stream_chunks(
         .collect();
     for chunk in unload {
         if let Some(entity) = cache.resident.remove(&chunk) {
-            road_assets.release_chunk(&mut meshes, chunk);
             commands.entity(entity).despawn();
             residency_changed = true;
             unloaded_this_frame += 1;
         }
+        if let Some(road_root) = cache.road_roots.remove(&chunk) {
+            commands.entity(road_root).despawn();
+        }
+        road_assets.release_chunk(&mut meshes, chunk);
         cache.dirty.remove(&chunk);
+        cache.road_dirty.remove(&chunk);
         map.unload_unmodified_chunk(chunk);
     }
 
     resident_chunks = cache.resident.keys().copied().collect();
-    let dirty_resident: Vec<ChunkCoord> = cache
+    let mut dirty_resident: Vec<ChunkCoord> = cache
         .dirty
         .iter()
         .copied()
         .filter(|chunk| resident_chunks.contains(chunk))
         .collect();
+    dirty_resident.sort_by_key(|chunk| (chunk_distance_sq(*chunk, center_chunk), chunk.y, chunk.x));
     let mut dirty_rebuilds_this_frame = 0;
-    for chunk in dirty_resident {
-        if let Some((entity, diagnostics)) = spawn_chunk_visual(
-            &mut commands,
-            &mut map,
-            &roads,
-            &curves,
-            &mut meshes,
-            &mut materials,
-            &mut road_palette,
-            &mut road_assets,
-            &mut base_assets,
-            chunk,
+    for chunk in dirty_resident.into_iter().take(cache.dirty_rebuild_budget_per_frame) {
+        if let Some(spawned) = spawn_chunk_visual(
+            &mut commands, &mut map, &roads, &curves, &mut meshes, &mut materials,
+            &mut road_palette, &mut road_assets, &mut road_index, &mut base_assets, chunk,
         ) {
-            if let Some(previous) = cache.resident.insert(chunk, entity) {
+            if let Some(previous) = cache.resident.insert(chunk, spawned.root) {
                 commands.entity(previous).despawn();
             }
+            if let Some(previous) = cache.road_roots.remove(&chunk) {
+                commands.entity(previous).despawn();
+            }
+            if let Some(road_root) = spawned.road_root {
+                cache.road_roots.insert(chunk, road_root);
+            }
             cache.dirty.remove(&chunk);
-            metrics.road_mesh_source_failures_this_frame = metrics
-                .road_mesh_source_failures_this_frame
-                .saturating_add(diagnostics.source_failures);
-            metrics.road_mesh_budget_failures_this_frame = metrics
-                .road_mesh_budget_failures_this_frame
-                .saturating_add(diagnostics.budget_failures);
-            metrics.road_mesh_junction_failures_this_frame = metrics
-                .road_mesh_junction_failures_this_frame
-                .saturating_add(diagnostics.junction_failures);
+            cache.road_dirty.remove(&chunk);
+            metrics.road_mesh_source_failures_this_frame = metrics.road_mesh_source_failures_this_frame
+                .saturating_add(spawned.diagnostics.source_failures);
+            metrics.road_mesh_budget_failures_this_frame = metrics.road_mesh_budget_failures_this_frame
+                .saturating_add(spawned.diagnostics.budget_failures);
+            metrics.road_mesh_junction_failures_this_frame = metrics.road_mesh_junction_failures_this_frame
+                .saturating_add(spawned.diagnostics.junction_failures);
             residency_changed = true;
             dirty_rebuilds_this_frame += 1;
         }
+    }
+
+    let mut road_dirty_resident: Vec<ChunkCoord> = cache
+        .road_dirty
+        .iter()
+        .copied()
+        .filter(|chunk| resident_chunks.contains(chunk) && !cache.dirty.contains(chunk))
+        .collect();
+    road_dirty_resident.sort_by_key(|chunk| (chunk_distance_sq(*chunk, center_chunk), chunk.y, chunk.x));
+    let mut road_rebuilds_this_frame = 0;
+    for chunk in road_dirty_resident.into_iter().take(cache.road_rebuild_budget_per_frame) {
+        let Some((road_root, diagnostics)) = spawn_road_chunk_visual(
+            &mut commands, &map, &roads, &curves, &mut meshes, &mut materials,
+            &mut road_palette, &mut road_assets, &road_index, chunk,
+        ) else {
+            continue;
+        };
+        if let Some(previous) = cache.road_roots.insert(chunk, road_root) {
+            commands.entity(previous).despawn();
+        }
+        cache.road_dirty.remove(&chunk);
+        metrics.road_mesh_source_failures_this_frame = metrics.road_mesh_source_failures_this_frame
+            .saturating_add(diagnostics.source_failures);
+        metrics.road_mesh_budget_failures_this_frame = metrics.road_mesh_budget_failures_this_frame
+            .saturating_add(diagnostics.budget_failures);
+        metrics.road_mesh_junction_failures_this_frame = metrics.road_mesh_junction_failures_this_frame
+            .saturating_add(diagnostics.junction_failures);
+        road_rebuilds_this_frame += 1;
     }
 
     let load_limit = cache.resident_budget.max(protected.len()).max(1);
@@ -357,7 +408,7 @@ fn stream_chunks(
         if cache.resident.contains_key(&chunk) || !visible_set.contains(&chunk) {
             continue;
         }
-        if let Some((entity, diagnostics)) = spawn_chunk_visual(
+        if let Some(spawned) = spawn_chunk_visual(
             &mut commands,
             &mut map,
             &roads,
@@ -366,20 +417,25 @@ fn stream_chunks(
             &mut materials,
             &mut road_palette,
             &mut road_assets,
+            &mut road_index,
             &mut base_assets,
             chunk,
         ) {
-            cache.resident.insert(chunk, entity);
+            cache.resident.insert(chunk, spawned.root);
+            if let Some(road_root) = spawned.road_root {
+                cache.road_roots.insert(chunk, road_root);
+            }
             cache.dirty.remove(&chunk);
+            cache.road_dirty.remove(&chunk);
             metrics.road_mesh_source_failures_this_frame = metrics
                 .road_mesh_source_failures_this_frame
-                .saturating_add(diagnostics.source_failures);
+                .saturating_add(spawned.diagnostics.source_failures);
             metrics.road_mesh_budget_failures_this_frame = metrics
                 .road_mesh_budget_failures_this_frame
-                .saturating_add(diagnostics.budget_failures);
+                .saturating_add(spawned.diagnostics.budget_failures);
             metrics.road_mesh_junction_failures_this_frame = metrics
                 .road_mesh_junction_failures_this_frame
-                .saturating_add(diagnostics.junction_failures);
+                .saturating_add(spawned.diagnostics.junction_failures);
             loaded += 1;
             residency_changed = true;
         }
@@ -395,9 +451,10 @@ fn stream_chunks(
     metrics.loaded_chunks_this_frame = loaded;
     metrics.unloaded_chunks_this_frame = unloaded_this_frame;
     metrics.dirty_rebuilds_this_frame = dirty_rebuilds_this_frame;
+    metrics.road_rebuilds_this_frame = road_rebuilds_this_frame;
 
-    metrics.render_mesh_entities = render_meshes.iter().count();
-    metrics.road_mesh_entities = road_meshes.iter().count();
+    metrics.render_mesh_entities = render_meshes.count();
+    metrics.road_mesh_entities = road_meshes.count();
     metrics.road_mesh_assets = road_assets.total_handles();
     metrics.road_vertices = road_assets.total_vertices();
     metrics.road_indices = road_assets.total_indices();
@@ -416,6 +473,12 @@ fn stream_chunks(
             .map(|chunk| chunk.tiles.capacity() * std::mem::size_of::<TileData>())
             .sum();
     }
+}
+
+fn chunk_distance_sq(chunk: ChunkCoord, center: ChunkCoord) -> u128 {
+    let dx = i128::from(chunk.x) - i128::from(center.x);
+    let dy = i128::from(chunk.y) - i128::from(center.y);
+    (dx * dx + dy * dy) as u128
 }
 
 fn effective_protected_chunks(cache: &ChunkRenderCache) -> HashSet<ChunkCoord> {
@@ -646,6 +709,13 @@ mod visible_chunk_tests {
 }
 
 #[allow(clippy::too_many_arguments)]
+struct ChunkVisualSpawn {
+    root: Entity,
+    road_root: Option<Entity>,
+    diagnostics: RoadChunkBuildDiagnostics,
+}
+
+#[allow(clippy::too_many_arguments)]
 fn spawn_chunk_visual(
     commands: &mut Commands,
     map: &mut MapResource,
@@ -655,14 +725,12 @@ fn spawn_chunk_visual(
     materials: &mut Assets<StandardMaterial>,
     road_palette: &mut RoadMaterialPalette,
     road_assets: &mut RoadMeshAssetCache,
+    road_index: &mut RoadRenderIndex,
     base_assets: &mut ChunkBaseAssetCache,
     chunk: ChunkCoord,
-) -> Option<(Entity, RoadChunkBuildDiagnostics)> {
+) -> Option<ChunkVisualSpawn> {
     map.ensure_chunk(chunk)?;
-    let mut road_diagnostics = RoadChunkBuildDiagnostics::default();
     let (minimum, maximum) = map.chunk_bounds(chunk)?;
-    road_assets.release_chunk(meshes, chunk);
-
     let tile_size = map.tile_size_meters;
     let (tile_mesh, zone_mesh) = base_assets.meshes(meshes, tile_size);
 
@@ -693,10 +761,7 @@ fn spawn_chunk_visual(
                     if tile.zone != ZoneKind::None {
                         let zone_color = zone_overlay_color(tile.zone, tile.density);
                         let zone_material = cached_material(
-                            materials,
-                            &mut base_assets.materials,
-                            zone_color,
-                            true,
+                            materials, &mut base_assets.materials, zone_color, true,
                         );
                         parent.spawn((
                             Mesh3d(zone_mesh.clone()),
@@ -708,51 +773,68 @@ fn spawn_chunk_visual(
                     }
                 }
             }
-
-            if let Some(road_origin) = road_root_world_translation(map, chunk) {
-                let road_build =
-                    build_chunk_road_buckets_with_diagnostics(map, roads, curves, chunk);
-                road_diagnostics = road_build.diagnostics;
-                let buckets = road_build.buckets;
-                parent
-                    .spawn((
-                        Transform::from_translation(road_origin),
-                        Visibility::Visible,
-                    ))
-                    .with_children(|road_parent| {
-                        for (bucket, cpu) in buckets {
-                            if cpu.indices.is_empty() || cpu.positions.is_empty() {
-                                continue;
-                            }
-                            let vertex_count = cpu.positions.len();
-                            let index_count = cpu.indices.len();
-                            let handle = meshes.add(cpu_mesh_to_bevy(&cpu));
-                            road_assets.record(chunk, &handle, vertex_count, index_count);
-                            let material = road_palette.get(materials, bucket);
-                            if bucket.is_surface() {
-                                road_parent.spawn((
-                                    Mesh3d(handle),
-                                    MeshMaterial3d(material),
-                                    Transform::default(),
-                                    RoadSurfaceVisual,
-                                    BasePresentationColor(bucket.color()),
-                                ));
-                            } else {
-                                road_parent.spawn((
-                                    Mesh3d(handle),
-                                    MeshMaterial3d(material),
-                                    Transform::default(),
-                                    RoadMarkingVisual,
-                                    BasePresentationColor(bucket.color()),
-                                ));
-                            }
-                        }
-                    });
-            }
         })
         .id();
 
-    Some((root, road_diagnostics))
+    let road = spawn_road_chunk_visual(
+        commands, map, roads, curves, meshes, materials, road_palette,
+        road_assets, road_index, chunk,
+    );
+    let (road_root, diagnostics) = match road {
+        Some((entity, diagnostics)) => (Some(entity), diagnostics),
+        None => (None, RoadChunkBuildDiagnostics::default()),
+    };
+    Some(ChunkVisualSpawn { root, road_root, diagnostics })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn spawn_road_chunk_visual(
+    commands: &mut Commands,
+    map: &MapResource,
+    roads: &RoadGraph,
+    curves: &RoadGeometryNetwork,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+    road_palette: &mut RoadMaterialPalette,
+    road_assets: &mut RoadMeshAssetCache,
+    road_index: &RoadRenderIndex,
+    chunk: ChunkCoord,
+) -> Option<(Entity, RoadChunkBuildDiagnostics)> {
+    let road_origin = road_root_world_translation(map, chunk)?;
+    road_assets.release_chunk(meshes, chunk);
+    let road_build = build_chunk_road_buckets_with_index(map, roads, curves, chunk, road_index);
+    let diagnostics = road_build.diagnostics;
+    let root = commands
+        .spawn((
+            ChunkRoadVisualRoot,
+            Transform::from_translation(road_origin),
+            Visibility::Visible,
+        ))
+        .with_children(|road_parent| {
+            for (bucket, cpu) in road_build.buckets {
+                if cpu.indices.is_empty() || cpu.positions.is_empty() {
+                    continue;
+                }
+                let vertex_count = cpu.positions.len();
+                let index_count = cpu.indices.len();
+                let handle = meshes.add(cpu_mesh_to_bevy(cpu));
+                road_assets.record(chunk, &handle, vertex_count, index_count);
+                let material = road_palette.get(materials, bucket);
+                if bucket.is_surface() {
+                    road_parent.spawn((
+                        Mesh3d(handle), MeshMaterial3d(material), Transform::default(),
+                        RoadSurfaceVisual, BasePresentationColor(bucket.color()),
+                    ));
+                } else {
+                    road_parent.spawn((
+                        Mesh3d(handle), MeshMaterial3d(material), Transform::default(),
+                        RoadMarkingVisual, BasePresentationColor(bucket.color()),
+                    ));
+                }
+            }
+        })
+        .id();
+    Some((root, diagnostics))
 }
 
 fn cached_material(
