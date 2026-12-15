@@ -556,90 +556,77 @@ fn append_endpoint_junctions(
     coords: MapCoordContext,
     rect: ChunkClipRect,
 ) -> usize {
+    if let Some(topology) = curves.topology() {
+        append_topology_junctions(buckets, topology, coords, rect)
+    } else {
+        append_legacy_endpoint_junctions(buckets, roads, legacy_edges, coords, rect)
+    }
+}
+
+fn append_topology_junctions(
+    buckets: &mut BTreeMap<RoadMaterialBucket, CpuRoadMesh>,
+    topology: &game_shared::RoadTopologyPlan,
+    coords: MapCoordContext,
+    rect: ChunkClipRect,
+) -> usize {
     let mut failures: usize = 0;
     let catalog = RoadProfileCatalog::builtin();
-    let mut junction_points = BTreeSet::new();
-    for edge_id in legacy_edges {
-        junction_points.insert(RoadPoint::from_tile(edge_id.start.0));
-        junction_points.insert(RoadPoint::from_tile(edge_id.end.0));
-    }
-    for record in curves.segments() {
-        let points = record.centerline().points();
-        if let (Some(first), Some(last)) = (points.first(), points.last()) {
-            junction_points.insert(*first);
-            junction_points.insert(*last);
-        }
-    }
+    let maximum_half_width = max_profile_half_width_m() + 0.35;
 
-    for point in junction_points {
+    for junction in topology.junctions() {
+        let point = junction.point();
+        let Ok(center) = coords.point_to_local_world(point) else {
+            failures = failures.saturating_add(1);
+            continue;
+        };
+        if center[0] < rect.min_x - maximum_half_width
+            || center[0] > rect.max_x + maximum_half_width
+            || center[2] < rect.min_z - maximum_half_width
+            || center[2] > rect.max_z + maximum_half_width
+        {
+            continue;
+        }
+
+        let incidents: BTreeMap<_, _> = junction
+            .incidents()
+            .iter()
+            .map(|incident| (incident.segment_id(), incident.profile_id()))
+            .collect();
         let mut arm_widths: BTreeMap<(i64, i64), f32> = BTreeMap::new();
         let mut surface = None;
 
-        if let Ok(tile) = point.to_tile_coord() {
-            if let Some(node) = roads.node(RoadNodeId(tile)) {
-                for edge_id in node.connected_edges() {
-                    let Some(edge) = roads.edge(*edge_id) else {
-                        continue;
-                    };
-                    let Some(profile) = catalog.get(edge.profile_id) else {
-                        continue;
-                    };
-                    let other = if edge_id.start.0 == tile {
-                        edge_id.end.0
-                    } else if edge_id.end.0 == tile {
-                        edge_id.start.0
-                    } else {
-                        continue;
-                    };
-                    let dx = i64::from(other.x) - i64::from(tile.x);
-                    let dy = i64::from(other.y) - i64::from(tile.y);
-                    if let Some(key) = direction_key(dx, dy) {
-                        arm_widths
-                            .entry(key)
-                            .and_modify(|width| *width = width.max(profile_half_width_m(profile)))
-                            .or_insert_with(|| profile_half_width_m(profile));
-                    }
-                    if surface.is_none() {
-                        surface = Some(profile.surface);
-                    }
-                }
-            }
-        }
-
-        for record in curves.segments() {
-            let Some(profile) = catalog.get(record.profile_id()) else {
+        for edge in topology.topology_edges() {
+            let Some(profile_id) = incidents.get(&edge.segment_id()) else {
                 continue;
             };
-            let points = record.centerline().points();
-            if points.len() < 2 {
-                continue;
-            }
-            let first = points[0];
-            let last = points[points.len() - 1];
-            let direction = if first == point {
-                Some((
-                    points[1].x().saturating_sub(first.x()),
-                    points[1].y().saturating_sub(first.y()),
-                ))
-            } else if last == point {
-                let previous = points[points.len() - 2];
-                Some((
-                    previous.x().saturating_sub(last.x()),
-                    previous.y().saturating_sub(last.y()),
-                ))
+            let other = if edge.start() == point {
+                edge.end()
+            } else if edge.end() == point {
+                edge.start()
             } else {
-                None
+                continue;
             };
-            if let Some((dx, dy)) = direction {
-                if let Some(key) = direction_key(dx, dy) {
-                    arm_widths
-                        .entry(key)
-                        .and_modify(|width| *width = width.max(profile_half_width_m(profile)))
-                        .or_insert_with(|| profile_half_width_m(profile));
-                }
-                if surface.is_none() {
-                    surface = Some(profile.surface);
-                }
+            let (Some(dx), Some(dy)) = (
+                other.x().checked_sub(point.x()),
+                other.y().checked_sub(point.y()),
+            ) else {
+                failures = failures.saturating_add(1);
+                continue;
+            };
+            let Some(key) = direction_key(dx, dy) else {
+                continue;
+            };
+            let Some(profile) = catalog.get(*profile_id) else {
+                failures = failures.saturating_add(1);
+                continue;
+            };
+            let half_width = profile_half_width_m(profile);
+            arm_widths
+                .entry(key)
+                .and_modify(|width| *width = width.max(half_width))
+                .or_insert(half_width);
+            if surface.is_none() {
+                surface = Some(profile.surface);
             }
         }
 
@@ -653,10 +640,102 @@ fn append_endpoint_junctions(
                 half_width_m,
             })
             .collect();
+        let surface = surface.unwrap_or(RoadSurface::Asphalt);
+        let options = BuildOptions::default();
+        let Ok(patch) = build_junction_patch(
+            center,
+            &arms,
+            surface,
+            options.surface_height + 0.002,
+            &RoadMeshLimits::default(),
+        ) else {
+            failures = failures.saturating_add(1);
+            continue;
+        };
+        if append_clipped_layer(
+            buckets,
+            RoadMaterialBucket::from_surface(surface),
+            &patch,
+            rect,
+            surface,
+        )
+        .is_err()
+        {
+            failures = failures.saturating_add(1);
+        }
+    }
+    failures
+}
+
+fn append_legacy_endpoint_junctions(
+    buckets: &mut BTreeMap<RoadMaterialBucket, CpuRoadMesh>,
+    roads: &RoadGraph,
+    legacy_edges: &BTreeSet<RoadEdgeId>,
+    coords: MapCoordContext,
+    rect: ChunkClipRect,
+) -> usize {
+    let mut failures: usize = 0;
+    let catalog = RoadProfileCatalog::builtin();
+    let mut junction_points = BTreeSet::new();
+    for edge_id in legacy_edges {
+        junction_points.insert(RoadPoint::from_tile(edge_id.start.0));
+        junction_points.insert(RoadPoint::from_tile(edge_id.end.0));
+    }
+
+    for point in junction_points {
+        let Ok(tile) = point.to_tile_coord() else {
+            continue;
+        };
+        let Some(node) = roads.node(RoadNodeId(tile)) else {
+            continue;
+        };
+        if !(3..=8).contains(&node.degree()) {
+            continue;
+        }
+
+        let mut arm_widths: BTreeMap<(i64, i64), f32> = BTreeMap::new();
+        let mut surface = None;
+        for edge_id in node.connected_edges() {
+            let Some(edge) = roads.edge(*edge_id) else {
+                continue;
+            };
+            let Some(profile) = catalog.get(edge.profile_id) else {
+                continue;
+            };
+            let other = if edge_id.start.0 == tile {
+                edge_id.end.0
+            } else if edge_id.end.0 == tile {
+                edge_id.start.0
+            } else {
+                continue;
+            };
+            let dx = i64::from(other.x) - i64::from(tile.x);
+            let dy = i64::from(other.y) - i64::from(tile.y);
+            if let Some(key) = direction_key(dx, dy) {
+                arm_widths
+                    .entry(key)
+                    .and_modify(|width| *width = width.max(profile_half_width_m(profile)))
+                    .or_insert_with(|| profile_half_width_m(profile));
+            }
+            if surface.is_none() {
+                surface = Some(profile.surface);
+            }
+        }
+
+        if !(3..=8).contains(&arm_widths.len()) {
+            continue;
+        }
         let Ok(center) = coords.point_to_local_world(point) else {
             failures = failures.saturating_add(1);
             continue;
         };
+        let arms: Vec<JunctionArm> = arm_widths
+            .into_iter()
+            .map(|((dx, dy), half_width_m)| JunctionArm {
+                direction_map_xy: (dx as f32, dy as f32),
+                half_width_m,
+            })
+            .collect();
         let surface = surface.unwrap_or(RoadSurface::Asphalt);
         let options = BuildOptions::default();
         let Ok(patch) = build_junction_patch(
@@ -999,6 +1078,65 @@ mod tests {
                 "removed curve must leave no road mesh in chunk {chunk:?}"
             );
         }
+    }
+
+    #[test]
+    fn curve_crossing_legacy_segment_uses_authoritative_split_topology_for_patch() {
+        let mut map = MapResource::new(32, 32, 16.0);
+        let mut roads = RoadGraph::default();
+        let mut curves = RoadGeometryNetwork::default();
+        let legacy_start = TileCoord { x: 8, y: 12 };
+        let legacy_end = TileCoord { x: 16, y: 12 };
+        let center = TileCoord { x: 12, y: 12 };
+        let plan = roads
+            .plan_segment(&map, legacy_start, legacy_end, RoadType::Local)
+            .unwrap();
+        roads.apply_segment(&mut map, plan).unwrap();
+
+        let curve = RoadCurve::line(
+            RoadPoint::from_tile(TileCoord { x: 12, y: 8 }),
+            RoadPoint::from_tile(TileCoord { x: 12, y: 16 }),
+        )
+        .unwrap();
+        let segment_id = roads.reserve_segment_id().unwrap();
+        let plan = curves
+            .prepare_add(
+                &map,
+                &roads,
+                segment_id,
+                curve,
+                profile_ids::SMALL_TWO_LANE_TWO_WAY,
+            )
+            .unwrap();
+        curves.commit_add(&map, &roads, plan).unwrap();
+
+        let topology = curves.topology().expect("curve commit refreshes topology");
+        let junction = topology
+            .junctions()
+            .iter()
+            .find(|junction| junction.point() == RoadPoint::from_tile(center))
+            .expect("mid-segment crossing is authoritative topology");
+        assert_eq!(junction.incidents().len(), 2);
+
+        let chunk = map.chunk_of(center).unwrap();
+        let edges = collect_legacy_edges_for_chunk(&map, &roads, chunk);
+        let (coords, rect) = map_coord_context(&map, chunk).unwrap();
+        let mut buckets = BTreeMap::new();
+        let failures = append_endpoint_junctions(
+            &mut buckets,
+            &roads,
+            &curves,
+            &edges,
+            coords,
+            rect,
+        );
+
+        assert_eq!(failures, 0);
+        let patch = buckets
+            .get(&RoadMaterialBucket::SurfaceAsphalt)
+            .expect("crossing needs a surface patch");
+        assert!(patch.positions.len() >= 9);
+        assert!(patch.indices.len() >= 12);
     }
 
     #[test]
