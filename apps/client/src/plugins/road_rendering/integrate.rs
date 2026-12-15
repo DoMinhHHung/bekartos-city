@@ -344,33 +344,6 @@ fn mesh_empty(mesh: &CpuRoadMesh) -> bool {
     mesh.indices.is_empty() || mesh.positions.is_empty()
 }
 
-/// Split a combined C1 mesh into surface vs marking by vertex height.
-fn split_by_height(mesh: &CpuRoadMesh, surface_h: f32, marking_h: f32) -> (CpuRoadMesh, CpuRoadMesh) {
-    let mid = (surface_h + marking_h) * 0.5;
-    let mut surface = CpuRoadMesh::new(mesh.surface);
-    let mut markings = CpuRoadMesh::new(mesh.surface);
-    for tri in mesh.indices.chunks_exact(3) {
-        let ys = [
-            mesh.positions[tri[0] as usize][1],
-            mesh.positions[tri[1] as usize][1],
-            mesh.positions[tri[2] as usize][1],
-        ];
-        let avg = (ys[0] + ys[1] + ys[2]) / 3.0;
-        let dest = if avg >= mid {
-            &mut markings
-        } else {
-            &mut surface
-        };
-        let base = dest.positions.len() as u32;
-        for &idx in tri {
-            dest.positions.push(mesh.positions[idx as usize]);
-            dest.normals.push(mesh.normals[idx as usize]);
-            dest.uvs.push(mesh.uvs[idx as usize]);
-        }
-        dest.indices.extend_from_slice(&[base, base + 1, base + 2]);
-    }
-    (surface, markings)
-}
 
 pub fn build_chunk_road_buckets(
     map: &MapResource,
