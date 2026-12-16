@@ -288,6 +288,14 @@ struct RoadPreviewResources<'w> {
     budget: Res<'w, CityBudget>,
 }
 
+#[derive(SystemParam)]
+struct RoadPlacementResources<'w> {
+    map: Res<'w, MapResource>,
+    roads: Res<'w, RoadGraph>,
+    geometry: Res<'w, RoadGeometryNetwork>,
+    snap: Res<'w, RoadSnapSettings>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ToolKeyAction {
     ToggleRemoveMode,
@@ -1405,10 +1413,7 @@ fn handle_road_pointer_input(
     selected_profile: Res<SelectedRoadProfile>,
     remove_state: Res<RemovePresentationState>,
     dialog: Res<PendingDemolitionDialog>,
-    map: Res<MapResource>,
-    roads: Res<RoadGraph>,
-    geometry: Res<RoadGeometryNetwork>,
-    snap: Res<RoadSnapSettings>,
+    world: RoadPlacementResources<'_>,
     mut session: ResMut<RoadPlacementSession>,
     mut cache: ResMut<ChunkRenderCache>,
     mut queue: ResMut<CommandQueue>,
@@ -1439,25 +1444,25 @@ fn handle_road_pointer_input(
     let camera_transform = GlobalTransform::from(rig.compute_transform());
     let camera_ref = *camera;
     let point_at = |screen: Vec2| {
-        screen_to_tile_3d(camera_ref, &camera_transform, screen, &map).map(RoadPoint::from_tile)
+        screen_to_tile_3d(camera_ref, &camera_transform, screen, &world.map).map(RoadPoint::from_tile)
     };
 
     if session.start().is_none() {
         if let Some(touch) = touches.iter_just_pressed().next()
             && let Some(point) = point_at(touch.position())
         {
-            let point = nearest_existing_snap(point, &roads, &geometry, &map, snap.max_distance_quanta)
+            let point = nearest_existing_snap(point, &world.roads, &world.geometry, &world.map, world.snap.max_distance_quanta)
                 .unwrap_or(point);
             session.capture(point, RoadPointerSource::Touch(touch.id()));
-            refresh_road_chunk_protection(&mut session, &mut cache, &map, point, None);
+            refresh_road_chunk_protection(&mut session, &mut cache, &world.map, point, None);
             return;
         }
         if mouse.just_pressed(MouseButton::Left) {
             if let Some(point) = window.cursor_position().and_then(point_at) {
-                let point = nearest_existing_snap(point, &roads, &geometry, &map, snap.max_distance_quanta)
+                let point = nearest_existing_snap(point, &world.roads, &world.geometry, &world.map, world.snap.max_distance_quanta)
                     .unwrap_or(point);
                 session.capture(point, RoadPointerSource::Mouse);
-                refresh_road_chunk_protection(&mut session, &mut cache, &map, point, None);
+                refresh_road_chunk_protection(&mut session, &mut cache, &world.map, point, None);
             }
             return;
         }
@@ -1485,10 +1490,10 @@ fn handle_road_pointer_input(
         if released { release_road_session(&mut session, &mut cache, RoadPlacementState::Cancelled); }
         return;
     };
-    let snapped = nearest_existing_snap(raw_end, &roads, &geometry, &map, snap.max_distance_quanta);
+    let snapped = nearest_existing_snap(raw_end, &world.roads, &world.geometry, &world.map, world.snap.max_distance_quanta);
     let end = snapped.unwrap_or_else(|| snap_road_angle(start, raw_end).unwrap_or(raw_end));
     session.update_preview(end);
-    refresh_road_chunk_protection(&mut session, &mut cache, &map, start, Some(end));
+    refresh_road_chunk_protection(&mut session, &mut cache, &world.map, start, Some(end));
 
     if released {
         if let Some((start, end)) = session.confirm(end) {
