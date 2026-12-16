@@ -3,7 +3,9 @@ use std::collections::BTreeSet;
 use bevy::{
     ecs::system::SystemParam,
     input::touch::Touches,
+    picking::hover::Hovered,
     prelude::*,
+    ui::{Pressed, InteractionDisabled},
     ui_widgets::{Activate, Button},
     window::PrimaryWindow,
 };
@@ -897,10 +899,10 @@ fn send_mouse_build_requests(
     mut queue: ResMut<CommandQueue>,
     mut feedback: ResMut<QueueFullFeedback>,
     gate: Res<WorldInputGate>,
-    ui_interactions: Query<&Interaction>,
+    hovered_ui: Query<&Hovered, Or<(With<RoadProfileOption>, With<RoadProfileClassOption>)>>,
 ) {
     if gate.suppress_world_actions
-        || ui_interactions.iter().any(|interaction| *interaction != Interaction::None)
+        || hovered_ui.iter().any(|hovered| hovered.get())
     {
         return;
     }
@@ -937,13 +939,13 @@ fn send_touch_non_road_build_requests(
     mut queue: ResMut<CommandQueue>,
     mut feedback: ResMut<QueueFullFeedback>,
     gate: Res<WorldInputGate>,
-    ui_interactions: Query<&Interaction>,
+    hovered_ui: Query<&Hovered, Or<(With<RoadProfileOption>, With<RoadProfileClassOption>)>>,
 ) {
     if gate.suppress_world_actions
         || remove_state.active
         || dialog.pending.is_some()
         || selected_tool.0 == BuildTool::Road
-        || ui_interactions.iter().any(|interaction| *interaction != Interaction::None)
+        || hovered_ui.iter().any(|hovered| hovered.get())
     {
         return;
     }
@@ -989,8 +991,8 @@ fn handle_road_profile_keyboard(
 }
 
 fn handle_road_profile_picker_interaction(
-    mut profiles: Query<(&Interaction, &RoadProfileOption), Changed<Interaction>>,
-    mut classes: Query<(&Interaction, &RoadProfileClassOption), Changed<Interaction>>,
+    mut profiles: Query<(&RoadProfileOption, Has<Pressed>), Added<Pressed>>,
+    mut classes: Query<(&RoadProfileClassOption, Has<Pressed>), Added<Pressed>>,
     mut selected: ResMut<SelectedRoadProfile>,
     mut class_filter: ResMut<RoadProfileClassFilter>,
     mut session: ResMut<RoadPlacementSession>,
@@ -998,8 +1000,8 @@ fn handle_road_profile_picker_interaction(
     mut gate: ResMut<WorldInputGate>,
 ) {
     let catalog = RoadProfileCatalog::builtin();
-    for (interaction, option) in &mut profiles {
-        if *interaction != Interaction::Pressed {
+    for (option, pressed) in &mut profiles {
+        if !pressed {
             continue;
         }
         gate.suppress_world_actions = true;
@@ -1008,8 +1010,8 @@ fn handle_road_profile_picker_interaction(
             release_road_session(&mut session, &mut cache, RoadPlacementState::Cancelled);
         }
     }
-    for (interaction, option) in &mut classes {
-        if *interaction != Interaction::Pressed {
+    for (option, pressed) in &mut classes {
+        if !pressed {
             continue;
         }
         gate.suppress_world_actions = true;
@@ -1424,14 +1426,14 @@ fn handle_road_pointer_input(
     mut cache: ResMut<ChunkRenderCache>,
     mut placement_commands: RoadPlacementCommands<'_>,
     mut gate: ResMut<WorldInputGate>,
-    ui_interactions: Query<&Interaction>,
+    hovered_ui: Query<&Hovered, Or<(With<RoadProfileOption>, With<RoadProfileClassOption>)>>,
 ) {
     session.clear_terminal();
     if gate.suppress_world_actions
         || remove_state.active
         || dialog.pending.is_some()
         || selected_tool.0 != BuildTool::Road
-        || ui_interactions.iter().any(|interaction| *interaction != Interaction::None)
+        || hovered_ui.iter().any(|hovered| hovered.get())
     {
         if session.start().is_some() && (remove_state.active || dialog.pending.is_some()) {
             release_road_session(&mut session, &mut cache, RoadPlacementState::Cancelled);
