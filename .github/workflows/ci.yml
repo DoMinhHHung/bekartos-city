@@ -2,6 +2,8 @@ name: CI
 
 on:
   push:
+    branches:
+      - main
   pull_request:
   merge_group:
     types: [checks_requested]
@@ -41,8 +43,10 @@ jobs:
       - name: Validate workspace metadata and lockfile
         run: cargo metadata --locked --format-version 1 --no-deps
       - name: Check formatting
+        id: format_check
         run: cargo fmt --all -- --check
       - name: Run Clippy
+        if: ${{ success() || steps.format_check.outcome == 'failure' }}
         run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 
   check:

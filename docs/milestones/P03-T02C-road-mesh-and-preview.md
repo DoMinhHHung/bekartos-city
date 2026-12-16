@@ -1,6 +1,6 @@
 # P03-T02C — Road Mesh, Chunk Rendering, and Preview
 
-Status: specification ready; implementation not started.
+Status: C1/C2/C3 implementation delivered on `feat/p03-t02c-road-mesh-preview`; see §12 for verified results and remaining validation limits.
 
 Specification base: `a759cd67555984128ac7ec5b87d23af61e0123b5` (P03-T02B merge commit).
 Specification branch: `docs/p03-t02c-road-mesh-preview-spec`.
@@ -277,3 +277,90 @@ Do not merge. The owner will run the independent ChatGPT review, Claude final re
 P03-T02C finishes when committed legacy and curved roads are visibly represented by profile-aware meshes, chunk-local rebuilds and asset lifecycle are bounded, and the existing straight-road preview shares that geometry pipeline.
 
 P03-T02D owns the actual player-facing Straight/Curved/Freeform/Grid/Parallel/Replace tools, profile picker, snapping and road guides. P03-T02E owns elevated/bridge/tunnel/cut-fill structures, ramps, roundabouts, cul-de-sacs and intersection controls. Do not pre-implement either milestone.
+
+
+## 12. Implementation completion notes
+
+Verified implementation source commit: `d3476c8a22dbecef2626a4d3b9648cb3e2c3bc6c`.
+
+### C1 — deterministic profile road-mesh core
+
+Implemented in `apps/client/src/plugins/road_rendering/builder.rs` with a Bevy adapter. The CPU builder consumes stored fixed-point polylines and built-in profile metadata, produces separate surface/lane/bus/bike/tram layers, validates finite buffers and triangle indices, and enforces vertex/index limits. The cross-section and orientation tests cover the catalog features and representative asymmetric, one-way, transit and non-motorized profiles.
+
+### C2 — chunk rendering and asset lifecycle
+
+`MapPlugin` now batches road geometry into at most eight material buckets per populated resident chunk: four surfaces and four marking categories. Legacy physical edges are collected from the chunk-local node range plus a profile-width halo; curved records use their stored flattened centerlines. Triangle clipping produces chunk-local mesh buffers, and rebuilding/unloading releases the previous chunk handles.
+
+For junctions, legacy-only chunks use graph-node arms. When curves are present, the renderer consumes the simulation-owned `RoadTopologyPlan` and its split topology edges, so curve/legacy intersections can produce a shared presentation patch without recomputing or mutating authoritative topology. The chunk builder creates one deterministic adjacency map from topology edges per chunk build rather than rescanning all topology edges for every junction. Source, budget and junction build failures are exposed through `ChunkStreamingMetrics`.
+
+Terrain and zone meshes are shared through `ChunkBaseAssetCache`; road meshes are tracked by `RoadMeshAssetCache`; road surface/marking materials use the bounded `RoadMaterialPalette`. Regression tests exercise 16 rebuild/unload cycles, shared base mesh reuse and replacement, atomic source-bucket failure, a curve/legacy crossing and multi-chunk road coverage.
+
+### C3 — shared road placement preview
+
+The legacy Local drag preview now uses the same profile-aware mesh builder as committed roads. Five persistent layer mesh/material handles are created when the preview entity is spawned; the update system replaces existing mesh buffers and changes material colors without adding assets per drag update. The existing axis, road-plan and budget validation remains the validity authority; invalid previews are rendered red and do not enqueue commands or reserve IDs. The preview root uses the same map-Y-to-world-negative-Z convention as camera picking and committed road rendering.
+
+### Verified CI results
+
+CI run [#569](https://github.com/DoMinhHHung/bekartos-city/actions/runs/49541349767), on the source commit above:
+
+| Check | Result |
+|---|---|
+| Client tests | 67 passed |
+| game-shared tests | 182 passed, 1 ignored |
+| simulation tests | 56 passed |
+| Ubuntu cargo check | Pass |
+| Windows cargo check | Pass |
+| macOS cargo check | Pass |
+| WebAssembly build | Pass |
+| MSRV check (Rust 1.97.1) | Pass |
+| Dependency security audit | Pass |
+| Clippy (`-D warnings`) | Pass |
+| `cargo fmt --all -- --check` | Fails: formatting diffs remain |
+
+The workflow runs Clippy independently even when the formatting check fails. The formatting step was not applied or auto-fixed; the source remains unformatted where the check reports differences.
+
+### Runtime/performance evidence and limitations
+
+A native interactive session was not run in this environment, so there are no claimed frame-time, pan/rebuild/unload or screenshot measurements. Runtime counters are available for road mesh entities/assets, vertices, indices, chunks with geometry, materials, and per-frame source/budget/junction failures. Structurally, road render entity and mesh-asset counts are bounded by populated resident chunks multiplied by the eight available material buckets; the default unprotected resident-chunk budget is 64, while existing operation pins may temporarily raise the effective resident limit. Automated lifecycle tests verify stable asset counts across rebuild/unload cycles, but this is not a substitute for the requested native runtime observation.
+
+The milestone remains limited to a legacy Local preview and profile-driven rendering. New placement tools/profile UI and elevated/bridge/tunnel/intersection-control features remain in P03-T02D/E as specified.
+
+
+## 13. PR #11 review remediation
+
+The follow-up changes address the Codex, CodeRabbit and Claude findings reviewed against the PR head.
+
+- Committed road surfaces are now at Y=0.12 m, markings at Y=0.13 m, and junction patches at Y=0.125 m, above the terrain tile top at Y=0.10 m. The preview adds an independent 5 mm offset.
+- Junction boundary vertices are ordered by their actual polar angle before triangulation, and each triangle's winding is corrected. This covers acute multi-arm junctions and two-arm non-collinear legacy bends.
+- Chunk culling converts chunk bounds into the same tile-centre RoadPoint coordinate frame before expanding by profile half-width.
+- A revision-keyed RoadRenderIndex caches curve-to-chunk membership, topology adjacency and junction-to-chunk membership. It is invalidated on road graph notifications and rebuilt once in the map update, not once per rendered chunk.
+- Legacy collinear degree-two segments are merged when their profile and directed orientation match.
+- Mesh clipping has whole-layer and per-triangle inside fast paths and reuses two polygon buffers. Built-in cross-section layouts and maximum profile half-width are cached.
+- Road-only invalidations rebuild only the road root. Terrain-dirty and road-dirty chunks are processed under separate nearest-first per-frame budgets, both defaulting to two.
+- Preview mesh rebuild/material updates are skipped while endpoints and validity are unchanged. Child layers inherit root visibility. Remove-mode updates each shared material asset once, and mesh metrics use query counts rather than explicit entity iteration.
+- Immutable chunk road meshes use RenderAssetUsages::RENDER_WORLD. The mutable preview retains main-world asset data so its persistent mesh handles can be updated.
+
+The optional per-segment curve mesh cache was not added. The indexed curved source set is already bounded by the geometry network's 64-segment limit, and a second cache/lifetime layer without native measurements would add correctness risk. Terrain batching and vertex-color material consolidation remain out of scope for this PR. No frame-time improvement is claimed without a native benchmark.
+
+### Validation status after review fixes
+
+The earlier CI table in §12 is baseline evidence for implementation commit d3476c8a22dbecef2626a4d3b9648cb3e2c3bc6c, not for the later review-fix commits. The current review-fix head must pass its own formatting, Clippy, workspace check/test, WASM and MSRV workflow before merge.
+
+The current editing environment does not have cargo/rustc, so local native builds, tests and interactive visual checks were not run. No current-head CI result or frame-time measurement is claimed until verified from the matching GitHub Actions run.
+
+
+### Final review-fix CI snapshot
+
+GitHub Actions run [#49603135645](https://github.com/DoMinhHHung/bekartos-city/actions/runs/49603135645) targets review-fix source HEAD `21f11c2f51e89ceae0050817d123293aff2dd040`.
+
+Passed on that source head:
+- Format and Clippy.
+- Workspace tests (73 client tests plus the rest of the workspace test targets).
+- Ubuntu and Windows cargo check.
+- WebAssembly release build.
+- MSRV check on Rust 1.97.1.
+- Dependency security audit.
+
+The macOS cargo-check job remains queued and has not executed, so the workflow is not fully green. Keep the PR open until that job completes successfully. The follow-up commit that updates this validation record changes documentation only; no source or test files changed.
+
+No native interactive visual check or frame-time benchmark was available. The geometry/height regressions are covered by CPU tests, but a manual in-game appearance check remains necessary.

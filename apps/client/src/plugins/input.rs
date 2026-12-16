@@ -8,7 +8,7 @@ use bevy::{
 use game_shared::{
     BuildKind, BuildRequested, BuildingId, BuildingKind, CityBudget, CreateBuildingRequested,
     DemolishBuildingRequested, DemolitionApproval, LotId, MapResource, RemovalPolicy, RoadGraph,
-    RoadSegmentRequested, RoadType, TileCoord, TileData, ZoneDensity, ZoneKind,
+    RoadSegmentRequested, RoadSurface, RoadType, TileCoord, TileData, ZoneDensity, ZoneKind,
     build_request_changes_zone,
 };
 use simulation::CommandQueue;
@@ -20,6 +20,10 @@ use super::{
         tile_to_ground_xz,
     },
     map::{ChunkRenderCache, MapUpdateSet, RemovePresentationState, RemoveTarget},
+    road_rendering::{
+        CpuRoadMesh, CpuRoadMeshLayers, build_local_road_preview, cpu_mesh_to_bevy_persistent,
+        replace_bevy_mesh,
+    },
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -108,6 +112,40 @@ struct ModalChunkProtection(Option<game_shared::ChunkCoord>);
 
 #[derive(Component)]
 struct RoadPreviewVisual;
+
+#[derive(Component, Clone, Copy)]
+enum RoadPreviewMeshLayer {
+    Surface,
+    LaneMarkings,
+    BusMarkings,
+    BikeMarkings,
+    TramMarkings,
+}
+
+impl RoadPreviewMeshLayer {
+    const fn index(self) -> usize {
+        match self {
+            Self::Surface => 0,
+            Self::LaneMarkings => 1,
+            Self::BusMarkings => 2,
+            Self::BikeMarkings => 3,
+            Self::TramMarkings => 4,
+        }
+    }
+
+    fn color(self, valid: bool) -> Color {
+        if !valid {
+            return Color::srgba(0.95, 0.16, 0.14, 0.82);
+        }
+        match self {
+            Self::Surface => Color::srgba(0.18, 0.76, 0.34, 0.68),
+            Self::LaneMarkings => Color::srgba(0.96, 0.93, 0.78, 0.94),
+            Self::BusMarkings => Color::srgba(0.28, 0.55, 0.96, 0.94),
+            Self::BikeMarkings => Color::srgba(0.34, 0.84, 0.48, 0.94),
+            Self::TramMarkings => Color::srgba(0.96, 0.72, 0.22, 0.94),
+        }
+    }
+}
 
 #[derive(Component)]
 struct PlacementPreviewVisual;
@@ -231,18 +269,33 @@ fn spawn_road_preview(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(1.0, 0.25, 1.0))),
-        MeshMaterial3d(materials.add(StandardMaterial {
-            base_color: Color::srgba(0.2, 0.85, 0.35, 0.55),
-            unlit: true,
-            alpha_mode: AlphaMode::Blend,
-            ..default()
-        })),
-        Transform::from_xyz(0.0, 0.35, 0.0),
-        Visibility::Hidden,
-        RoadPreviewVisual,
-    ));
+    commands
+        .spawn((Transform::default(), Visibility::Hidden, RoadPreviewVisual))
+        .with_children(|parent| {
+            for layer in [
+                RoadPreviewMeshLayer::Surface,
+                RoadPreviewMeshLayer::LaneMarkings,
+                RoadPreviewMeshLayer::BusMarkings,
+                RoadPreviewMeshLayer::BikeMarkings,
+                RoadPreviewMeshLayer::TramMarkings,
+            ] {
+                let empty = CpuRoadMesh::new(RoadSurface::Asphalt);
+                let mesh = meshes.add(cpu_mesh_to_bevy_persistent(empty));
+                let material = materials.add(StandardMaterial {
+                    base_color: layer.color(true),
+                    unlit: true,
+                    alpha_mode: AlphaMode::Blend,
+                    ..default()
+                });
+                parent.spawn((
+                    Mesh3d(mesh),
+                    MeshMaterial3d(material),
+                    Transform::default(),
+                    Visibility::Inherited,
+                    layer,
+                ));
+            }
+        });
 }
 
 fn spawn_placement_preview(
@@ -868,6 +921,22 @@ fn send_touch_build_requests(
     }
 }
 
+fn road_preview_is_valid(
+    roads: &RoadGraph,
+    map: &MapResource,
+    budget: &CityBudget,
+    start: TileCoord,
+    end: TileCoord,
+) -> bool {
+    if start == end || (start.x != end.x && start.y != end.y) {
+        return false;
+    }
+
+    roads
+        .plan_segment(map, start, end, RoadType::Local)
+        .is_ok_and(|plan| plan.cost_minor_units() <= budget.available_minor_units)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn update_road_preview(
     window: Single<&Window, With<PrimaryWindow>>,
@@ -879,29 +948,31 @@ fn update_road_preview(
     dialog: Res<PendingDemolitionDialog>,
     drag_start: Res<RoadDragStart>,
     world: RoadPreviewResources<'_>,
+    mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    preview: Single<
-        (
-            &mut Transform,
-            &MeshMaterial3d<StandardMaterial>,
-            &mut Visibility,
-        ),
-        With<RoadPreviewVisual>,
-    >,
+    preview: Single<(&mut Transform, &mut Visibility, &Children), With<RoadPreviewVisual>>,
+    preview_layers: Query<(
+        &RoadPreviewMeshLayer,
+        &Mesh3d,
+        &MeshMaterial3d<StandardMaterial>,
+    )>,
+    mut preview_cache: Local<Option<(TileCoord, TileCoord, bool)>>,
 ) {
-    let (mut transform, mat_handle, mut visibility) = preview.into_inner();
+    let (mut transform, mut visibility, children) = preview.into_inner();
 
     if remove_state.active
         || dialog.pending.is_some()
         || selected_tool.0 != BuildTool::Road
         || !mouse_buttons.pressed(MouseButton::Left)
     {
-        *visibility = Visibility::Hidden;
+        visibility.set_if_neq(Visibility::Hidden);
+        *preview_cache = None;
         return;
     }
 
     let Some(start) = drag_start.0 else {
-        *visibility = Visibility::Hidden;
+        visibility.set_if_neq(Visibility::Hidden);
+        *preview_cache = None;
         return;
     };
     let camera_ref = *camera;
@@ -910,44 +981,84 @@ fn update_road_preview(
         .cursor_position()
         .and_then(|cursor| screen_to_tile_3d(camera_ref, &camera_transform, cursor, &world.map))
     else {
-        *visibility = Visibility::Hidden;
-        return;
-    };
-    let (Some(start_xz), Some(end_xz)) = (
-        tile_to_ground_xz(start, &world.map),
-        tile_to_ground_xz(end, &world.map),
-    ) else {
-        *visibility = Visibility::Hidden;
+        visibility.set_if_neq(Visibility::Hidden);
+        *preview_cache = None;
         return;
     };
 
-    let delta = end_xz - start_xz;
-    if delta.length_squared() <= f32::EPSILON {
-        *visibility = Visibility::Hidden;
+    if start == end {
+        visibility.set_if_neq(Visibility::Hidden);
+        *preview_cache = None;
         return;
     }
 
-    let aligned = start.x == end.x || start.y == end.y;
-    let valid = aligned
-        && world
-            .roads
-            .plan_segment(&world.map, start, end, RoadType::Local)
-            .is_ok_and(|plan| plan.cost_minor_units() <= world.budget.available_minor_units);
-    let length = delta.length() + world.map.tile_size_meters * 0.5;
-    let width = (world.map.tile_size_meters * 0.35).max(2.0);
-    let mid = (start_xz + end_xz) * 0.5;
-    transform.translation = Vec3::new(mid.x, 0.35, mid.y);
-    transform.scale = Vec3::new(length, 1.0, width);
-    transform.rotation = Quat::from_rotation_y(-delta.y.atan2(delta.x));
+    let cached = *preview_cache;
+    let endpoints_changed =
+        cached.map(|(old_start, old_end, _)| (old_start, old_end)) != Some((start, end));
+    let validity_inputs_changed =
+        world.roads.is_changed() || world.budget.is_changed() || world.map.is_changed();
+    let valid = if let Some((_, _, old_valid)) =
+        cached.filter(|(old_start, old_end, _)| *old_start == start && *old_end == end)
+        && !validity_inputs_changed
+    {
+        old_valid
+    } else {
+        road_preview_is_valid(&world.roads, &world.map, &world.budget, start, end)
+    };
+    let validity_changed = cached.map(|(_, _, old_valid)| old_valid) != Some(valid);
 
-    if let Some(mut mat) = materials.get_mut(&mat_handle.0) {
-        mat.base_color = if valid {
-            Color::srgba(0.18, 0.86, 0.38, 0.58)
-        } else {
-            Color::srgba(0.95, 0.16, 0.14, 0.62)
+    if endpoints_changed {
+        let Ok(geometry) = build_local_road_preview(&world.map, start, end) else {
+            visibility.set_if_neq(Visibility::Hidden);
+            *preview_cache = None;
+            return;
         };
+        let mut next_transform = *transform;
+        next_transform.translation = geometry.origin;
+        next_transform.rotation = Quat::IDENTITY;
+        next_transform.scale = Vec3::ONE;
+        transform.set_if_neq(next_transform);
+
+        let CpuRoadMeshLayers {
+            surface,
+            lane_markings,
+            bus_markings,
+            bike_markings,
+            tram_markings,
+        } = geometry.layers;
+        let mut layer_meshes = [
+            Some(surface),
+            Some(lane_markings),
+            Some(bus_markings),
+            Some(bike_markings),
+            Some(tram_markings),
+        ];
+
+        for child in children.iter() {
+            let Ok((layer, mesh_handle, _)) = preview_layers.get(child) else {
+                continue;
+            };
+            if let Some(cpu_mesh) = layer_meshes[layer.index()].take()
+                && let Some(mut mesh) = meshes.get_mut(&mesh_handle.0)
+            {
+                replace_bevy_mesh(&mut mesh, cpu_mesh);
+            }
+        }
     }
-    *visibility = Visibility::Visible;
+
+    if validity_changed {
+        for child in children.iter() {
+            let Ok((layer, _, material_handle)) = preview_layers.get(child) else {
+                continue;
+            };
+            if let Some(mut material) = materials.get_mut(&material_handle.0) {
+                material.base_color = layer.color(valid);
+            }
+        }
+    }
+
+    *preview_cache = Some((start, end, valid));
+    visibility.set_if_neq(Visibility::Visible);
 }
 
 fn occupied_lot_would_reject_preview(has_building: bool, tile: TileData, kind: BuildKind) -> bool {
@@ -1061,6 +1172,32 @@ fn update_placement_preview(
 mod tests {
     use super::*;
     use game_shared::TileData;
+
+    #[test]
+    fn road_preview_keeps_axis_plan_and_budget_validity_rules() {
+        let map = MapResource::new(32, 32, 16.0);
+        let roads = RoadGraph::default();
+        let funded = CityBudget {
+            available_minor_units: i64::MAX,
+        };
+        let start = TileCoord { x: 4, y: 8 };
+        let end = TileCoord { x: 8, y: 8 };
+
+        assert!(road_preview_is_valid(&roads, &map, &funded, start, end));
+        assert!(!road_preview_is_valid(
+            &roads,
+            &map,
+            &funded,
+            start,
+            TileCoord { x: 8, y: 12 }
+        ));
+        assert!(!road_preview_is_valid(&roads, &map, &funded, start, start));
+
+        let unfunded = CityBudget {
+            available_minor_units: 0,
+        };
+        assert!(!road_preview_is_valid(&roads, &map, &unfunded, start, end));
+    }
 
     #[test]
     fn queue_full_feedback_appears_on_rejection_and_expires() {

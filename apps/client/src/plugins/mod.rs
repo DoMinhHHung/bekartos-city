@@ -2,6 +2,7 @@ mod buildings;
 mod camera;
 mod input;
 mod map;
+mod road_rendering;
 
 pub use buildings::BuildingsPlugin;
 pub use camera::CameraPlugin;
