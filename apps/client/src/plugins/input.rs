@@ -196,6 +196,9 @@ struct RoadProfileSummaryText;
 #[derive(Component)]
 struct RoadPlacementGuideText;
 
+type RoadProfileUiHoverFilter =
+    Or<(With<RoadProfileOption>, With<RoadProfileClassOption>)>;
+
 const COMMAND_QUEUE_FULL_FEEDBACK_SECONDS: f32 = 3.0;
 
 #[derive(Resource, Default)]
@@ -903,7 +906,7 @@ fn send_mouse_build_requests(
     mut queue: ResMut<CommandQueue>,
     mut feedback: ResMut<QueueFullFeedback>,
     gate: Res<WorldInputGate>,
-    hovered_ui: Query<&Hovered, Or<(With<RoadProfileOption>, With<RoadProfileClassOption>)>>,
+    hovered_ui: Query<&Hovered, RoadProfileUiHoverFilter>,
 ) {
     if gate.suppress_world_actions
         || hovered_ui.iter().any(|hovered| hovered.get())
