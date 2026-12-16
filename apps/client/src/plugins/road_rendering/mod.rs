@@ -10,4 +10,4 @@ pub use integrate::{
     RoadChunkBuildDiagnostics, RoadMaterialPalette, RoadMeshAssetCache, RoadRenderIndex,
     build_chunk_road_buckets_with_index, road_halo_tiles, road_root_world_translation,
 };
-pub use preview::build_local_road_preview;
+pub use preview::{build_local_road_preview, build_road_preview_polyline, build_road_preview_polyline_at_start};
