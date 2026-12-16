@@ -381,6 +381,7 @@ impl Plugin for InputPlugin {
                     handle_remove_mode_click,
                     sync_demolition_modal_ui,
                     send_mouse_build_requests,
+                    send_touch_non_road_build_requests,
                     handle_road_pointer_input,
                     update_road_preview,
                     update_road_placement_guide,
@@ -868,8 +869,11 @@ fn send_mouse_build_requests(
     mut queue: ResMut<CommandQueue>,
     mut feedback: ResMut<QueueFullFeedback>,
     gate: Res<WorldInputGate>,
+    ui_interactions: Query<&Interaction>,
 ) {
-    if gate.suppress_world_actions {
+    if gate.suppress_world_actions
+        || ui_interactions.iter().any(|interaction| *interaction != Interaction::None)
+    {
         return;
     }
     if remove_state.active
@@ -891,6 +895,40 @@ fn send_mouse_build_requests(
     };
 
     enqueue_selected_tool(&mut queue, &mut feedback, selected_tool.0, position);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn send_touch_non_road_build_requests(
+    camera: Single<&Camera, With<CityCamera>>,
+    rig: Res<CameraRigState>,
+    touches: Res<Touches>,
+    selected_tool: Res<SelectedTool>,
+    remove_state: Res<RemovePresentationState>,
+    dialog: Res<PendingDemolitionDialog>,
+    map: Res<MapResource>,
+    mut queue: ResMut<CommandQueue>,
+    mut feedback: ResMut<QueueFullFeedback>,
+    gate: Res<WorldInputGate>,
+    ui_interactions: Query<&Interaction>,
+) {
+    if gate.suppress_world_actions
+        || remove_state.active
+        || dialog.pending.is_some()
+        || selected_tool.0 == BuildTool::Road
+        || ui_interactions.iter().any(|interaction| *interaction != Interaction::None)
+    {
+        return;
+    }
+    let camera_ref = *camera;
+    let camera_transform = GlobalTransform::from(rig.compute_transform());
+    for touch in touches.iter_just_pressed() {
+        let Some(position) =
+            screen_to_tile_3d(camera_ref, &camera_transform, touch.position(), &map)
+        else {
+            continue;
+        };
+        enqueue_selected_tool(&mut queue, &mut feedback, selected_tool.0, position);
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
