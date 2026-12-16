@@ -1429,6 +1429,15 @@ fn handle_road_pointer_input(
     };
 
     if session.start().is_none() {
+        if let Some(touch) = touches.iter_just_pressed().next()
+            && let Some(point) = point_at(touch.position())
+        {
+            let point = nearest_existing_snap(point, &roads, &geometry, &map, snap.max_distance_quanta)
+                .unwrap_or(point);
+            session.capture(point, RoadPointerSource::Touch(touch.id()));
+            refresh_road_chunk_protection(&mut session, &mut cache, &map, point, None);
+            return;
+        }
         if mouse.just_pressed(MouseButton::Left) {
             if let Some(point) = window.cursor_position().and_then(point_at) {
                 let point = nearest_existing_snap(point, &roads, &geometry, &map, snap.max_distance_quanta)
@@ -1437,14 +1446,6 @@ fn handle_road_pointer_input(
                 refresh_road_chunk_protection(&mut session, &mut cache, &map, point, None);
             }
             return;
-        }
-        if let Some(touch) = touches.iter_just_pressed().next()
-            && let Some(point) = point_at(touch.position())
-        {
-            let point = nearest_existing_snap(point, &roads, &geometry, &map, snap.max_distance_quanta)
-                .unwrap_or(point);
-            session.capture(point, RoadPointerSource::Touch(touch.id()));
-            refresh_road_chunk_protection(&mut session, &mut cache, &map, point, None);
         }
         return;
     }
@@ -1522,7 +1523,7 @@ fn update_road_preview(
 
     let profile_id = selected_profile.0;
     let key = (start, end, profile_id);
-    let geometry_changed = *geometry_cache != Some(key);
+    let geometry_changed = *geometry_cache != Some(key) || world.map.is_changed();
     let inputs_changed =
         world.map.is_changed() || world.roads.is_changed() || world.geometry.is_changed() || world.budget.is_changed();
     let result = if let Some((old_start, old_end, old_profile, cached)) = validity_cache.as_ref()
