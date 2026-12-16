@@ -11,10 +11,11 @@ use bevy::{
 };
 use game_shared::{
     BuildKind, BuildRequested, BuildingId, BuildingKind, CityBudget, CreateBuildingRequested,
-    DemolishBuildingRequested, DemolitionApproval, LotId, MapResource, RemovalPolicy, RoadClass,
-    RoadCurve, RoadCurveSegmentRequested, RoadGeometryNetwork, RoadGraph, RoadPoint, RoadPolyline,
-    RoadProfileCatalog, RoadProfileId, RoadSurface, TileCoord, TileData, ZoneDensity, ZoneKind,
-    ROAD_GEOMETRY_QUANTA_PER_TILE, build_request_changes_zone, profile_ids,
+    DemolishBuildingRequested, DemolitionApproval, LotId, MapResource,
+    ROAD_GEOMETRY_QUANTA_PER_TILE, RemovalPolicy, RoadClass, RoadCurve, RoadCurveSegmentRequested,
+    RoadGeometryNetwork, RoadGraph, RoadPoint, RoadPolyline, RoadProfileCatalog, RoadProfileId,
+    RoadSurface, TileCoord, TileData, ZoneDensity, ZoneKind, build_request_changes_zone,
+    profile_ids,
 };
 use simulation::CommandQueue;
 
@@ -26,8 +27,7 @@ use super::{
     },
     map::{ChunkRenderCache, MapUpdateSet, RemovePresentationState, RemoveTarget},
     road_rendering::{
-        CpuRoadMesh, CpuRoadMeshLayers, cpu_mesh_to_bevy_persistent,
-        replace_bevy_mesh,
+        CpuRoadMesh, CpuRoadMeshLayers, cpu_mesh_to_bevy_persistent, replace_bevy_mesh,
     },
 };
 
@@ -99,9 +99,19 @@ enum RoadPointerSource {
 enum RoadPlacementState {
     #[default]
     Idle,
-    StartCaptured { start: RoadPoint, source: RoadPointerSource },
-    Preview { start: RoadPoint, end: RoadPoint, source: RoadPointerSource },
-    Confirmed { start: RoadPoint, end: RoadPoint },
+    StartCaptured {
+        start: RoadPoint,
+        source: RoadPointerSource,
+    },
+    Preview {
+        start: RoadPoint,
+        end: RoadPoint,
+        source: RoadPointerSource,
+    },
+    Confirmed {
+        start: RoadPoint,
+        end: RoadPoint,
+    },
     Cancelled,
 }
 
@@ -167,7 +177,9 @@ struct RoadSnapSettings {
 
 impl Default for RoadSnapSettings {
     fn default() -> Self {
-        Self { max_distance_quanta: 96 }
+        Self {
+            max_distance_quanta: 96,
+        }
     }
 }
 
@@ -196,8 +208,7 @@ struct RoadProfileSummaryText;
 #[derive(Component)]
 struct RoadPlacementGuideText;
 
-type RoadProfileUiHoverFilter =
-    Or<(With<RoadProfileOption>, With<RoadProfileClassOption>)>;
+type RoadProfileUiHoverFilter = Or<(With<RoadProfileOption>, With<RoadProfileClassOption>)>;
 
 const COMMAND_QUEUE_FULL_FEEDBACK_SECONDS: f32 = 3.0;
 
@@ -374,63 +385,64 @@ pub struct InputPlugin;
 impl Plugin for InputPlugin {
     fn build(&self, app: &mut App) {
         app.configure_sets(
-                Update,
-                (InputUpdateSet, RoadPreviewUpdateSet)
-                    .chain()
-                    .after(CameraUpdateSet)
-                    .before(MapUpdateSet),
+            Update,
+            (InputUpdateSet, RoadPreviewUpdateSet)
+                .chain()
+                .after(CameraUpdateSet)
+                .before(MapUpdateSet),
+        )
+        .init_resource::<SelectedTool>()
+        .init_resource::<PendingDemolitionDialog>()
+        .init_resource::<SelectedRoadProfile>()
+        .init_resource::<RoadProfileClassFilter>()
+        .init_resource::<RoadPlacementSession>()
+        .init_resource::<RoadSnapSettings>()
+        .init_resource::<RoadPlacementPreviewStatus>()
+        .init_resource::<WorldInputGate>()
+        .init_resource::<CameraZoomFrameSuppression>()
+        .init_resource::<ModalChunkProtection>()
+        .init_resource::<QueueFullFeedback>()
+        .add_systems(
+            Startup,
+            (
+                spawn_road_preview,
+                spawn_placement_preview,
+                spawn_road_profile_picker,
+                spawn_road_placement_guide,
+                spawn_queue_full_feedback,
+            ),
+        )
+        .add_systems(
+            Update,
+            (
+                reset_world_input_gate,
+                handle_keyboard_tool_and_remove,
+                handle_road_profile_keyboard,
+                handle_road_profile_picker_interaction,
+                update_road_profile_picker_ui,
+                update_road_profile_summary,
+                update_remove_hover_target,
+                handle_remove_mode_click,
+                sync_demolition_modal_ui,
+                send_mouse_build_requests,
+                send_touch_non_road_build_requests,
             )
-            .init_resource::<SelectedTool>()
-            .init_resource::<PendingDemolitionDialog>()
-            .init_resource::<SelectedRoadProfile>()
-            .init_resource::<RoadProfileClassFilter>()
-            .init_resource::<RoadPlacementSession>()
-            .init_resource::<RoadSnapSettings>()
-            .init_resource::<RoadPlacementPreviewStatus>()
-            .init_resource::<WorldInputGate>()
-            .init_resource::<CameraZoomFrameSuppression>()
-            .init_resource::<ModalChunkProtection>()
-            .init_resource::<QueueFullFeedback>()
-            .add_systems(
-                Startup,
-                (
-                    spawn_road_preview,
-                    spawn_placement_preview,
-                    spawn_road_profile_picker,
-                    spawn_road_placement_guide,
-                    spawn_queue_full_feedback,
-                ),
+                .chain()
+                .in_set(InputUpdateSet),
+        )
+        .add_systems(
+            Update,
+            (
+                handle_road_pointer_input,
+                update_road_preview,
+                update_road_placement_guide,
+                update_placement_preview,
+                update_queue_full_feedback,
             )
-            .add_systems(
-                Update,
-                (
-                    reset_world_input_gate,
-                    handle_keyboard_tool_and_remove,
-                    handle_road_profile_keyboard,
-                    handle_road_profile_picker_interaction,
-                    update_road_profile_picker_ui,
-                    update_road_profile_summary,
-                    update_remove_hover_target,
-                    handle_remove_mode_click,
-                    sync_demolition_modal_ui,
-                    send_mouse_build_requests,
-                    send_touch_non_road_build_requests,
-                )
-                    .chain()
-                    .in_set(InputUpdateSet),
-            )
-            .add_systems(
-                Update,
-                (
-                    handle_road_pointer_input,
-                    update_road_preview,
-                    update_road_placement_guide,
-                    update_placement_preview,
-                    update_queue_full_feedback,
-                )
-                    .chain()
-                    .in_set(RoadPreviewUpdateSet),
-            );    }
+                .chain()
+                .in_set(RoadPreviewUpdateSet),
+        );
+    }
 }
 
 fn spawn_road_preview(
@@ -894,6 +906,7 @@ fn cancel_demolition(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::type_complexity)]
 fn send_mouse_build_requests(
     window: Single<&Window, With<PrimaryWindow>>,
     camera: Single<&Camera, With<CityCamera>>,
@@ -908,9 +921,7 @@ fn send_mouse_build_requests(
     gate: Res<WorldInputGate>,
     hovered_ui: Query<&Hovered, RoadProfileUiHoverFilter>,
 ) {
-    if gate.suppress_world_actions
-        || hovered_ui.iter().any(|hovered| hovered.get())
-    {
+    if gate.suppress_world_actions || hovered_ui.iter().any(|hovered| hovered.get()) {
         return;
     }
     if remove_state.active
@@ -935,6 +946,7 @@ fn send_mouse_build_requests(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::type_complexity)]
 fn send_touch_non_road_build_requests(
     camera: Single<&Camera, With<CityCamera>>,
     rig: Res<CameraRigState>,
@@ -1033,7 +1045,10 @@ fn update_road_profile_picker_ui(
     class_filter: Res<RoadProfileClassFilter>,
     selected: Res<SelectedRoadProfile>,
     mut initialized: Local<bool>,
-    mut profiles: Query<(&RoadProfileOption, &mut Node, &mut BackgroundColor), Without<RoadProfileClassOption>>,
+    mut profiles: Query<
+        (&RoadProfileOption, &mut Node, &mut BackgroundColor),
+        Without<RoadProfileClassOption>,
+    >,
     mut classes: Query<(&RoadProfileClassOption, &mut BackgroundColor), Without<RoadProfileOption>>,
 ) {
     if *initialized && !class_filter.is_changed() && !selected.is_changed() {
@@ -1041,8 +1056,14 @@ fn update_road_profile_picker_ui(
     }
     *initialized = true;
     for (option, mut node, mut background) in &mut profiles {
-        let class = RoadProfileCatalog::builtin().get(option.0).map(|profile| profile.class);
-        node.display = if class == Some(class_filter.0) { Display::Flex } else { Display::None };
+        let class = RoadProfileCatalog::builtin()
+            .get(option.0)
+            .map(|profile| profile.class);
+        node.display = if class == Some(class_filter.0) {
+            Display::Flex
+        } else {
+            Display::None
+        };
         background.0 = if option.0 == selected.0 {
             Color::srgb(0.12, 0.38, 0.28)
         } else {
@@ -1061,11 +1082,16 @@ fn update_road_profile_picker_ui(
 fn profile_option_label(profile: &game_shared::RoadProfile) -> String {
     let lanes = if profile.lanes.is_non_motorized() {
         match profile.transit {
-            game_shared::TransitWay::TramTracks { track_count } => format!("{track_count} tram track(s)"),
+            game_shared::TransitWay::TramTracks { track_count } => {
+                format!("{track_count} tram track(s)")
+            }
             game_shared::TransitWay::None => "pedestrian".to_owned(),
         }
     } else if profile.lanes.is_asymmetric() {
-        format!("{}+{} asymmetric lanes", profile.lanes.forward, profile.lanes.reverse)
+        format!(
+            "{}+{} asymmetric lanes",
+            profile.lanes.forward, profile.lanes.reverse
+        )
     } else if profile.lanes.is_one_way() {
         format!("{} one-way lane(s)", profile.lanes.total_motor_lanes())
     } else {
@@ -1073,22 +1099,50 @@ fn profile_option_label(profile: &game_shared::RoadProfile) -> String {
     };
     let section = &profile.cross_section;
     let mut facilities = Vec::new();
-    if section.sidewalk_any() { facilities.push("sidewalk"); }
-    if section.parking_any() { facilities.push("parking"); }
-    if section.bike_left_mm > 0 || section.bike_right_mm > 0 { facilities.push("bike"); }
-    if !profile.bus_lanes.is_empty() { facilities.push("bus"); }
-    if profile.transit.has_tram() { facilities.push("tram"); }
-    if section.median_mm > 0 { facilities.push("median"); }
-    if section.verge_left_mm > 0 || section.verge_right_mm > 0 { facilities.push("verge"); }
+    if section.sidewalk_any() {
+        facilities.push("sidewalk");
+    }
+    if section.parking_any() {
+        facilities.push("parking");
+    }
+    if section.bike_left_mm > 0 || section.bike_right_mm > 0 {
+        facilities.push("bike");
+    }
+    if !profile.bus_lanes.is_empty() {
+        facilities.push("bus");
+    }
+    if profile.transit.has_tram() {
+        facilities.push("tram");
+    }
+    if section.median_mm > 0 {
+        facilities.push("median");
+    }
+    if section.verge_left_mm > 0 || section.verge_right_mm > 0 {
+        facilities.push("verge");
+    }
     let access = &profile.access;
     let mut access_modes = Vec::new();
-    if access.allows_private_vehicles { access_modes.push("private"); }
-    if access.allows_service { access_modes.push("service"); }
-    if access.allows_delivery { access_modes.push("delivery"); }
-    if access.allows_bus { access_modes.push("bus"); }
-    if access.allows_bicycle { access_modes.push("bicycle"); }
-    if access.allows_pedestrians { access_modes.push("pedestrian"); }
-    if access.allows_tram { access_modes.push("tram"); }
+    if access.allows_private_vehicles {
+        access_modes.push("private");
+    }
+    if access.allows_service {
+        access_modes.push("service");
+    }
+    if access.allows_delivery {
+        access_modes.push("delivery");
+    }
+    if access.allows_bus {
+        access_modes.push("bus");
+    }
+    if access.allows_bicycle {
+        access_modes.push("bicycle");
+    }
+    if access.allows_pedestrians {
+        access_modes.push("pedestrian");
+    }
+    if access.allows_tram {
+        access_modes.push("tram");
+    }
     let frontage = [
         (ZoneKind::Residential, "R"),
         (ZoneKind::Commercial, "C"),
@@ -1105,100 +1159,129 @@ fn profile_option_label(profile: &game_shared::RoadProfile) -> String {
         profile.surface,
         lanes,
         section.total_width_mm as f32 / 1000.0,
-        if facilities.is_empty() { "no extra facilities".to_owned() } else { facilities.join(", ") },
+        if facilities.is_empty() {
+            "no extra facilities".to_owned()
+        } else {
+            facilities.join(", ")
+        },
         access_modes.join("/"),
-        if frontage.is_empty() { "none" } else { &frontage }
+        if frontage.is_empty() {
+            "none"
+        } else {
+            &frontage
+        }
     )
 }
 
 fn spawn_road_profile_picker(mut commands: Commands) {
     let catalog = RoadProfileCatalog::builtin();
-    commands.spawn((
-        RoadProfilePickerRoot,
-        Node {
-            position_type: PositionType::Absolute,
-            top: Val::Px(12.0),
-            right: Val::Px(12.0),
-            width: Val::Px(340.0),
-            padding: UiRect::all(Val::Px(10.0)),
-            flex_direction: FlexDirection::Column,
-            row_gap: Val::Px(6.0),
-            ..default()
-        },
-        BackgroundColor(Color::srgba(0.035, 0.045, 0.065, 0.94)),
-        BorderColor::all(Color::srgb(0.28, 0.34, 0.42)),
-    ))
-    .with_children(|root| {
-        root.spawn((
-            Text::new("ROAD PROFILES · 29 BUILT-IN"),
-            TextFont { font_size: FontSize::Px(14.0), ..default() },
-            TextColor(Color::WHITE),
-        ));
-        root.spawn(Node {
-            flex_direction: FlexDirection::Row,
-            flex_wrap: FlexWrap::Wrap,
-            column_gap: Val::Px(4.0),
-            row_gap: Val::Px(4.0),
-            ..default()
-        })
-        .with_children(|tabs| {
-            for class in [
-                RoadClass::Small, RoadClass::Medium, RoadClass::Large,
-                RoadClass::Highway, RoadClass::Pedestrian, RoadClass::Transit,
-            ] {
-                tabs.spawn((
-                    Button,
-                    RoadProfileClassOption(class),
-                    Node { padding: UiRect::axes(Val::Px(7.0), Val::Px(5.0)), ..default() },
-                    BackgroundColor(Color::srgb(0.12, 0.32, 0.48)),
-                ))
-                .with_children(|button| {
-                    button.spawn((
-                        Text::new(format!("{class:?}")),
-                        TextFont { font_size: FontSize::Px(10.0), ..default() },
-                        TextColor(Color::WHITE),
-                    ));
-                });
-            }
+    commands
+        .spawn((
+            RoadProfilePickerRoot,
+            Node {
+                position_type: PositionType::Absolute,
+                top: Val::Px(12.0),
+                right: Val::Px(12.0),
+                width: Val::Px(340.0),
+                padding: UiRect::all(Val::Px(10.0)),
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(6.0),
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.035, 0.045, 0.065, 0.94)),
+            BorderColor::all(Color::srgb(0.28, 0.34, 0.42)),
+        ))
+        .with_children(|root| {
+            root.spawn((
+                Text::new("ROAD PROFILES · 29 BUILT-IN"),
+                TextFont {
+                    font_size: FontSize::Px(14.0),
+                    ..default()
+                },
+                TextColor(Color::WHITE),
+            ));
+            root.spawn(Node {
+                flex_direction: FlexDirection::Row,
+                flex_wrap: FlexWrap::Wrap,
+                column_gap: Val::Px(4.0),
+                row_gap: Val::Px(4.0),
+                ..default()
+            })
+            .with_children(|tabs| {
+                for class in [
+                    RoadClass::Small,
+                    RoadClass::Medium,
+                    RoadClass::Large,
+                    RoadClass::Highway,
+                    RoadClass::Pedestrian,
+                    RoadClass::Transit,
+                ] {
+                    tabs.spawn((
+                        Button,
+                        RoadProfileClassOption(class),
+                        Node {
+                            padding: UiRect::axes(Val::Px(7.0), Val::Px(5.0)),
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgb(0.12, 0.32, 0.48)),
+                    ))
+                    .with_children(|button| {
+                        button.spawn((
+                            Text::new(format!("{class:?}")),
+                            TextFont {
+                                font_size: FontSize::Px(10.0),
+                                ..default()
+                            },
+                            TextColor(Color::WHITE),
+                        ));
+                    });
+                }
+            });
+            root.spawn(Node {
+                flex_direction: FlexDirection::Row,
+                flex_wrap: FlexWrap::Wrap,
+                column_gap: Val::Px(5.0),
+                row_gap: Val::Px(5.0),
+                ..default()
+            })
+            .with_children(|options| {
+                for profile in catalog.iter() {
+                    options
+                        .spawn((
+                            Button,
+                            RoadProfileOption(profile.id),
+                            Node {
+                                width: Val::Percent(48.0),
+                                min_height: Val::Px(66.0),
+                                padding: UiRect::all(Val::Px(5.0)),
+                                flex_direction: FlexDirection::Column,
+                                justify_content: JustifyContent::Center,
+                                ..default()
+                            },
+                            BackgroundColor(Color::srgb(0.16, 0.18, 0.22)),
+                        ))
+                        .with_children(|button| {
+                            button.spawn((
+                                Text::new(profile_option_label(profile)),
+                                TextFont {
+                                    font_size: FontSize::Px(9.0),
+                                    ..default()
+                                },
+                                TextColor(Color::WHITE),
+                            ));
+                        });
+                }
+            });
+            root.spawn((
+                RoadProfileSummaryText,
+                Text::new(""),
+                TextFont {
+                    font_size: FontSize::Px(11.0),
+                    ..default()
+                },
+                TextColor(Color::srgb(0.78, 0.86, 0.94)),
+            ));
         });
-        root.spawn(Node {
-            flex_direction: FlexDirection::Row,
-            flex_wrap: FlexWrap::Wrap,
-            column_gap: Val::Px(5.0),
-            row_gap: Val::Px(5.0),
-            ..default()
-        })
-        .with_children(|options| {
-            for profile in catalog.iter() {
-                options.spawn((
-                    Button,
-                    RoadProfileOption(profile.id),
-                    Node {
-                        width: Val::Percent(48.0),
-                        min_height: Val::Px(66.0),
-                        padding: UiRect::all(Val::Px(5.0)),
-                        flex_direction: FlexDirection::Column,
-                        justify_content: JustifyContent::Center,
-                        ..default()
-                    },
-                    BackgroundColor(Color::srgb(0.16, 0.18, 0.22)),
-                ))
-                .with_children(|button| {
-                    button.spawn((
-                        Text::new(profile_option_label(profile)),
-                        TextFont { font_size: FontSize::Px(9.0), ..default() },
-                        TextColor(Color::WHITE),
-                    ));
-                });
-            }
-        });
-        root.spawn((
-            RoadProfileSummaryText,
-            Text::new(""),
-            TextFont { font_size: FontSize::Px(11.0), ..default() },
-            TextColor(Color::srgb(0.78, 0.86, 0.94)),
-        ));
-    });
 }
 
 fn update_road_profile_summary(
@@ -1206,9 +1289,13 @@ fn update_road_profile_summary(
     mut initialized: Local<bool>,
     mut labels: Query<&mut Text, With<RoadProfileSummaryText>>,
 ) {
-    if *initialized && !selected.is_changed() { return; }
+    if *initialized && !selected.is_changed() {
+        return;
+    }
     *initialized = true;
-    let Some(profile) = RoadProfileCatalog::builtin().get(selected.0) else { return; };
+    let Some(profile) = RoadProfileCatalog::builtin().get(selected.0) else {
+        return;
+    };
     let mut text = format!(
         "Selected: {} · {:.2} m · {} minor units/tile · PageUp/PageDown to cycle",
         profile.name,
@@ -1238,7 +1325,10 @@ fn spawn_road_placement_guide(mut commands: Commands) {
         },
         BackgroundColor(Color::srgba(0.035, 0.045, 0.065, 0.92)),
         Text::new(""),
-        TextFont { font_size: FontSize::Px(13.0), ..default() },
+        TextFont {
+            font_size: FontSize::Px(13.0),
+            ..default()
+        },
         TextColor(Color::WHITE),
     ));
 }
@@ -1340,8 +1430,12 @@ fn nearest_existing_snap(
     let mut candidates = BTreeSet::new();
     for segment in roads.segments() {
         let points = segment.centerline().points();
-        if let Some(first) = points.first() { candidates.insert(*first); }
-        if let Some(last) = points.last() { candidates.insert(*last); }
+        if let Some(first) = points.first() {
+            candidates.insert(*first);
+        }
+        if let Some(last) = points.last() {
+            candidates.insert(*last);
+        }
     }
     for edge in roads.edges() {
         candidates.insert(RoadPoint::from_tile(edge.id.start.0));
@@ -1358,7 +1452,9 @@ fn nearest_existing_snap(
     }
     nearest_snap_candidate(
         point,
-        candidates.into_iter().filter(|candidate| road_point_is_in_map(*candidate, map)),
+        candidates
+            .into_iter()
+            .filter(|candidate| road_point_is_in_map(*candidate, map)),
         max_distance_quanta,
     )
 }
@@ -1366,26 +1462,47 @@ fn nearest_existing_snap(
 fn snap_road_angle(start: RoadPoint, end: RoadPoint) -> Option<RoadPoint> {
     const SCALE: f64 = 1_000_000.0;
     const DIRECTIONS: [(i64, i64); 24] = [
-        (1_000_000,0),(965_926,258_819),(866_025,500_000),(707_107,707_107),
-        (500_000,866_025),(258_819,965_926),(0,1_000_000),(-258_819,965_926),
-        (-500_000,866_025),(-707_107,707_107),(-866_025,500_000),(-965_926,258_819),
-        (-1_000_000,0),(-965_926,-258_819),(-866_025,-500_000),(-707_107,-707_107),
-        (-500_000,-866_025),(-258_819,-965_926),(0,-1_000_000),(258_819,-965_926),
-        (500_000,-866_025),(707_107,-707_107),(866_025,-500_000),(965_926,-258_819),
+        (1_000_000, 0),
+        (965_926, 258_819),
+        (866_025, 500_000),
+        (707_107, 707_107),
+        (500_000, 866_025),
+        (258_819, 965_926),
+        (0, 1_000_000),
+        (-258_819, 965_926),
+        (-500_000, 866_025),
+        (-707_107, 707_107),
+        (-866_025, 500_000),
+        (-965_926, 258_819),
+        (-1_000_000, 0),
+        (-965_926, -258_819),
+        (-866_025, -500_000),
+        (-707_107, -707_107),
+        (-500_000, -866_025),
+        (-258_819, -965_926),
+        (0, -1_000_000),
+        (258_819, -965_926),
+        (500_000, -866_025),
+        (707_107, -707_107),
+        (866_025, -500_000),
+        (965_926, -258_819),
     ];
     let dx = end.x().checked_sub(start.x())?;
     let dy = end.y().checked_sub(start.y())?;
-    if dx == 0 && dy == 0 { return None; }
+    if dx == 0 && dy == 0 {
+        return None;
+    }
     let dx_f = dx as f64;
     let dy_f = dy as f64;
-    let (ux, uy) = DIRECTIONS.iter().copied().max_by(|a,b| {
-        (dx_f * a.0 as f64 + dy_f * a.1 as f64)
-            .total_cmp(&(dx_f * b.0 as f64 + dy_f * b.1 as f64))
+    let (ux, uy) = DIRECTIONS.iter().copied().max_by(|a, b| {
+        (dx_f * a.0 as f64 + dy_f * a.1 as f64).total_cmp(&(dx_f * b.0 as f64 + dy_f * b.1 as f64))
     })?;
     let projection = ((dx_f * ux as f64 + dy_f * uy as f64) / SCALE).max(0.0);
     let x = (start.x() as f64 + projection * ux as f64 / SCALE).round();
     let y = (start.y() as f64 + projection * uy as f64 / SCALE).round();
-    if !x.is_finite() || !y.is_finite() { return None; }
+    if !x.is_finite() || !y.is_finite() {
+        return None;
+    }
     RoadPoint::new(x as i64, y as i64).ok()
 }
 
@@ -1398,25 +1515,33 @@ fn road_placement_preview_cost(
     end: RoadPoint,
     profile_id: RoadProfileId,
 ) -> Result<i64, String> {
-    if start == end { return Err("Zero-length road".to_owned()); }
+    if start == end {
+        return Err("Zero-length road".to_owned());
+    }
     if RoadProfileCatalog::builtin().get(profile_id).is_none() {
         return Err("Invalid road profile".to_owned());
     }
     let curve = RoadCurve::line(start, end).map_err(|error| format!("{error:?}"))?;
     let mut staged_roads = roads.clone();
-    let candidate = staged_roads.reserve_segment_id().map_err(|error| format!("{error:?}"))?;
+    let candidate = staged_roads
+        .reserve_segment_id()
+        .map_err(|error| format!("{error:?}"))?;
     let staged_geometry = geometry.clone();
     let plan = staged_geometry
         .prepare_add(map, &staged_roads, candidate, curve, profile_id)
         .map_err(|error| format!("Road geometry: {error:?}"))?;
     let cost = plan.cost_minor_units();
     if cost > budget.available_minor_units {
-        return Err(format!("Insufficient funds: requires {cost}, available {}", budget.available_minor_units));
+        return Err(format!(
+            "Insufficient funds: requires {cost}, available {}",
+            budget.available_minor_units
+        ));
     }
     Ok(cost)
 }
 
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::type_complexity)]
 fn handle_road_pointer_input(
     window: Single<&Window, With<PrimaryWindow>>,
     camera: Single<&Camera, With<CityCamera>>,
@@ -1457,23 +1582,36 @@ fn handle_road_pointer_input(
     let camera_transform = GlobalTransform::from(rig.compute_transform());
     let camera_ref = *camera;
     let point_at = |screen: Vec2| {
-        screen_to_tile_3d(camera_ref, &camera_transform, screen, &world.map).map(RoadPoint::from_tile)
+        screen_to_tile_3d(camera_ref, &camera_transform, screen, &world.map)
+            .map(RoadPoint::from_tile)
     };
 
     if session.start().is_none() {
         if let Some(touch) = touches.iter_just_pressed().next()
             && let Some(point) = point_at(touch.position())
         {
-            let point = nearest_existing_snap(point, &world.roads, &world.geometry, &world.map, world.snap.max_distance_quanta)
-                .unwrap_or(point);
+            let point = nearest_existing_snap(
+                point,
+                &world.roads,
+                &world.geometry,
+                &world.map,
+                world.snap.max_distance_quanta,
+            )
+            .unwrap_or(point);
             session.capture(point, RoadPointerSource::Touch(touch.id()));
             refresh_road_chunk_protection(&mut session, &mut cache, &world.map, point, None);
             return;
         }
         if mouse.just_pressed(MouseButton::Left) {
             if let Some(point) = window.cursor_position().and_then(point_at) {
-                let point = nearest_existing_snap(point, &world.roads, &world.geometry, &world.map, world.snap.max_distance_quanta)
-                    .unwrap_or(point);
+                let point = nearest_existing_snap(
+                    point,
+                    &world.roads,
+                    &world.geometry,
+                    &world.map,
+                    world.snap.max_distance_quanta,
+                )
+                .unwrap_or(point);
                 session.capture(point, RoadPointerSource::Mouse);
                 refresh_road_chunk_protection(&mut session, &mut cache, &world.map, point, None);
             }
@@ -1482,9 +1620,14 @@ fn handle_road_pointer_input(
         return;
     }
 
-    let Some((start, source)) = session.start() else { return; };
+    let Some((start, source)) = session.start() else {
+        return;
+    };
     let (pointer, released) = match source {
-        RoadPointerSource::Mouse => (window.cursor_position(), mouse.just_released(MouseButton::Left)),
+        RoadPointerSource::Mouse => (
+            window.cursor_position(),
+            mouse.just_released(MouseButton::Left),
+        ),
         RoadPointerSource::Touch(id) => {
             let active = touches.get_pressed(id);
             let up = touches.get_released(id);
@@ -1500,10 +1643,18 @@ fn handle_road_pointer_input(
         return;
     };
     let Some(raw_end) = point_at(pointer) else {
-        if released { release_road_session(&mut session, &mut cache, RoadPlacementState::Cancelled); }
+        if released {
+            release_road_session(&mut session, &mut cache, RoadPlacementState::Cancelled);
+        }
         return;
     };
-    let snapped = nearest_existing_snap(raw_end, &world.roads, &world.geometry, &world.map, world.snap.max_distance_quanta);
+    let snapped = nearest_existing_snap(
+        raw_end,
+        &world.roads,
+        &world.geometry,
+        &world.map,
+        world.snap.max_distance_quanta,
+    );
     let end = snapped.unwrap_or_else(|| snap_road_angle(start, raw_end).unwrap_or(raw_end));
     session.update_preview(end);
     refresh_road_chunk_protection(&mut session, &mut cache, &world.map, start, Some(end));
@@ -1519,7 +1670,11 @@ fn handle_road_pointer_input(
                 );
                 placement_commands.feedback.record_enqueue_result(accepted);
             }
-            release_road_session(&mut session, &mut cache, RoadPlacementState::Confirmed { start, end });
+            release_road_session(
+                &mut session,
+                &mut cache,
+                RoadPlacementState::Confirmed { start, end },
+            );
         } else {
             release_road_session(&mut session, &mut cache, RoadPlacementState::Cancelled);
         }
@@ -1539,7 +1694,11 @@ fn update_road_preview(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     preview: Single<(&mut Transform, &mut Visibility, &Children), With<RoadPreviewVisual>>,
-    preview_layers: Query<(&RoadPreviewMeshLayer, &Mesh3d, &MeshMaterial3d<StandardMaterial>)>,
+    preview_layers: Query<(
+        &RoadPreviewMeshLayer,
+        &Mesh3d,
+        &MeshMaterial3d<StandardMaterial>,
+    )>,
     mut geometry_cache: Local<Option<RoadPreviewKey>>,
     mut validity_cache: Local<RoadPreviewValidityCache>,
 ) {
@@ -1558,20 +1717,36 @@ fn update_road_preview(
     let profile_id = selected_profile.0;
     let key = (start, end, profile_id);
     let geometry_changed = *geometry_cache != Some(key) || world.map.is_changed();
-    let inputs_changed =
-        world.map.is_changed() || world.roads.is_changed() || world.geometry.is_changed() || world.budget.is_changed();
+    let inputs_changed = world.map.is_changed()
+        || world.roads.is_changed()
+        || world.geometry.is_changed()
+        || world.budget.is_changed();
     let result = if let Some((old_start, old_end, old_profile, cached)) = validity_cache.as_ref()
-        && *old_start == start && *old_end == end && *old_profile == profile_id && !inputs_changed
+        && *old_start == start
+        && *old_end == end
+        && *old_profile == profile_id
+        && !inputs_changed
     {
         cached.clone()
     } else {
-        road_placement_preview_cost(&world.map, &world.roads, &world.geometry, &world.budget, start, end, profile_id)
+        road_placement_preview_cost(
+            &world.map,
+            &world.roads,
+            &world.geometry,
+            &world.budget,
+            start,
+            end,
+            profile_id,
+        )
     };
     let valid = result.is_ok();
 
     if geometry_changed {
         let preview_geometry = RoadPolyline::new(vec![start, end]).ok().and_then(|line| {
-            super::road_rendering::build_road_preview_polyline_at_start(&world.map, &line, profile_id).ok()
+            super::road_rendering::build_road_preview_polyline_at_start(
+                &world.map, &line, profile_id,
+            )
+            .ok()
         });
         let Some(preview_geometry) = preview_geometry else {
             visibility.set_if_neq(Visibility::Hidden);
@@ -1586,10 +1761,24 @@ fn update_road_preview(
         next.rotation = Quat::IDENTITY;
         next.scale = Vec3::ONE;
         transform.set_if_neq(next);
-        let CpuRoadMeshLayers { surface, lane_markings, bus_markings, bike_markings, tram_markings } = preview_geometry.layers;
-        let mut mesh_layers = [Some(surface), Some(lane_markings), Some(bus_markings), Some(bike_markings), Some(tram_markings)];
+        let CpuRoadMeshLayers {
+            surface,
+            lane_markings,
+            bus_markings,
+            bike_markings,
+            tram_markings,
+        } = preview_geometry.layers;
+        let mut mesh_layers = [
+            Some(surface),
+            Some(lane_markings),
+            Some(bus_markings),
+            Some(bike_markings),
+            Some(tram_markings),
+        ];
         for child in children.iter() {
-            let Ok((layer, handle, _)) = preview_layers.get(child) else { continue; };
+            let Ok((layer, handle, _)) = preview_layers.get(child) else {
+                continue;
+            };
             if let Some(cpu_mesh) = mesh_layers[layer.index()].take()
                 && let Some(mut mesh) = meshes.get_mut(&handle.0)
             {
@@ -1599,12 +1788,15 @@ fn update_road_preview(
         *geometry_cache = Some(key);
     }
 
-    let cached_valid = validity_cache.as_ref()
-        .filter(|(a,b,id,_)| *a == start && *b == end && *id == profile_id)
-        .is_some_and(|(_,_,_,value)| value.is_ok());
+    let cached_valid = validity_cache
+        .as_ref()
+        .filter(|(a, b, id, _)| *a == start && *b == end && *id == profile_id)
+        .is_some_and(|(_, _, _, value)| value.is_ok());
     if cached_valid != valid || inputs_changed || validity_cache.is_none() {
         for child in children.iter() {
-            let Ok((layer, _, handle)) = preview_layers.get(child) else { continue; };
+            let Ok((layer, _, handle)) = preview_layers.get(child) else {
+                continue;
+            };
             if let Some(mut material) = materials.get_mut(&handle.0) {
                 material.base_color = layer.color(valid);
             }
@@ -1626,30 +1818,46 @@ fn update_road_placement_guide(
 ) {
     let Some((start, end)) = session.preview() else {
         if last.as_deref() != Some("") {
-            for mut label in &mut labels { *label = Text::new(""); }
+            for mut label in &mut labels {
+                *label = Text::new("");
+            }
             *last = Some(String::new());
         }
         return;
     };
-    let Some(profile) = RoadProfileCatalog::builtin().get(selected.0) else { return; };
+    let Some(profile) = RoadProfileCatalog::builtin().get(selected.0) else {
+        return;
+    };
     let dx = (end.x() - start.x()) as f64;
     let dy = (end.y() - start.y()) as f64;
     let length = dx.hypot(dy) / ROAD_GEOMETRY_QUANTA_PER_TILE as f64 * map.tile_size_meters as f64;
     let mut angle = dy.atan2(dx).to_degrees();
-    if angle < 0.0 { angle += 360.0; }
+    if angle < 0.0 {
+        angle += 360.0;
+    }
     let validity = if status.key == Some((start, end, selected.0)) {
         match &status.result {
             Some(Ok(cost)) => format!("VALID · estimated cost {cost} minor units"),
             Some(Err(reason)) => format!("INVALID · {reason}"),
             None => "VALIDATION PENDING".to_owned(),
         }
-    } else { "VALIDATION PENDING".to_owned() };
+    } else {
+        "VALIDATION PENDING".to_owned()
+    };
     let text = format!(
         "{}\nLength {:.1} m · Angle {:.1}° · Width {:.2} m\n{}\nSnap: tile grid, endpoints/junctions, 15° increments, max 0.375 tile",
-        profile.name, length, angle, profile.cross_section.total_width_mm as f32 / 1000.0, validity
+        profile.name,
+        length,
+        angle,
+        profile.cross_section.total_width_mm as f32 / 1000.0,
+        validity
     );
-    if last.as_deref() == Some(text.as_str()) { return; }
-    for mut label in &mut labels { *label = Text::new(text.clone()); }
+    if last.as_deref() == Some(text.as_str()) {
+        return;
+    }
+    for mut label in &mut labels {
+        *label = Text::new(text.clone());
+    }
     *last = Some(text);
 }
 
@@ -1770,16 +1978,28 @@ mod tests {
         let catalog = RoadProfileCatalog::builtin();
         assert_eq!(catalog.len(), 29);
         assert!(catalog.validate_all().is_ok());
-        assert_eq!(SelectedRoadProfile::default().0, profile_ids::SMALL_TWO_LANE_TWO_WAY);
+        assert_eq!(
+            SelectedRoadProfile::default().0,
+            profile_ids::SMALL_TWO_LANE_TWO_WAY
+        );
         assert!(catalog.get(SelectedRoadProfile::default().0).is_some());
     }
 
     #[test]
     fn profile_labels_preserve_one_way_asymmetric_and_frontage_metadata() {
         let catalog = RoadProfileCatalog::builtin();
-        assert!(profile_option_label(catalog.get(profile_ids::SMALL_TWO_LANE_ONE_WAY).unwrap()).contains("one-way"));
-        assert!(profile_option_label(catalog.get(profile_ids::MEDIUM_ASYMMETRIC_3_1).unwrap()).contains("asymmetric"));
-        assert!(profile_option_label(catalog.get(profile_ids::HIGHWAY_TWO_LANE).unwrap()).contains("Frontage: none"));
+        assert!(
+            profile_option_label(catalog.get(profile_ids::SMALL_TWO_LANE_ONE_WAY).unwrap())
+                .contains("one-way")
+        );
+        assert!(
+            profile_option_label(catalog.get(profile_ids::MEDIUM_ASYMMETRIC_3_1).unwrap())
+                .contains("asymmetric")
+        );
+        assert!(
+            profile_option_label(catalog.get(profile_ids::HIGHWAY_TWO_LANE).unwrap())
+                .contains("Frontage: none")
+        );
     }
 
     #[test]
@@ -1797,7 +2017,13 @@ mod tests {
 
         session.capture(start, RoadPointerSource::Touch(7));
         session.update_preview(end);
-        assert!(matches!(session.state, RoadPlacementState::Preview { source: RoadPointerSource::Touch(7), .. }));
+        assert!(matches!(
+            session.state,
+            RoadPlacementState::Preview {
+                source: RoadPointerSource::Touch(7),
+                ..
+            }
+        ));
     }
 
     #[test]
@@ -1805,7 +2031,10 @@ mod tests {
         let point = RoadPoint::new(100, 100).unwrap();
         let first = RoadPoint::new(90, 100).unwrap();
         let second = RoadPoint::new(100, 90).unwrap();
-        assert_eq!(nearest_snap_candidate(point, [first, second], 16), Some(first.min(second)));
+        assert_eq!(
+            nearest_snap_candidate(point, [first, second], 16),
+            Some(first.min(second))
+        );
         assert_eq!(nearest_snap_candidate(point, [first, second], 9), None);
     }
 
@@ -1813,7 +2042,10 @@ mod tests {
     fn angle_snap_uses_fifteen_degree_increments_and_rejects_zero_length() {
         let start = RoadPoint::new(0, 0).unwrap();
         let end = RoadPoint::new(256, 20).unwrap();
-        assert_eq!(snap_road_angle(start, end), Some(RoadPoint::new(256, 0).unwrap()));
+        assert_eq!(
+            snap_road_angle(start, end),
+            Some(RoadPoint::new(256, 0).unwrap())
+        );
         assert_eq!(snap_road_angle(start, start), None);
     }
 
@@ -1822,14 +2054,24 @@ mod tests {
         let map = MapResource::new(32, 32, 16.0);
         let roads = RoadGraph::default();
         let geometry = RoadGeometryNetwork::default();
-        let budget = CityBudget { available_minor_units: i64::MAX };
+        let budget = CityBudget {
+            available_minor_units: i64::MAX,
+        };
         let map_before = map.clone();
         let roads_before = roads.clone();
         let geometry_before = geometry.clone();
         let start = RoadPoint::from_tile(TileCoord { x: 4, y: 8 });
         let end = RoadPoint::from_tile(TileCoord { x: 7, y: 8 });
-        let cost = road_placement_preview_cost(&map, &roads, &geometry, &budget, start, end, profile_ids::SMALL_TWO_LANE_TWO_WAY)
-            .expect("valid staged preview");
+        let cost = road_placement_preview_cost(
+            &map,
+            &roads,
+            &geometry,
+            &budget,
+            start,
+            end,
+            profile_ids::SMALL_TWO_LANE_TWO_WAY,
+        )
+        .expect("valid staged preview");
         assert!(cost > 0);
         assert_eq!(map, map_before);
         assert_eq!(roads, roads_before);
@@ -1844,16 +2086,48 @@ mod tests {
         let geometry = RoadGeometryNetwork::default();
         let start = RoadPoint::from_tile(TileCoord { x: 4, y: 8 });
         let end = RoadPoint::from_tile(TileCoord { x: 7, y: 8 });
-        let funded = CityBudget { available_minor_units: i64::MAX };
-        let empty = CityBudget { available_minor_units: 0 };
-        assert!(road_placement_preview_cost(&map, &roads, &geometry, &funded, start, start, profile_ids::SMALL_TWO_LANE_TWO_WAY).is_err());
-        assert!(road_placement_preview_cost(&map, &roads, &geometry, &empty, start, end, profile_ids::SMALL_TWO_LANE_TWO_WAY).is_err());
-        assert!(road_placement_preview_cost(
-            &map, &roads, &geometry, &funded,
-            RoadPoint::from_tile(TileCoord { x: 30, y: 8 }),
-            RoadPoint::from_tile(TileCoord { x: 35, y: 8 }),
-            profile_ids::SMALL_TWO_LANE_TWO_WAY,
-        ).is_err());
+        let funded = CityBudget {
+            available_minor_units: i64::MAX,
+        };
+        let empty = CityBudget {
+            available_minor_units: 0,
+        };
+        assert!(
+            road_placement_preview_cost(
+                &map,
+                &roads,
+                &geometry,
+                &funded,
+                start,
+                start,
+                profile_ids::SMALL_TWO_LANE_TWO_WAY
+            )
+            .is_err()
+        );
+        assert!(
+            road_placement_preview_cost(
+                &map,
+                &roads,
+                &geometry,
+                &empty,
+                start,
+                end,
+                profile_ids::SMALL_TWO_LANE_TWO_WAY
+            )
+            .is_err()
+        );
+        assert!(
+            road_placement_preview_cost(
+                &map,
+                &roads,
+                &geometry,
+                &funded,
+                RoadPoint::from_tile(TileCoord { x: 30, y: 8 }),
+                RoadPoint::from_tile(TileCoord { x: 35, y: 8 }),
+                profile_ids::SMALL_TWO_LANE_TWO_WAY,
+            )
+            .is_err()
+        );
     }
 
     #[test]
