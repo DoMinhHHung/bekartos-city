@@ -1,6 +1,6 @@
 # P03-T02 — Road Network v2: Catalog, Curves, Tools, and Intersections
 
-Status: P03-T02A and P03-T02B (B1–B6 geometry/topology/footprint/fixed-tick foundation) are implemented on feat/p03-t02b-road-geometry-kernel. P03-T02C specification is ready on docs/p03-t02c-road-mesh-preview-spec; implementation remains open. P03-T02D (client tools/UI) and P03-T02E (structures/advanced intersections) remain open. P03-T02 as a whole is still in progress.
+Status: P03-T02A and P03-T02B (B1–B6 geometry/topology/footprint/fixed-tick foundation) are implemented. P03-T02C is merged to `main` via PR #11 (`2e7ed622`). P03-T02D1 is implemented on `feat/p03-t02d1-straight-road-tools`; D2/D3/D4 and P03-T02E remain open. P03-T02 as a whole remains in progress.
 
 ## Goal
 
@@ -120,10 +120,11 @@ Optional road features must be composable modifiers where possible, not duplicat
    - Copy/paste executor prompt: `docs/milestones/P03-T02C-grok-implementation-prompt.md`.
 
 4. **P03-T02D — Road tools and UI**
-   - Implement Straight, Curved, Freeform, Grid, Parallel, and Replace/Upgrade modes.
-   - Add built-in profile selection to the client; current placement still submits legacy `RoadType::Local` requests.
-   - Implement atomic profile upgrades/replacements on existing segments with deterministic cost and topology preservation.
-   - Add snap targets, road guides, keyboard/mouse/touch state machines, and cancel semantics.
+   - [x] D1: 29-profile picker, Straight placement, fixed-point endpoint/junction snapping, 15-degree angle guides, length/angle/width/cost preview, and unified mouse/touch session. Implementation branch: `feat/p03-t02d1-straight-road-tools`; CI/review are required before merge.
+   - [ ] D2: Curved and Freeform placement tools.
+   - [ ] D3: Grid and Parallel tools with atomic batch validation.
+   - [ ] D4: Upgrade/Replace with stable segment identity and deterministic cost deltas.
+   - Keep simulation as the only owner of segment-ID allocation, topology validation, construction cost debit, and command processing.
 
 5. **P03-T02E — Structures and intersections**
    - Add elevation, bridges/tunnels/cut-fill, ramps, roundabouts, cul-de-sacs, and intersection controls.
