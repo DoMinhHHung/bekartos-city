@@ -343,11 +343,21 @@ fn enqueue_selected_tool(
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct InputUpdateSet;
 
+#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct RoadPreviewUpdateSet;
+
 pub struct InputPlugin;
 
 impl Plugin for InputPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<SelectedTool>()
+        app.configure_sets(
+                Update,
+                (InputUpdateSet, RoadPreviewUpdateSet)
+                    .chain()
+                    .after(CameraUpdateSet)
+                    .before(MapUpdateSet),
+            )
+            .init_resource::<SelectedTool>()
             .init_resource::<PendingDemolitionDialog>()
             .init_resource::<SelectedRoadProfile>()
             .init_resource::<RoadProfileClassFilter>()
@@ -382,6 +392,13 @@ impl Plugin for InputPlugin {
                     sync_demolition_modal_ui,
                     send_mouse_build_requests,
                     send_touch_non_road_build_requests,
+                )
+                    .chain()
+                    .in_set(InputUpdateSet),
+            )
+            .add_systems(
+                Update,
+                (
                     handle_road_pointer_input,
                     update_road_preview,
                     update_road_placement_guide,
@@ -389,11 +406,8 @@ impl Plugin for InputPlugin {
                     update_queue_full_feedback,
                 )
                     .chain()
-                    .in_set(InputUpdateSet)
-                    .after(CameraUpdateSet)
-                    .before(MapUpdateSet),
-            );
-    }
+                    .in_set(RoadPreviewUpdateSet),
+            );    }
 }
 
 fn spawn_road_preview(
@@ -1454,14 +1468,14 @@ fn handle_road_pointer_input(
     let (pointer, released) = match source {
         RoadPointerSource::Mouse => (window.cursor_position(), mouse.just_released(MouseButton::Left)),
         RoadPointerSource::Touch(id) => {
-            let active = touches.iter_pressed().find(|touch| touch.id() == id);
-            let up = touches.iter_just_released().find(|touch| touch.id() == id);
+            let active = touches.get_pressed(id);
+            let up = touches.get_released(id);
             (active.or(up).map(|touch| touch.position()), up.is_some())
         }
     };
     let Some(pointer) = pointer else {
         if let RoadPointerSource::Touch(id) = source
-            && touches.iter_just_canceled().any(|touch| touch.id() == id)
+            && touches.just_canceled(id)
         {
             release_road_session(&mut session, &mut cache, RoadPlacementState::Cancelled);
         }
