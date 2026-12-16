@@ -296,6 +296,12 @@ struct RoadPlacementResources<'w> {
     snap: Res<'w, RoadSnapSettings>,
 }
 
+#[derive(SystemParam)]
+struct RoadPlacementCommands<'w> {
+    queue: ResMut<'w, CommandQueue>,
+    feedback: ResMut<'w, QueueFullFeedback>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ToolKeyAction {
     ToggleRemoveMode,
@@ -1416,8 +1422,7 @@ fn handle_road_pointer_input(
     world: RoadPlacementResources<'_>,
     mut session: ResMut<RoadPlacementSession>,
     mut cache: ResMut<ChunkRenderCache>,
-    mut queue: ResMut<CommandQueue>,
-    mut feedback: ResMut<QueueFullFeedback>,
+    mut placement_commands: RoadPlacementCommands<'_>,
     mut gate: ResMut<WorldInputGate>,
     ui_interactions: Query<&Interaction>,
 ) {
@@ -1498,11 +1503,13 @@ fn handle_road_pointer_input(
     if released {
         if let Some((start, end)) = session.confirm(end) {
             if let Ok(curve) = RoadCurve::line(start, end) {
-                let accepted = queue.enqueue_road_curve_segment(RoadCurveSegmentRequested {
-                    curve,
-                    profile_id: selected_profile.0,
-                });
-                feedback.record_enqueue_result(accepted);
+                let accepted = placement_commands.queue.enqueue_road_curve_segment(
+                    RoadCurveSegmentRequested {
+                        curve,
+                        profile_id: selected_profile.0,
+                    },
+                );
+                placement_commands.feedback.record_enqueue_result(accepted);
             }
             release_road_session(&mut session, &mut cache, RoadPlacementState::Confirmed { start, end });
         } else {
