@@ -85,8 +85,8 @@ The current road graph is intentionally a basic orthogonal Local/Collector proto
 - [x] Add integer profile-width occupancy and side-based frontage with a legacy cardinal-frontage compatibility boundary (P03-T02B-4, ADR-0012).
 - [x] Integrate curve placement/removal with the fixed-tick queue, staged graph/map/geometry state, map/graph/allocator read-set guards, and post-commit budget debit (P03-T02B-5, ADR-0013).
 - [x] Add shared ownership, topology, footprint, stale-plan, rollback, command lifecycle, and complexity-bound regressions (P03-T02B-6).
-- [ ] Complete P03-T02C — profile-aware road meshes, curved-road rendering, chunk clipping/batching/cache lifecycle, and shared road preview (three phases C1–C3). Specification: `docs/milestones/P03-T02C-road-mesh-and-preview.md`; Grok handoff: `docs/milestones/P03-T02C-grok-implementation-prompt.md`.
-- [ ] Implement client road tools: Straight, Curved, Freeform, Grid, Parallel, Replace/Upgrade; add profile selection, snapping, road guides, angle/grade/radius previews, and keyboard/mouse/touch state machines (P03-T02D).
+- [x] Complete P03-T02C — profile-aware road meshes, curved-road rendering, chunk clipping/batching/cache lifecycle, and shared road preview (C1–C3 merged to `main` via PR #11 at `2e7ed622dceaa33093f985b1aa982acc2e1d4716`). Specification: `docs/milestones/P03-T02C-road-mesh-and-preview.md`; Grok handoff: `docs/milestones/P03-T02C-grok-implementation-prompt.md`.
+- [ ] Complete P03-T02D — client road tools/UI. D1 Straight placement and profile picker are being implemented on `feat/p03-t02d1-straight-road-tools`; D2 Curved/Freeform, D3 Grid/Parallel, and D4 Replace/Upgrade remain open.
 - [ ] Add elevated/bridge/tunnel/cut-fill sections, highway ramps, roundabouts, cul-de-sacs, and intersection controls (P03-T02E).
 
 Deliverable: a profile-driven road catalog and deterministic authoritative geometry/topology/footprint foundation. Usable visual curved-road building tools are delivered by P03-T02C/D/E, not by P03-T02B. Traffic AI, route finding, parking choice, and transit simulation remain separate systems.
