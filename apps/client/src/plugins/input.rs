@@ -24,7 +24,7 @@ use super::{
     },
     map::{ChunkRenderCache, MapUpdateSet, RemovePresentationState, RemoveTarget},
     road_rendering::{
-        CpuRoadMesh, CpuRoadMeshLayers, build_local_road_preview, cpu_mesh_to_bevy_persistent,
+        CpuRoadMesh, CpuRoadMeshLayers, cpu_mesh_to_bevy_persistent,
         replace_bevy_mesh,
     },
 };
