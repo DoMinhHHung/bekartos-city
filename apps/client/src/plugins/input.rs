@@ -1238,12 +1238,18 @@ fn nearest_snap_candidate(
 
 fn road_point_is_in_map(point: RoadPoint, map: &MapResource) -> bool {
     if let Some(bounds) = map.bounds {
-        let max_x = i64::try_from(bounds.width_tiles)
+        let Some(max_x) = i64::try_from(bounds.width_tiles)
             .ok()
-            .and_then(|value| value.checked_mul(ROAD_GEOMETRY_QUANTA_PER_TILE))?;
-        let max_y = i64::try_from(bounds.height_tiles)
+            .and_then(|value| value.checked_mul(ROAD_GEOMETRY_QUANTA_PER_TILE))
+        else {
+            return false;
+        };
+        let Some(max_y) = i64::try_from(bounds.height_tiles)
             .ok()
-            .and_then(|value| value.checked_mul(ROAD_GEOMETRY_QUANTA_PER_TILE))?;
+            .and_then(|value| value.checked_mul(ROAD_GEOMETRY_QUANTA_PER_TILE))
+        else {
+            return false;
+        };
         point.x() >= 0 && point.y() >= 0 && point.x() < max_x && point.y() < max_y
     } else {
         true
