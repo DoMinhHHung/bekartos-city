@@ -5,7 +5,7 @@ use bevy::{
     input::touch::Touches,
     picking::hover::Hovered,
     prelude::*,
-    ui::{Pressed, InteractionDisabled},
+    ui::Pressed,
     ui_widgets::{Activate, Button},
     window::PrimaryWindow,
 };
@@ -170,6 +170,10 @@ impl Default for RoadSnapSettings {
         Self { max_distance_quanta: 96 }
     }
 }
+
+type RoadPreviewKey = (RoadPoint, RoadPoint, RoadProfileId);
+type RoadPreviewResult = Result<i64, String>;
+type RoadPreviewValidityCache = Option<(RoadPoint, RoadPoint, RoadProfileId, RoadPreviewResult)>;
 
 #[derive(Resource, Default, Clone, Debug, PartialEq, Eq)]
 struct RoadPlacementPreviewStatus {
@@ -1108,7 +1112,6 @@ fn spawn_road_profile_picker(mut commands: Commands) {
     let catalog = RoadProfileCatalog::builtin();
     commands.spawn((
         RoadProfilePickerRoot,
-        Interaction::None,
         Node {
             position_type: PositionType::Absolute,
             top: Val::Px(12.0),
@@ -1534,8 +1537,8 @@ fn update_road_preview(
     mut materials: ResMut<Assets<StandardMaterial>>,
     preview: Single<(&mut Transform, &mut Visibility, &Children), With<RoadPreviewVisual>>,
     preview_layers: Query<(&RoadPreviewMeshLayer, &Mesh3d, &MeshMaterial3d<StandardMaterial>)>,
-    mut geometry_cache: Local<Option<(RoadPoint, RoadPoint, RoadProfileId)>>,
-    mut validity_cache: Local<Option<(RoadPoint, RoadPoint, RoadProfileId, Result<i64, String>)>>,
+    mut geometry_cache: Local<Option<RoadPreviewKey>>,
+    mut validity_cache: Local<RoadPreviewValidityCache>,
 ) {
     let (mut transform, mut visibility, children) = preview.into_inner();
     let Some((start, end)) = session.preview().filter(|_| {
