@@ -208,7 +208,6 @@ struct RoadProfileSummaryText;
 #[derive(Component)]
 struct RoadPlacementGuideText;
 
-type RoadProfileUiHoverFilter = Or<(With<RoadProfileOption>, With<RoadProfileClassOption>)>;
 
 const COMMAND_QUEUE_FULL_FEEDBACK_SECONDS: f32 = 3.0;
 
@@ -906,7 +905,6 @@ fn cancel_demolition(
 }
 
 #[allow(clippy::too_many_arguments)]
-#[allow(clippy::type_complexity)]
 fn send_mouse_build_requests(
     window: Single<&Window, With<PrimaryWindow>>,
     camera: Single<&Camera, With<CityCamera>>,
@@ -919,7 +917,7 @@ fn send_mouse_build_requests(
     mut queue: ResMut<CommandQueue>,
     mut feedback: ResMut<QueueFullFeedback>,
     gate: Res<WorldInputGate>,
-    hovered_ui: Query<&Hovered, RoadProfileUiHoverFilter>,
+    hovered_ui: Query<&Hovered, With<Node>>,
 ) {
     if gate.suppress_world_actions || hovered_ui.iter().any(|hovered| hovered.get()) {
         return;
@@ -946,7 +944,6 @@ fn send_mouse_build_requests(
 }
 
 #[allow(clippy::too_many_arguments)]
-#[allow(clippy::type_complexity)]
 fn send_touch_non_road_build_requests(
     camera: Single<&Camera, With<CityCamera>>,
     rig: Res<CameraRigState>,
@@ -958,7 +955,7 @@ fn send_touch_non_road_build_requests(
     mut queue: ResMut<CommandQueue>,
     mut feedback: ResMut<QueueFullFeedback>,
     gate: Res<WorldInputGate>,
-    hovered_ui: Query<&Hovered, Or<(With<RoadProfileOption>, With<RoadProfileClassOption>)>>,
+    hovered_ui: Query<&Hovered, With<Node>>,
 ) {
     if gate.suppress_world_actions
         || remove_state.active
@@ -1044,6 +1041,8 @@ fn handle_road_profile_picker_interaction(
 fn update_road_profile_picker_ui(
     class_filter: Res<RoadProfileClassFilter>,
     selected: Res<SelectedRoadProfile>,
+    selected_tool: Res<SelectedTool>,
+    mut roots: Query<&mut Node, With<RoadProfilePickerRoot>>,
     mut initialized: Local<bool>,
     mut profiles: Query<
         (&RoadProfileOption, &mut Node, &mut BackgroundColor),
@@ -1051,10 +1050,21 @@ fn update_road_profile_picker_ui(
     >,
     mut classes: Query<(&RoadProfileClassOption, &mut BackgroundColor), Without<RoadProfileOption>>,
 ) {
-    if *initialized && !class_filter.is_changed() && !selected.is_changed() {
+    if *initialized
+        && !class_filter.is_changed()
+        && !selected.is_changed()
+        && !selected_tool.is_changed()
+    {
         return;
     }
     *initialized = true;
+    for mut root in &mut roots {
+        root.display = if selected_tool.0 == BuildTool::Road {
+            Display::Flex
+        } else {
+            Display::None
+        };
+    }
     for (option, mut node, mut background) in &mut profiles {
         let class = RoadProfileCatalog::builtin()
             .get(option.0)
@@ -1460,7 +1470,8 @@ fn nearest_existing_snap(
 }
 
 fn snap_road_angle(start: RoadPoint, end: RoadPoint) -> Option<RoadPoint> {
-    const SCALE: f64 = 1_000_000.0;
+    const SCALE: i128 = 1_000_000;
+    const SCALE_SQUARED: i128 = SCALE * SCALE;
     const DIRECTIONS: [(i64, i64); 24] = [
         (1_000_000, 0),
         (965_926, 258_819),
@@ -1487,23 +1498,41 @@ fn snap_road_angle(start: RoadPoint, end: RoadPoint) -> Option<RoadPoint> {
         (866_025, -500_000),
         (965_926, -258_819),
     ];
-    let dx = end.x().checked_sub(start.x())?;
-    let dy = end.y().checked_sub(start.y())?;
+    let dx = i128::from(end.x().checked_sub(start.x())?);
+    let dy = i128::from(end.y().checked_sub(start.y())?);
     if dx == 0 && dy == 0 {
         return None;
     }
-    let dx_f = dx as f64;
-    let dy_f = dy as f64;
-    let (ux, uy) = DIRECTIONS.iter().copied().max_by(|a, b| {
-        (dx_f * a.0 as f64 + dy_f * a.1 as f64).total_cmp(&(dx_f * b.0 as f64 + dy_f * b.1 as f64))
-    })?;
-    let projection = ((dx_f * ux as f64 + dy_f * uy as f64) / SCALE).max(0.0);
-    let x = (start.x() as f64 + projection * ux as f64 / SCALE).round();
-    let y = (start.y() as f64 + projection * uy as f64 / SCALE).round();
-    if !x.is_finite() || !y.is_finite() {
+
+    let (ux, uy) = DIRECTIONS
+        .iter()
+        .copied()
+        .enumerate()
+        .max_by(|(left_index, left), (right_index, right)| {
+            let left_dot = dx * i128::from(left.0) + dy * i128::from(left.1);
+            let right_dot = dx * i128::from(right.0) + dy * i128::from(right.1);
+            left_dot
+                .cmp(&right_dot)
+                .then_with(|| right_index.cmp(left_index))
+        })?
+        .1;
+    let projection_dot = dx * i128::from(ux) + dy * i128::from(uy);
+    if projection_dot <= 0 {
         return None;
     }
-    RoadPoint::new(x as i64, y as i64).ok()
+
+    let round_ratio = |numerator: i128| {
+        if numerator >= 0 {
+            numerator.checked_add(SCALE_SQUARED / 2)? / SCALE_SQUARED
+        } else {
+            numerator.checked_sub(SCALE_SQUARED / 2)? / SCALE_SQUARED
+        }
+    };
+    let offset_x = round_ratio(projection_dot.checked_mul(i128::from(ux))?)?;
+    let offset_y = round_ratio(projection_dot.checked_mul(i128::from(uy))?)?;
+    let x = i64::try_from(i128::from(start.x()).checked_add(offset_x)?).ok()?;
+    let y = i64::try_from(i128::from(start.y()).checked_add(offset_y)?).ok()?;
+    RoadPoint::new(x, y).ok()
 }
 
 fn road_placement_preview_cost(
@@ -1541,7 +1570,6 @@ fn road_placement_preview_cost(
 }
 
 #[allow(clippy::too_many_arguments)]
-#[allow(clippy::type_complexity)]
 fn handle_road_pointer_input(
     window: Single<&Window, With<PrimaryWindow>>,
     camera: Single<&Camera, With<CityCamera>>,
@@ -1557,7 +1585,7 @@ fn handle_road_pointer_input(
     mut cache: ResMut<ChunkRenderCache>,
     mut placement_commands: RoadPlacementCommands<'_>,
     mut gate: ResMut<WorldInputGate>,
-    hovered_ui: Query<&Hovered, Or<(With<RoadProfileOption>, With<RoadProfileClassOption>)>>,
+    hovered_ui: Query<&Hovered, With<Node>>,
 ) {
     session.clear_terminal();
     if gate.suppress_world_actions
@@ -1635,10 +1663,14 @@ fn handle_road_pointer_input(
         }
     };
     let Some(pointer) = pointer else {
-        if let RoadPointerSource::Touch(id) = source
-            && touches.just_canceled(id)
-        {
-            release_road_session(&mut session, &mut cache, RoadPlacementState::Cancelled);
+        match source {
+            RoadPointerSource::Mouse if released => {
+                release_road_session(&mut session, &mut cache, RoadPlacementState::Cancelled);
+            }
+            RoadPointerSource::Touch(id) if touches.just_canceled(id) => {
+                release_road_session(&mut session, &mut cache, RoadPlacementState::Cancelled);
+            }
+            _ => {}
         }
         return;
     };
