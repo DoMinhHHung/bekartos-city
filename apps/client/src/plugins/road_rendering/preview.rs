@@ -1,8 +1,11 @@
 use bevy::prelude::Vec3;
 use game_shared::{
     MapResource, ROAD_GEOMETRY_QUANTA_PER_TILE, RoadPoint, RoadPolyline, RoadProfileCatalog,
-    RoadProfileId, TileCoord, profile_ids,
+    RoadProfileId,
 };
+
+#[cfg(test)]
+use game_shared::{profile_ids, TileCoord};
 
 use super::builder::{
     BuildOptions, CpuRoadMeshLayers, MapCoordContext, RoadMeshError, build_road_mesh_layers,
@@ -14,6 +17,7 @@ pub struct RoadPreviewGeometry {
     pub origin: Vec3,
 }
 
+#[cfg(test)]
 pub fn build_local_road_preview(
     map: &MapResource,
     start: TileCoord,
@@ -28,6 +32,7 @@ pub fn build_local_road_preview(
     build_road_preview_polyline(map, &polyline, profile_ids::SMALL_TWO_LANE_TWO_WAY, start)
 }
 
+#[cfg(test)]
 pub fn build_road_preview_polyline(
     map: &MapResource,
     polyline: &RoadPolyline,
@@ -66,7 +71,6 @@ pub fn build_road_preview_polyline(
     })
 }
 
-
 /// Builds a profile preview anchored to the first fixed-point centerline point.
 ///
 /// Unlike the tile-anchored helper, this supports quantized junction positions
@@ -87,7 +91,10 @@ pub fn build_road_preview_polyline_at_start(
     }
 
     let (offset_x, offset_y) = map.bounds.map_or((0.0, 0.0), |bounds| {
-        (bounds.width_tiles as f64 * 0.5, bounds.height_tiles as f64 * 0.5)
+        (
+            bounds.width_tiles as f64 * 0.5,
+            bounds.height_tiles as f64 * 0.5,
+        )
     });
     let quanta = ROAD_GEOMETRY_QUANTA_PER_TILE as f64;
     let world_x = (point.x() as f64 / quanta + 0.5 - offset_x) * tile_size;
@@ -288,12 +295,9 @@ mod tests {
         let end = RoadPoint::new(8 * 256 + 64, 8 * 256 + 128).unwrap();
         let line = RoadPolyline::new(vec![start, end]).unwrap();
 
-        let preview = build_road_preview_polyline_at_start(
-            &map,
-            &line,
-            profile_ids::SMALL_TWO_LANE_TWO_WAY,
-        )
-        .unwrap();
+        let preview =
+            build_road_preview_polyline_at_start(&map, &line, profile_ids::SMALL_TWO_LANE_TWO_WAY)
+                .unwrap();
 
         let expected_x = (4.25 + 0.5 - 32.0) * map.tile_size_meters;
         let expected_y = (8.5 + 0.5 - 16.0) * map.tile_size_meters;
@@ -301,5 +305,4 @@ mod tests {
         assert!((preview.origin.z + expected_y).abs() < 1e-4);
         assert!(!preview.layers.surface.indices.is_empty());
     }
-
 }
