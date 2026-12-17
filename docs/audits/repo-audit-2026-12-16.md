@@ -34,7 +34,7 @@ Snapping candidates are sourced from legacy graph segment endpoints/edge nodes a
 
 ## Recommended implementation order
 
-Finish D1 current-head CI/review and native visual validation. Continue with D2 Curved/Freeform, D3 Grid/Parallel, and D4 Replace/Upgrade. After roads are usable, prioritize the end-to-end single-player loop (zoning demand → construction/growth → population/jobs → economy/services). Traffic should follow stable roads and city growth. Define versioned persistence DTOs before multiplayer so the authoritative city has a durable state contract.
+Finish D1 independent review and native visual validation; current head `6d9fa5408e1c6e4c63bc8dd44acdf77d1185189e` passed all eight CI jobs in run #50020291250. Continue with D2 Curved/Freeform, D3 Grid/Parallel, and D4 Replace/Upgrade. After roads are usable, prioritize the end-to-end single-player loop (zoning demand → construction/growth → population/jobs → economy/services). Traffic should follow stable roads and city growth. Define versioned persistence DTOs before multiplayer so the authoritative city has a durable state contract.
 
 ## Scope discipline
 
