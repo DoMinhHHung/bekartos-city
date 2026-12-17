@@ -11,7 +11,8 @@ use bevy::{
 use game_shared::{
     BuildKind, BuildRequested, BuildingId, BuildingKind, CityBudget, CreateBuildingRequested,
     DemolishBuildingRequested, DemolitionApproval, LotId, MapResource,
-    ROAD_GEOMETRY_QUANTA_PER_TILE, RemovalPolicy, RoadClass, RoadCurve, RoadCurveSegmentRequested,
+    ROAD_GEOMETRY_QUANTA_PER_TILE, RemovalPolicy, RoadClass, RoadCurve, RoadCurveSegmentRemovalRequested,
+    RoadCurveSegmentRequested,
     RoadGeometryNetwork, RoadGraph, RoadPoint, RoadPolyline, RoadProfileCatalog, RoadProfileId,
     RoadSurface, TileCoord, TileData, ZoneDensity, ZoneKind, build_request_changes_zone,
     profile_ids,
