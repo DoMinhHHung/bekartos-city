@@ -5,7 +5,6 @@ use bevy::{
     input::touch::Touches,
     picking::hover::Hovered,
     prelude::*,
-    ui::Pressed,
     ui_widgets::{Activate, Button, ScrollArea},
     window::PrimaryWindow,
 };
@@ -247,18 +246,16 @@ type RoadProfileClassOptionQuery<'w, 's> = Query<
     ),
     RoadProfileClassOptionFilter,
 >;
-type PressedRoadProfileQuery<'w, 's> =
-    Query<'w, 's, (&'static RoadProfileOption, Has<Pressed>), Added<Pressed>>;
-type PressedRoadClassQuery<'w, 's> =
-    Query<'w, 's, (&'static RoadProfileClassOption, Has<Pressed>), Added<Pressed>>;
+type RoadProfileButtonQuery<'w, 's> = Query<'w, 's, &'static RoadProfileOption>;
+type RoadClassButtonQuery<'w, 's> = Query<'w, 's, &'static RoadProfileClassOption>;
 
 #[derive(SystemParam)]
 struct RoadProfileInteractionParams<'w, 's> {
     selected_tool: Res<'w, SelectedTool>,
     remove_state: Res<'w, RemovePresentationState>,
     dialog: Res<'w, PendingDemolitionDialog>,
-    profiles: PressedRoadProfileQuery<'w, 's>,
-    classes: PressedRoadClassQuery<'w, 's>,
+    profiles: RoadProfileButtonQuery<'w, 's>,
+    classes: RoadClassButtonQuery<'w, 's>,
     selected: ResMut<'w, SelectedRoadProfile>,
     class_filter: ResMut<'w, RoadProfileClassFilter>,
     session: ResMut<'w, RoadPlacementSession>,
@@ -470,6 +467,7 @@ impl Plugin for InputPlugin {
         .init_resource::<CameraZoomFrameSuppression>()
         .init_resource::<ModalChunkProtection>()
         .init_resource::<QueueFullFeedback>()
+        .add_observer(handle_road_profile_picker_activate)
         .add_systems(
             Startup,
             (
@@ -1109,7 +1107,10 @@ fn handle_road_profile_keyboard(
     gate.suppress_world_actions = true;
 }
 
-fn handle_road_profile_picker_interaction(mut picker: RoadProfileInteractionParams) {
+fn handle_road_profile_picker_activate(
+    activate: On<Activate>,
+    mut picker: RoadProfileInteractionParams<'_, '_>,
+) {
     if picker.selected_tool.0 != BuildTool::Road
         || picker.remove_state.active
         || picker.dialog.pending.is_some()
@@ -1117,13 +1118,11 @@ fn handle_road_profile_picker_interaction(mut picker: RoadProfileInteractionPara
         return;
     }
 
-    let catalog = RoadProfileCatalog::builtin();
-    for (option, pressed) in &mut picker.profiles {
-        if !pressed {
-            continue;
-        }
-        picker.gate.suppress_world_actions = true;
-        if catalog.get(option.0).is_some() && picker.selected.0 != option.0 {
+    if let Ok(option) = picker.profiles.get(activate.entity) {
+        if RoadProfileCatalog::builtin().get(option.0).is_some()
+            && picker.selected.0 != option.0
+        {
+            picker.gate.suppress_world_actions = true;
             picker.selected.0 = option.0;
             release_road_session(
                 &mut picker.session,
@@ -1131,25 +1130,25 @@ fn handle_road_profile_picker_interaction(mut picker: RoadProfileInteractionPara
                 RoadPlacementState::Cancelled,
             );
         }
+        return;
     }
-    for (option, pressed) in &mut picker.classes {
-        if !pressed {
-            continue;
-        }
+
+    if let Ok(option) = picker.classes.get(activate.entity)
+        && picker.class_filter.0 != option.0
+    {
         picker.gate.suppress_world_actions = true;
-        if picker.class_filter.0 != option.0 {
-            picker.class_filter.0 = option.0;
-            if let Some(profile_id) = first_profile_id_in_class(option.0) {
-                picker.selected.0 = profile_id;
-            }
-            release_road_session(
-                &mut picker.session,
-                &mut picker.cache,
-                RoadPlacementState::Cancelled,
-            );
+        picker.class_filter.0 = option.0;
+        if let Some(profile_id) = first_profile_id_in_class(option.0) {
+            picker.selected.0 = profile_id;
         }
+        release_road_session(
+            &mut picker.session,
+            &mut picker.cache,
+            RoadPlacementState::Cancelled,
+        );
     }
 }
+
 
 fn update_road_profile_picker_ui(
     mut picker: RoadProfilePickerUiParams,
