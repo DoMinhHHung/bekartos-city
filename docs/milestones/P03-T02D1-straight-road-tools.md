@@ -1,6 +1,6 @@
 # P03-T02D1 — Profile Picker and Straight Road Tool
 
-Status: implementation is present on `feat/p03-t02d1-straight-road-tools`. Current head `6d9fa5408e1c6e4c63bc8dd44acdf77d1185189e` passed all 8 CI jobs in run #50020291250. Independent review and native desktop/touch validation remain before merge.
+Status: D1 implementation is on PR #12. D1.1 stabilization is being applied on `feat/p03-t02d1-straight-road-tools`; current-head CI and native desktop/touch acceptance must be re-run before merge.
 
 ## Scope
 
@@ -51,7 +51,7 @@ Required checks are the actual repository CI matrix: format/Clippy, full workspa
 - Touch: one finger captures, moves, and releases to confirm.
 - PageUp/PageDown: cycle road profiles.
 - Profile panel scrolls with wheel/trackpad through Bevy `ScrollArea`; touch users can drag the panel vertically. The panel is hidden outside Road mode and while Remove/modal UI takes precedence.
-- `UiWidgetsPlugins` is registered by the client app to provide the built-in Button/Activate and ScrollArea observers.
+- `DefaultPlugins` registers `UiWidgetsPlugins` when `bevy_ui_widgets` is enabled; the client must not register the group a second time.
 - The current camera picking precision remains tile-based; off-grid junctions can be snapped only when present as existing topology candidates.
 - Chunk pins cover the captured start and current endpoint chunks; this does not promise pins for every intermediate chunk of an unusually long segment.
 - D2 owns Curved/Freeform; D3 owns Grid/Parallel; D4 owns Replace/Upgrade. D1 does not complete P03-T02D as a whole.
