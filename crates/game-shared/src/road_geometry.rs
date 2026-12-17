@@ -259,8 +259,8 @@ impl RoadCurve {
         if !options.is_valid() {
             return Err(RoadGeometryError::InvalidFlattenOptions);
         }
-        if let RoadCurveKind::Line { start, end } = self.kind {
-            return RoadPolyline::with_source_parameters(vec![start, end], vec![0, u32::MAX]);
+        if let RoadCurveKind::Line { start, end } = &self.kind {
+            return RoadPolyline::with_source_parameters(vec![*start, *end], vec![0, u32::MAX]);
         }
         let root = WorkingCurve::from(self);
         if root.is_degenerate() {
