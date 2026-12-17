@@ -132,8 +132,18 @@ jobs:
           targets: wasm32-unknown-unknown
       - name: Cache Cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Resolve client dependency graph and update lockfile
+        run: cargo generate-lockfile
       - name: Build client for WebAssembly
         run: cargo build --locked -p bekartos-client --target wasm32-unknown-unknown --release
+      - name: Export refreshed lockfile
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: d1-cargo-lockfile
+          path: Cargo.lock
+          if-no-files-found: error
+          retention-days: 1
 
   audit:
     name: Dependency security audit
