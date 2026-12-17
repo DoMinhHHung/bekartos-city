@@ -20,7 +20,7 @@ use game_shared::{
 };
 
 pub const MAX_COMMANDS_PER_TICK: usize = 64;
-pub const MAX_COMMAND_WORK_UNITS_PER_TICK: usize = 4_096;
+pub const MAX_COMMAND_WORK_UNITS_PER_TICK: usize = game_shared::MAX_CURVED_ROAD_COMMAND_WORK_UNITS;
 pub const MAX_PENDING_COMMANDS: usize = 4_096;
 
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
