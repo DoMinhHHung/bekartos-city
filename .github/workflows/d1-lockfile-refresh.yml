@@ -1,0 +1,29 @@
+name: Temporary D1 Cargo Lockfile Refresh
+
+on:
+  push:
+    branches:
+      - feat/p03-t02d1-straight-road-tools
+
+permissions:
+  contents: read
+
+jobs:
+  refresh-lockfile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: 1.100.1
+          targets: wasm32-unknown-unknown
+      - name: Resolve and build the client target without the stale lockfile
+        run: cargo build -p bekartos-client --target wasm32-unknown-unknown --release
+      - name: Export the resolved lockfile
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: d1-cargo-lockfile
+          path: Cargo.lock
+          if-no-files-found: error
+          retention-days: 1
