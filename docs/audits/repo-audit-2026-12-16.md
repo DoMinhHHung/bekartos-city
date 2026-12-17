@@ -1,6 +1,6 @@
 # Repository Audit — 2026-12-16
 
-Audit baseline: \`main\` at \`2e7ed622dceaa33093f985b1aa982acc2e1d4716\`, the PR #11 merge commit. This audit reviews the workspace layout, CI workflow, client input/road rendering, shared road profiles/geometry/topology/network/graph, simulation command path, and roadmap. D1 implementation changes are on the feature branch; main itself is not altered by this audit.
+Audit baseline: `main` at `2e7ed622dceaa33093f985b1aa982acc2e1d4716`, the PR #11 merge commit. This audit reviews the workspace layout, CI workflow, client input/road rendering, shared road profiles/geometry/topology/network/graph, simulation command path, and roadmap. D1 implementation changes are on the feature branch; main itself is not altered by this audit.
 
 ## Overall assessment
 
@@ -8,7 +8,7 @@ Bekartos-City has a strong deterministic simulation and road-network foundation.
 
 ## Verified strengths on main
 
-- Workspace separation exists for \`game-shared\`, \`simulation\`, \`client\`, and \`server\`.
+- Workspace separation exists for `game-shared`, `simulation`, `client`, and `server`.
 - The authoritative simulation processes a bounded FIFO command queue: up to 64 commands and 4,096 work units per fixed tick, with a 4,096-command pending cap.
 - The built-in road profile catalog has 29 validated entries, including one-way/asymmetric lane metadata, surfaces, access rules, frontage policy, facilities, cross-section width, and construction cost.
 - Road geometry is quantized fixed-point data. The geometry network uses stable segment IDs, staged topology/footprint plans, read-set/revision guards, a 64-segment cap, and a 4,096-work-unit curved-road command cap.
@@ -28,9 +28,9 @@ Bekartos-City has a strong deterministic simulation and road-network foundation.
 
 ## D1-specific engineering assessment
 
-The correct single command path is \`RoadCurveSegmentRequested\`. Simulation reserves an ID on staged graph state, runs the shared geometry/topology/footprint/work-budget preflight, checks available funds, and commits only on acceptance. The client preview reproduces that preflight on graph/network copies without committing or changing live resources.
+The correct single command path is `RoadCurveSegmentRequested`. Simulation reserves an ID on staged graph state, runs the shared geometry/topology/footprint/work-budget preflight, checks available funds, and commits only on acceptance. The client preview reproduces that preflight on graph/network copies without committing or changing live resources.
 
-Snapping candidates are sourced from legacy graph segment endpoints/edge nodes and geometry-network endpoints/exposed junctions. Snap targets are fixed-point coordinates; finite-map filtering and deterministic distance/coordinate ordering are used. A single pointer source owns a placement session to prevent mouse/touch duplicate confirmation.
+Snapping candidates are sourced from legacy graph segment endpoints/edge nodes and geometry-network endpoints/exposed junctions. Snap targets are fixed-point coordinates; finite-map filtering and deterministic distance/coordinate ordering are used. A single pointer source owns a placement session to prevent mouse/touch duplicate confirmation. The profile picker uses Bevy `Activate` only after a completed button click/keyboard activation, not on pointer-down, so touch drag-scroll cannot select a road accidentally. `UiWidgetsPlugins` is registered by the client app; mouse wheel/trackpad scrolling uses `ScrollArea`, and touch drag scrolling uses Bevy pointer drag events.
 
 ## Recommended implementation order
 
@@ -38,4 +38,4 @@ Finish D1 current-head CI/review and native visual validation. Continue with D2 
 
 ## Scope discipline
 
-Do not fold economy, traffic, save/load, multiplayer, elevation, or unrelated renderer rewrites into D1. Keep those behind their own milestones and acceptance tests. This audit is descriptive; implementation changes in this branch are restricted to the D1 client flow, fixed-point preview adapter, milestone/roadmap updates, and this audit record.
+Do not fold economy, traffic, save/load, multiplayer, elevation, or unrelated renderer rewrites into D1. Keep those behind their own milestones and acceptance tests. This audit is descriptive; implementation changes in this branch are restricted to the D1 client flow, fixed-point preview adapter, Bevy UI widget registration, milestone/roadmap updates, and this audit record. The review state below is for the feature branch as of 2026-12-17; the baseline description remains `main` at the PR #11 merge SHA.
