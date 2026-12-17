@@ -11,11 +11,10 @@ use bevy::{
 use game_shared::{
     BuildKind, BuildRequested, BuildingId, BuildingKind, CityBudget, CreateBuildingRequested,
     DemolishBuildingRequested, DemolitionApproval, LotId, MapResource,
-    ROAD_GEOMETRY_QUANTA_PER_TILE, RemovalPolicy, RoadClass, RoadCurve, RoadCurveSegmentRemovalRequested,
-    RoadCurveSegmentRequested,
-    RoadGeometryNetwork, RoadGraph, RoadPoint, RoadPolyline, RoadProfileCatalog, RoadProfileId,
-    RoadSurface, TileCoord, TileData, ZoneDensity, ZoneKind, build_request_changes_zone,
-    profile_ids,
+    ROAD_GEOMETRY_QUANTA_PER_TILE, RemovalPolicy, RoadClass, RoadCurve,
+    RoadCurveSegmentRemovalRequested, RoadCurveSegmentRequested, RoadGeometryNetwork, RoadGraph,
+    RoadPoint, RoadPolyline, RoadProfileCatalog, RoadProfileId, RoadSurface, TileCoord, TileData,
+    ZoneDensity, ZoneKind, build_request_changes_zone, profile_ids,
 };
 use simulation::CommandQueue;
 
@@ -695,10 +694,9 @@ fn handle_keyboard_tool_and_remove(
 }
 
 fn pointer_is_over_ui(hover_map: &HoverMap, ui_nodes: &Query<(), With<Node>>) -> bool {
-    hover_map.values().any(|hits| {
-        hits.keys()
-            .any(|entity| ui_nodes.get(*entity).is_ok())
-    })
+    hover_map
+        .values()
+        .any(|hits| hits.keys().any(|entity| ui_nodes.get(*entity).is_ok()))
 }
 
 fn resolve_remove_target(
@@ -719,7 +717,10 @@ fn resolve_remove_target(
         .find(|(position, _)| **position == tile)
         && let Some(segment_id) = owners.iter().next().copied()
     {
-        return Some(RemoveTarget::RoadGeometry { segment_id, position: tile });
+        return Some(RemoveTarget::RoadGeometry {
+            segment_id,
+            position: tile,
+        });
     }
     if roads.has_road_tile(tile) {
         return Some(RemoveTarget::Road(tile));
@@ -730,6 +731,7 @@ fn resolve_remove_target(
     None
 }
 
+#[allow(clippy::too_many_arguments)]
 fn update_remove_hover_target(
     window: Single<&Window, With<PrimaryWindow>>,
     camera: Single<(&Camera, &Transform), With<CityCamera>>,
@@ -822,9 +824,8 @@ fn handle_remove_mode_click(
 
     match target {
         RemoveTarget::RoadGeometry { segment_id, .. } => {
-            let accepted = queue.enqueue_road_curve_removal(RoadCurveSegmentRemovalRequested {
-                segment_id,
-            });
+            let accepted =
+                queue.enqueue_road_curve_removal(RoadCurveSegmentRemovalRequested { segment_id });
             feedback.record_enqueue_result(accepted);
         }
         RemoveTarget::Road(position) | RemoveTarget::Zone(position) => {
@@ -1622,14 +1623,16 @@ fn project_point_to_segment(
         };
         Some(adjusted / length_squared)
     };
-    let x = i128::from(start.x())
-        .checked_add(round_ratio(dx.checked_mul(projection)?)?)?;
-    let y = i128::from(start.y())
-        .checked_add(round_ratio(dy.checked_mul(projection)?)?)?;
+    let x = i128::from(start.x()).checked_add(round_ratio(dx.checked_mul(projection)?)?)?;
+    let y = i128::from(start.y()).checked_add(round_ratio(dy.checked_mul(projection)?)?)?;
     RoadPoint::new(i64::try_from(x).ok()?, i64::try_from(y).ok()?).ok()
 }
 
-fn extend_snap_candidates(point: RoadPoint, points: &[RoadPoint], candidates: &mut BTreeSet<RoadPoint>) {
+fn extend_snap_candidates(
+    point: RoadPoint,
+    points: &[RoadPoint],
+    candidates: &mut BTreeSet<RoadPoint>,
+) {
     candidates.extend(points.iter().copied());
     for pair in points.windows(2) {
         if let Some(projected) = project_point_to_segment(point, pair[0], pair[1]) {
@@ -2189,7 +2192,9 @@ fn update_placement_preview(
         }
         BuildTool::PlaceBuilding => {
             let lot = LotId::from_tile(position);
-            let valid = lot.developable_zone_with_geometry(&map, &roads, &geometry).is_ok()
+            let valid = lot
+                .developable_zone_with_geometry(&map, &roads, &geometry)
+                .is_ok()
                 && buildings.id_at_lot(lot).is_none();
             (valid, Color::srgba(0.24, 0.86, 0.52, 0.42))
         }
