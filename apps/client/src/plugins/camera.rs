@@ -2,8 +2,8 @@ use std::f32::consts::FRAC_PI_4;
 
 use bevy::{
     camera::ScalingMode,
-    picking::hover::HoverMap,
     input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollPixelsPerLine},
+    picking::hover::HoverMap,
     prelude::*,
     window::PrimaryWindow,
 };
@@ -209,6 +209,7 @@ fn move_and_orbit_camera(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn zoom_camera(
     mouse_scroll: Res<AccumulatedMouseScroll>,
     scroll_conversion: Res<MouseScrollPixelsPerLine>,
@@ -249,10 +250,9 @@ fn zoom_camera(
 }
 
 fn pointer_is_over_ui(hover_map: &HoverMap, ui_nodes: &Query<(), With<Node>>) -> bool {
-    hover_map.values().any(|hits| {
-        hits.keys()
-            .any(|entity| ui_nodes.get(*entity).is_ok())
-    })
+    hover_map
+        .values()
+        .any(|hits| hits.keys().any(|entity| ui_nodes.get(*entity).is_ok()))
 }
 
 fn sync_camera_transform(
