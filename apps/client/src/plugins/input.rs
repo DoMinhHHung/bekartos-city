@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use bevy::{
     ecs::system::SystemParam,
     input::touch::Touches,
-    picking::hover::Hovered,
+    picking::{Pickable, hover::Hovered},
     prelude::*,
     ui_widgets::{Activate, Button, ScrollArea},
     window::PrimaryWindow,
@@ -567,6 +567,7 @@ fn spawn_queue_full_feedback(mut commands: Commands) {
     commands
         .spawn((
             QueueFullFeedbackRoot,
+            Pickable::IGNORE,
             Node {
                 position_type: PositionType::Absolute,
                 top: Val::Px(24.0),
@@ -582,37 +583,10 @@ fn spawn_queue_full_feedback(mut commands: Commands) {
             BackgroundColor(Color::srgba(0.58, 0.08, 0.06, 0.96)),
             BorderColor::all(Color::srgb(0.92, 0.32, 0.25)),
         ))
-        .observe(
-            |drag: On<PointerDrag>,
-             ui_scale: Res<UiScale>,
-             mut scroll_areas: Query<
-                (&mut ScrollPosition, &RoadProfileScrollStart),
-                With<RoadProfilePickerRoot>,
-            >| {
-                let Ok((mut scroll_position, start)) = scroll_areas.single_mut() else {
-                    return;
-                };
-                if !ui_scale.0.is_finite() || ui_scale.0 <= 0.0 {
-                    return;
-                }
-                scroll_position.y = (start.0.y - drag.distance.y / ui_scale.0).max(0.0);
-            },
-        )
-        .observe(
-            |_: On<PointerDragStart>,
-             mut scroll_areas: Query<
-                (&ComputedNode, &mut RoadProfileScrollStart),
-                With<RoadProfilePickerRoot>,
-            >| {
-                let Ok((computed, mut start)) = scroll_areas.single_mut() else {
-                    return;
-                };
-                start.0 = computed.scroll_position * computed.inverse_scale_factor;
-            },
-        )
         .with_children(|root| {
             root.spawn((
                 QueueFullFeedbackText,
+                Pickable::IGNORE,
                 Text::new(""),
                 TextFont {
                     font_size: FontSize::Px(15.0),
@@ -1318,6 +1292,34 @@ fn spawn_road_profile_picker(mut commands: Commands) {
             BackgroundColor(Color::srgba(0.035, 0.045, 0.065, 0.94)),
             BorderColor::all(Color::srgb(0.28, 0.34, 0.42)),
         ))
+        .observe(
+            |drag: On<PointerDrag>,
+             ui_scale: Res<UiScale>,
+             mut scroll_areas: Query<
+                (&mut ScrollPosition, &RoadProfileScrollStart),
+                With<RoadProfilePickerRoot>,
+            >| {
+                let Ok((mut scroll_position, start)) = scroll_areas.single_mut() else {
+                    return;
+                };
+                if !ui_scale.0.is_finite() || ui_scale.0 <= 0.0 {
+                    return;
+                }
+                scroll_position.y = (start.0.y - drag.distance.y / ui_scale.0).max(0.0);
+            },
+        )
+        .observe(
+            |_: On<PointerDragStart>,
+             mut scroll_areas: Query<
+                (&ComputedNode, &mut RoadProfileScrollStart),
+                With<RoadProfilePickerRoot>,
+            >| {
+                let Ok((computed, mut start)) = scroll_areas.single_mut() else {
+                    return;
+                };
+                start.0 = computed.scroll_position * computed.inverse_scale_factor;
+            },
+        )
         .with_children(|root| {
             root.spawn((
                 Text::new("ROAD PROFILES · 29 BUILT-IN"),
@@ -1442,6 +1444,7 @@ fn update_road_profile_summary(
 fn spawn_road_placement_guide(mut commands: Commands) {
     commands.spawn((
         RoadPlacementGuideText,
+        Pickable::IGNORE,
         Node {
             position_type: PositionType::Absolute,
             left: Val::Px(12.0),
