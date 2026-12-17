@@ -1093,7 +1093,7 @@ fn handle_road_profile_picker_activate(
 
     if let Ok(option) = picker.profiles.get(activate.entity) {
         if RoadProfileCatalog::builtin().get(option.0).is_some() && picker.selected.0 != option.0 {
-            picker.gate.suppress_world_actions = true;
+            picker.gate.suppress_next_world_action();
             picker.selected.0 = option.0;
             release_road_session(
                 &mut picker.session,
@@ -1107,7 +1107,7 @@ fn handle_road_profile_picker_activate(
     if let Ok(option) = picker.classes.get(activate.entity)
         && picker.class_filter.0 != option.0
     {
-        picker.gate.suppress_world_actions = true;
+        picker.gate.suppress_next_world_action();
         picker.class_filter.0 = option.0;
         if let Some(profile_id) = first_profile_id_in_class(option.0) {
             picker.selected.0 = profile_id;
