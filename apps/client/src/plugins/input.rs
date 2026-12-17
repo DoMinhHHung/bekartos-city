@@ -208,6 +208,9 @@ struct RoadProfileSummaryText;
 #[derive(Component)]
 struct RoadPlacementGuideText;
 
+#[derive(Component, Default)]
+struct RoadProfileScrollStart(Vec2);
+
 type RoadProfilePickerRootFilter = (
     With<RoadProfilePickerRoot>,
     Without<RoadProfileOption>,
@@ -575,6 +578,34 @@ fn spawn_queue_full_feedback(mut commands: Commands) {
             BackgroundColor(Color::srgba(0.58, 0.08, 0.06, 0.96)),
             BorderColor::all(Color::srgb(0.92, 0.32, 0.25)),
         ))
+        .observe(
+            |drag: On<PointerDrag>,
+             ui_scale: Res<UiScale>,
+             mut scroll_areas: Query<
+                (&mut ScrollPosition, &RoadProfileScrollStart),
+                With<RoadProfilePickerRoot>,
+             >| {
+                let Ok((mut scroll_position, start)) = scroll_areas.single_mut() else {
+                    return;
+                };
+                if !ui_scale.0.is_finite() || ui_scale.0 <= 0.0 {
+                    return;
+                }
+                scroll_position.y = (start.0.y - drag.distance.y / ui_scale.0).max(0.0);
+            },
+        )
+        .observe(
+            |_: On<PointerDragStart>,
+             mut scroll_areas: Query<
+                (&ComputedNode, &mut RoadProfileScrollStart),
+                With<RoadProfilePickerRoot>,
+             >| {
+                let Ok((computed, mut start)) = scroll_areas.single_mut() else {
+                    return;
+                };
+                start.0 = computed.scroll_position * computed.inverse_scale_factor;
+            },
+        )
         .with_children(|root| {
             root.spawn((
                 QueueFullFeedbackText,
@@ -1269,6 +1300,7 @@ fn spawn_road_profile_picker(mut commands: Commands) {
         .spawn((
             RoadProfilePickerRoot,
             ScrollArea,
+            RoadProfileScrollStart::default(),
             Node {
                 position_type: PositionType::Absolute,
                 top: Val::Px(12.0),
