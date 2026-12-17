@@ -10,12 +10,12 @@ use crate::{
     RoadTopologyPlan, RoadTopologySegment, TileCoord, TileSizeMillimeters, ZoneKind,
 };
 
-pub const MAX_ROAD_GEOMETRY_NETWORK_SEGMENTS: usize = 64;
-pub const MAX_CURVED_ROAD_COMMAND_WORK_UNITS: usize = 4_096;
+pub const MAX_ROAD_GEOMETRY_NETWORK_SEGMENTS: usize = 256;
+pub const MAX_CURVED_ROAD_COMMAND_WORK_UNITS: usize = 262_144;
 
-const MAX_CURVED_ROAD_TOPOLOGY_WORK_UNITS: usize = 2_048;
-const MAX_CURVED_ROAD_FOOTPRINT_CANDIDATES: usize = 1_024;
-const MAX_CURVED_ROAD_INDEX_TILES: usize = 1_024;
+const MAX_CURVED_ROAD_TOPOLOGY_WORK_UNITS: usize = 262_144;
+const MAX_CURVED_ROAD_FOOTPRINT_CANDIDATES: usize = 8_192;
+const MAX_CURVED_ROAD_INDEX_TILES: usize = 65_536;
 const CURVED_ROAD_MAX_SUBDIVISION_DEPTH: u8 = 7;
 const CURVED_ROAD_MAX_POLYLINE_POINTS: usize = (1 << CURVED_ROAD_MAX_SUBDIVISION_DEPTH) + 1;
 
@@ -645,9 +645,9 @@ mod tests {
     }
 
     #[test]
-    fn oversized_footprint_is_rejected_by_preflight_before_rasterization() {
+    fn straight_road_supports_a_sixty_four_tile_length_without_curve_subdivision() {
         let map = MapResource::from_config(&AppConfig {
-            map_width_tiles: 64,
+            map_width_tiles: 128,
             map_height_tiles: 64,
             infinite_world: false,
             ..AppConfig::default()
@@ -655,21 +655,53 @@ mod tests {
         let mut roads = RoadGraph::default();
         let id = roads.reserve_segment_id().unwrap();
         let curve = RoadCurve::line(
-            RoadPoint::from_tile(TileCoord { x: 20, y: 20 }),
-            RoadPoint::from_tile(TileCoord { x: 36, y: 20 }),
+            RoadPoint::from_tile(TileCoord { x: 8, y: 24 }),
+            RoadPoint::from_tile(TileCoord { x: 72, y: 24 }),
         )
         .unwrap();
-        let result = RoadGeometryNetwork::default().prepare_add(
-            &map,
-            &roads,
-            id,
-            curve,
-            profile_ids::SMALL_TWO_LANE_TWO_WAY,
-        );
-        assert_eq!(
-            result.unwrap_err(),
-            RoadGeometryNetworkError::WorkLimitExceeded
-        );
+        let centerline = curve.flatten(RoadFlattenOptions::default()).unwrap();
+        assert_eq!(centerline.points().len(), 2);
+
+        let mut network = RoadGeometryNetwork::default();
+        let plan = network
+            .prepare_add(
+                &map,
+                &roads,
+                id,
+                curve,
+                profile_ids::SMALL_TWO_LANE_TWO_WAY,
+            )
+            .expect("64-tile straight road should fit the bounded work budget");
+        assert!(plan.work_units() < MAX_CURVED_ROAD_COMMAND_WORK_UNITS);
+        network.commit_add(&map, &roads, plan).unwrap();
+        assert_eq!(network.segment_count(), 1);
+    }
+
+    #[test]
+    fn geometry_network_supports_more_than_one_hundred_straight_segments() {
+        let map = MapResource::new(128, 128, 16.0);
+        let mut roads = RoadGraph::default();
+        let mut network = RoadGeometryNetwork::default();
+
+        for index in 0..100_i32 {
+            let x = 1 + (index % 10) * 12;
+            let y = 1 + (index / 10) * 12;
+            let start = RoadPoint::from_tile(TileCoord { x, y });
+            let end = RoadPoint::from_tile(TileCoord { x: x + 8, y });
+            let curve = RoadCurve::line(start, end).unwrap();
+            let segment_id = roads.reserve_segment_id().unwrap();
+            let plan = network
+                .prepare_add(
+                    &map,
+                    &roads,
+                    segment_id,
+                    curve,
+                    profile_ids::SMALL_TWO_LANE_TWO_WAY,
+                )
+                .expect("100 separated straight segments should fit the bounded work budget");
+            network.commit_add(&map, &roads, plan).unwrap();
+        }
+        assert_eq!(network.segment_count(), 100);
     }
 
     #[test]
