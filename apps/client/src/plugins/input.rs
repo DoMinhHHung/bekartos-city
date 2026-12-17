@@ -1296,18 +1296,31 @@ fn spawn_road_profile_picker(mut commands: Commands) {
             |drag: On<PointerDrag>,
              ui_scale: Res<UiScale>,
              mut scroll_areas: Query<
-                (&mut ScrollPosition, &RoadProfileScrollStart),
+                (
+                    &Node,
+                    &ComputedNode,
+                    &mut ScrollPosition,
+                    &RoadProfileScrollStart,
+                ),
                 With<RoadProfilePickerRoot>,
             >| {
-                let Ok((mut scroll_position, start)) = scroll_areas.single_mut() else {
+                let Ok((node, computed, mut scroll_position, start)) =
+                    scroll_areas.single_mut()
+                else {
                     return;
                 };
-                if !ui_scale.0.is_finite() || ui_scale.0 <= 0.0 {
+                if node.overflow.y != OverflowAxis::Scroll
+                    || !ui_scale.0.is_finite()
+                    || ui_scale.0 <= 0.0
+                {
                     return;
                 }
-                scroll_position.y = (start.0.y - drag.distance.y / ui_scale.0).max(0.0);
-            },
-        )
+                let visible_size = computed.size() * computed.inverse_scale_factor;
+                let content_size = computed.content_size() * computed.inverse_scale_factor;
+                let max_scroll_y = (content_size.y - visible_size.y).max(0.0);
+                scroll_position.y =
+                    (start.0.y - drag.distance.y / ui_scale.0).clamp(0.0, max_scroll_y);
+            },        )
         .observe(
             |_: On<PointerDragStart>,
              mut scroll_areas: Query<
