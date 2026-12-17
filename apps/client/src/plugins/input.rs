@@ -209,6 +209,66 @@ struct RoadProfileSummaryText;
 struct RoadPlacementGuideText;
 
 
+type RoadProfilePickerRootFilter = (
+    With<RoadProfilePickerRoot>,
+    Without<RoadProfileOption>,
+    Without<RoadProfileClassOption>,
+);
+type RoadProfileOptionFilter = (
+    With<RoadProfileOption>,
+    Without<RoadProfileClassOption>,
+    Without<RoadProfilePickerRoot>,
+);
+type RoadProfileClassOptionFilter = (
+    With<RoadProfileClassOption>,
+    Without<RoadProfileOption>,
+    Without<RoadProfilePickerRoot>,
+);
+type RoadProfilePickerRootQuery<'w, 's> =
+    Query<'w, 's, &'static mut Node, RoadProfilePickerRootFilter>;
+type RoadProfileOptionQuery<'w, 's> = Query<
+    'w,
+    's,
+    (&'static RoadProfileOption, &'static mut Node, &'static mut BackgroundColor),
+    RoadProfileOptionFilter,
+>;
+type RoadProfileClassOptionQuery<'w, 's> = Query<
+    'w,
+    's,
+    (&'static RoadProfileClassOption, &'static mut BackgroundColor),
+    RoadProfileClassOptionFilter,
+>;
+type PressedRoadProfileQuery<'w, 's> =
+    Query<'w, 's, (&'static RoadProfileOption, Has<Pressed>), Added<Pressed>>;
+type PressedRoadClassQuery<'w, 's> =
+    Query<'w, 's, (&'static RoadProfileClassOption, Has<Pressed>), Added<Pressed>>;
+
+#[derive(SystemParam)]
+struct RoadProfileInteractionParams<'w, 's> {
+    selected_tool: Res<'w, SelectedTool>,
+    remove_state: Res<'w, RemovePresentationState>,
+    dialog: Res<'w, PendingDemolitionDialog>,
+    profiles: PressedRoadProfileQuery<'w, 's>,
+    classes: PressedRoadClassQuery<'w, 's>,
+    selected: ResMut<'w, SelectedRoadProfile>,
+    class_filter: ResMut<'w, RoadProfileClassFilter>,
+    session: ResMut<'w, RoadPlacementSession>,
+    cache: ResMut<'w, ChunkRenderCache>,
+    gate: ResMut<'w, WorldInputGate>,
+}
+
+#[derive(SystemParam)]
+struct RoadProfilePickerUiParams<'w, 's> {
+    class_filter: Res<'w, RoadProfileClassFilter>,
+    selected: Res<'w, SelectedRoadProfile>,
+    selected_tool: Res<'w, SelectedTool>,
+    remove_state: Res<'w, RemovePresentationState>,
+    dialog: Res<'w, PendingDemolitionDialog>,
+    roots: RoadProfilePickerRootQuery<'w, 's>,
+    profiles: RoadProfileOptionQuery<'w, 's>,
+    classes: RoadProfileClassOptionQuery<'w, 's>,
+}
+
 const COMMAND_QUEUE_FULL_FEEDBACK_SECONDS: f32 = 3.0;
 
 #[derive(Resource, Default)]
@@ -1012,128 +1072,95 @@ fn handle_road_profile_keyboard(
     gate.suppress_world_actions = true;
 }
 
-fn handle_road_profile_picker_interaction(
-    selected_tool: Res<SelectedTool>,
-    remove_state: Res<RemovePresentationState>,
-    dialog: Res<PendingDemolitionDialog>,
-    mut profiles: Query<(&RoadProfileOption, Has<Pressed>), Added<Pressed>>,
-    mut classes: Query<(&RoadProfileClassOption, Has<Pressed>), Added<Pressed>>,
-    mut selected: ResMut<SelectedRoadProfile>,
-    mut class_filter: ResMut<RoadProfileClassFilter>,
-    mut session: ResMut<RoadPlacementSession>,
-    mut cache: ResMut<ChunkRenderCache>,
-    mut gate: ResMut<WorldInputGate>,
-) {
-    if selected_tool.0 != BuildTool::Road || remove_state.active || dialog.pending.is_some() {
+fn handle_road_profile_picker_interaction(mut picker: RoadProfileInteractionParams) {
+    if picker.selected_tool.0 != BuildTool::Road
+        || picker.remove_state.active
+        || picker.dialog.pending.is_some()
+    {
         return;
     }
+
     let catalog = RoadProfileCatalog::builtin();
-    for (option, pressed) in &mut profiles {
+    for (option, pressed) in &mut picker.profiles {
         if !pressed {
             continue;
         }
-        gate.suppress_world_actions = true;
-        if catalog.get(option.0).is_some() && selected.0 != option.0 {
-            selected.0 = option.0;
-            release_road_session(&mut session, &mut cache, RoadPlacementState::Cancelled);
+        picker.gate.suppress_world_actions = true;
+        if catalog.get(option.0).is_some() && picker.selected.0 != option.0 {
+            picker.selected.0 = option.0;
+            release_road_session(
+                &mut picker.session,
+                &mut picker.cache,
+                RoadPlacementState::Cancelled,
+            );
         }
     }
-    for (option, pressed) in &mut classes {
+    for (option, pressed) in &mut picker.classes {
         if !pressed {
             continue;
         }
-        gate.suppress_world_actions = true;
-        if class_filter.0 != option.0 {
-            class_filter.0 = option.0;
+        picker.gate.suppress_world_actions = true;
+        if picker.class_filter.0 != option.0 {
+            picker.class_filter.0 = option.0;
             if let Some(profile_id) = first_profile_id_in_class(option.0) {
-                selected.0 = profile_id;
+                picker.selected.0 = profile_id;
             }
-            release_road_session(&mut session, &mut cache, RoadPlacementState::Cancelled);
+            release_road_session(
+                &mut picker.session,
+                &mut picker.cache,
+                RoadPlacementState::Cancelled,
+            );
         }
     }
 }
 
+
 fn update_road_profile_picker_ui(
-    class_filter: Res<RoadProfileClassFilter>,
-    selected: Res<SelectedRoadProfile>,
-    selected_tool: Res<SelectedTool>,
-    remove_state: Res<RemovePresentationState>,
-    dialog: Res<PendingDemolitionDialog>,
-    mut roots: Query<
-        &mut Node,
-        (
-            With<RoadProfilePickerRoot>,
-            Without<RoadProfileOption>,
-            Without<RoadProfileClassOption>,
-        ),
-    >,
+    mut picker: RoadProfilePickerUiParams,
     mut initialized: Local<bool>,
-    mut profiles: Query<
-        (&RoadProfileOption, &mut Node, &mut BackgroundColor),
-        (
-            With<RoadProfileOption>,
-            Without<RoadProfileClassOption>,
-            Without<RoadProfilePickerRoot>,
-        ),
-    >,
-    mut classes: Query<
-        (&RoadProfileClassOption, &mut BackgroundColor),
-        (
-            With<RoadProfileClassOption>,
-            Without<RoadProfileOption>,
-            Without<RoadProfilePickerRoot>,
-        ),
-    >,
 ) {
     if *initialized
-        && !class_filter.is_changed()
-        && !selected.is_changed()
-        && !selected_tool.is_changed()
-        && !remove_state.is_changed()
-        && !dialog.is_changed()
+        && !picker.class_filter.is_changed()
+        && !picker.selected.is_changed()
+        && !picker.selected_tool.is_changed()
+        && !picker.remove_state.is_changed()
+        && !picker.dialog.is_changed()
     {
         return;
     }
     *initialized = true;
-    for mut root in &mut roots {
-        root.display = if selected_tool.0 == BuildTool::Road
-            && !remove_state.active
-            && dialog.pending.is_none()
+    for mut root in &mut picker.roots {
+        root.display = if picker.selected_tool.0 == BuildTool::Road
+            && !picker.remove_state.active
+            && picker.dialog.pending.is_none()
         {
             Display::Flex
         } else {
             Display::None
         };
     }
-    for (option, mut node, mut background) in &mut profiles {
+    for (option, mut node, mut background) in &mut picker.profiles {
         let class = RoadProfileCatalog::builtin()
             .get(option.0)
             .map(|profile| profile.class);
-        node.display = if class == Some(class_filter.0) {
+        node.display = if class == Some(picker.class_filter.0) {
             Display::Flex
         } else {
             Display::None
         };
-        background.0 = if option.0 == selected.0 {
+        background.0 = if option.0 == picker.selected.0 {
             Color::srgb(0.12, 0.38, 0.28)
         } else {
             Color::srgb(0.16, 0.18, 0.22)
         };
     }
-    for (option, mut background) in &mut classes {
-        background.0 = if option.0 == class_filter.0 {
+    for (option, mut background) in &mut picker.classes {
+        background.0 = if option.0 == picker.class_filter.0 {
             Color::srgb(0.12, 0.32, 0.48)
         } else {
             Color::srgb(0.16, 0.18, 0.22)
         };
     }
-}
-
-fn first_profile_id_in_class(class: RoadClass) -> Option<RoadProfileId> {
-    RoadProfileCatalog::builtin()
-        .iter()
-        .find(|profile| profile.class == class)
-        .map(|profile| profile.id)
 }
 
 fn profile_option_label(profile: &game_shared::RoadProfile) -> String {
