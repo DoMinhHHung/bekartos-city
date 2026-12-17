@@ -1054,13 +1054,31 @@ fn update_road_profile_picker_ui(
     selected_tool: Res<SelectedTool>,
     remove_state: Res<RemovePresentationState>,
     dialog: Res<PendingDemolitionDialog>,
-    mut roots: Query<&mut Node, With<RoadProfilePickerRoot>>,
+    mut roots: Query<
+        &mut Node,
+        (
+            With<RoadProfilePickerRoot>,
+            Without<RoadProfileOption>,
+            Without<RoadProfileClassOption>,
+        ),
+    >,
     mut initialized: Local<bool>,
     mut profiles: Query<
         (&RoadProfileOption, &mut Node, &mut BackgroundColor),
-        Without<RoadProfileClassOption>,
+        (
+            With<RoadProfileOption>,
+            Without<RoadProfileClassOption>,
+            Without<RoadProfilePickerRoot>,
+        ),
     >,
-    mut classes: Query<(&RoadProfileClassOption, &mut BackgroundColor), Without<RoadProfileOption>>,
+    mut classes: Query<
+        (&RoadProfileClassOption, &mut BackgroundColor),
+        (
+            With<RoadProfileClassOption>,
+            Without<RoadProfileOption>,
+            Without<RoadProfilePickerRoot>,
+        ),
+    >,
 ) {
     if *initialized
         && !class_filter.is_changed()
