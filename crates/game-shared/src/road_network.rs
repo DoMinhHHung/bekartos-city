@@ -664,13 +664,7 @@ mod tests {
 
         let mut network = RoadGeometryNetwork::default();
         let plan = network
-            .prepare_add(
-                &map,
-                &roads,
-                id,
-                curve,
-                profile_ids::SMALL_TWO_LANE_TWO_WAY,
-            )
+            .prepare_add(&map, &roads, id, curve, profile_ids::SMALL_TWO_LANE_TWO_WAY)
             .expect("64-tile straight road should fit the bounded work budget");
         assert!(plan.work_units() < MAX_CURVED_ROAD_COMMAND_WORK_UNITS);
         network.commit_add(&map, &roads, plan).unwrap();
