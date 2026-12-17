@@ -11,8 +11,7 @@ use super::road_rendering::{
 use bevy::{prelude::*, window::PrimaryWindow};
 use game_shared::{
     BuildingId, ChunkCoord, MapResource, RoadGeometryNetwork, RoadGraph, RoadGraphChanged,
-    RoadSegmentId,
-    TileChanged, TileCoord, TileData, ZoneDensity, ZoneKind,
+    RoadSegmentId, TileChanged, TileCoord, TileData, ZoneDensity, ZoneKind,
 };
 use simulation::SimulationStartupSet;
 
@@ -35,7 +34,10 @@ pub const DEFAULT_RESIDENT_CHUNK_BUDGET: usize = 64;
 pub enum RemoveTarget {
     Building(BuildingId),
     Road(TileCoord),
-    RoadGeometry { segment_id: RoadSegmentId, position: TileCoord },
+    RoadGeometry {
+        segment_id: RoadSegmentId,
+        position: TileCoord,
+    },
     Zone(TileCoord),
 }
 
