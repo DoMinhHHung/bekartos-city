@@ -1,11 +1,10 @@
 use bevy::prelude::Vec3;
 use game_shared::{
-    MapResource, ROAD_GEOMETRY_QUANTA_PER_TILE, RoadPoint, RoadPolyline, RoadProfileCatalog,
-    RoadProfileId,
+    MapResource, ROAD_GEOMETRY_QUANTA_PER_TILE, RoadPolyline, RoadProfileCatalog, RoadProfileId,
 };
 
 #[cfg(test)]
-use game_shared::{profile_ids, TileCoord};
+use game_shared::{RoadPoint, TileCoord, profile_ids};
 
 use super::builder::{
     BuildOptions, CpuRoadMeshLayers, MapCoordContext, RoadMeshError, build_road_mesh_layers,
@@ -286,6 +285,29 @@ mod tests {
         )
         .unwrap();
         assert!(!preview.layers.surface.indices.is_empty());
+    }
+
+    #[test]
+    fn tile_aligned_road_preview_anchor_matches_map_tile_center() {
+        let map = MapResource::new(64, 32, 16.0);
+        let start = TileCoord { x: 12, y: 9 };
+        let end = TileCoord { x: 16, y: 9 };
+        let centerline = RoadPolyline::new(vec![
+            RoadPoint::from_tile(start),
+            RoadPoint::from_tile(end),
+        ])
+        .unwrap();
+
+        let preview = build_road_preview_polyline_at_start(
+            &map,
+            &centerline,
+            profile_ids::SMALL_TWO_LANE_TWO_WAY,
+        )
+        .unwrap();
+        let expected = map.tile_center(start).unwrap();
+
+        assert!((preview.origin.x - expected.x).abs() < 1e-4);
+        assert!((preview.origin.z + expected.y).abs() < 1e-4);
     }
 
     #[test]
