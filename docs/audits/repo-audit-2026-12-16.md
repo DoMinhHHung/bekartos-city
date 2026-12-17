@@ -1,6 +1,6 @@
 # Repository Audit — 2026-12-16
 
-Audit baseline: `main` at `2e7ed622dceaa33093f985b1aa982acc2e1d4716`, the PR #11 merge commit. This audit reviews the workspace layout, CI workflow, client input/road rendering, shared road profiles/geometry/topology/network/graph, simulation command path, and roadmap. D1 implementation changes are on the feature branch; main itself is not altered by this audit.
+Audit baseline: `main` at `2e7ed622dceaa33093f985b1aa982acc2e1d4716`, the PR #11 merge commit. Follow-up comparison date: 2026-12-17, against PR #12 / `feat/p03-t02d1-straight-road-tools`. This audit distinguishes verified main-branch facts from D1.1 changes on the feature branch; `main` itself is not altered.
 
 ## Overall assessment
 
@@ -26,15 +26,24 @@ Bekartos-City has a strong deterministic simulation and road-network foundation.
 6. **Platform evidence:** CI proves compilation, not native visual quality, physical touch usability, frame-time/memory budgets, or a supported device matrix. PR #11 explicitly retained native visual validation and measured profiling as follow-up evidence.
 7. **Documentation drift:** main's ROADMAP marked P03-T02C incomplete after PR #11 had merged. This branch corrects the status and records the merge SHA; main is not modified.
 
-## D1-specific engineering assessment
+## D1.1 branch assessment (PR #12)
 
-The correct single command path is `RoadCurveSegmentRequested`. Simulation reserves an ID on staged graph state, runs the shared geometry/topology/footprint/work-budget preflight, checks available funds, and commits only on acceptance. The client preview reproduces that preflight on graph/network copies without committing or changing live resources.
+The authoritative placement command remains `RoadCurveSegmentRequested`. Simulation reserves a stable ID on staged graph state, runs geometry/topology/footprint/work-budget validation, checks available funds, and commits only on acceptance. Client preflight uses cloned graph/network state and must not mutate live map, graph, geometry, budget or IDs.
 
-Snapping candidates are sourced from legacy graph segment endpoints/edge nodes and geometry-network endpoints/exposed junctions. Snap targets are fixed-point coordinates; finite-map filtering and deterministic distance/coordinate ordering are used. A single pointer source owns a placement session to prevent mouse/touch duplicate confirmation. The profile picker uses Bevy `Activate` only after a completed button click/keyboard activation, not on pointer-down, so touch drag-scroll cannot select a road accidentally. `UiWidgetsPlugins` is registered by the client app; mouse wheel/trackpad scrolling uses `ScrollArea`, and touch drag scrolling uses Bevy pointer drag events.
+The PR branch now enables `bevy_ui_render` and `ui_picking`; `DefaultPlugins` owns `UiWidgetsPlugins` registration, so the client must not add it a second time. UI blocking uses Bevy `HoverMap`, which is the source of truth for pointer hover, rather than relying on opt-in `Hovered` components. The same hover gate is applied to world build/remove, road placement and camera zoom. Profile controls continue to use completed `Activate` events, `ScrollArea` and touch drag observers.
+
+Straight `RoadCurve::Line` flattening now emits only its two endpoints. Snapping considers the nearest point projected onto existing road centerlines, endpoints and junctions before the optional 15-degree guide; guide snapping is bounded so it cannot move the chosen endpoint by an arbitrary distance. Same-frame press/release is ignored instead of leaving a pinned placement session. Remove mode now identifies geometry-network segments by stable `RoadSegmentId` and enqueues their removal through the fixed-tick queue. Zone and building previews use both legacy road frontage and geometry-network occupancy/frontage.
+
+The branch raises the bounded geometry network ceiling from 64 to 256 segments and the fixed-tick geometry work ceiling from 4,096 to 262,144 units. The added regressions cover a 64-tile straight line with two centerline points and 100 separated straight segments. Topology/index rebuilding is still bounded full-network work, not incremental; one topology-changing command may consume a tick. The updated `Cargo.lock` adds the `bevy_ui_render` dependency edge (commit `52736c368cc4b905da21bb425f5ee6e851c7845a`).
+
+These are source-level and regression-test changes; they do not establish native startup, touch usability or a passing current-head CI matrix. The D1.1 spec records the remaining gates.
 
 ## Recommended implementation order
 
-Finish D1 independent review and native visual validation; current head `6d9fa5408e1c6e4c63bc8dd44acdf77d1185189e` passed all eight CI jobs in run #50020291250. Continue with D2 Curved/Freeform, D3 Grid/Parallel, and D4 Replace/Upgrade. After roads are usable, prioritize the end-to-end single-player loop (zoning demand → construction/growth → population/jobs → economy/services). Traffic should follow stable roads and city growth. Define versioned persistence DTOs before multiplayer so the authoritative city has a durable state contract.
+1. Finish D1.1: run the complete CI matrix on the exact current PR head, then validate desktop startup, mouse placement/removal, UI scroll without camera zoom, zoning/building frontage, and touch drag/release-over-UI. Do not merge based on the previous head's green jobs.
+2. Merge PR #12 only after D1.1 acceptance. D2 Curved/Freeform is specified in `docs/milestones/P03-T02D2-curved-freeform-tools.md`; implementation remains blocked on D1.1 and measured topology/index performance.
+3. Implement D2 quadratic placement first, then Freeform; require local-delta or spatially incremental topology/index work before raising the 256-segment/work ceilings. Keep D3 Grid/Parallel and D4 Replace/Upgrade separate.
+4. After roads are usable, prioritize the end-to-end single-player loop (zoning demand → construction/growth → population/jobs → economy/services). Traffic should follow stable roads and city growth. Define versioned persistence DTOs before multiplayer so the authoritative city has a durable state contract.
 
 ## Scope discipline
 
