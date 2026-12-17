@@ -1,6 +1,6 @@
 # P03-T02D1 — Profile Picker and Straight Road Tool
 
-Status: implementation is present on `feat/p03-t02d1-straight-road-tools`; current-head CI and independent review are required before merge.
+Status: implementation is present on `feat/p03-t02d1-straight-road-tools`. Current head `6d9fa5408e1c6e4c63bc8dd44acdf77d1185189e` passed all 8 CI jobs in run #50020291250. Independent review and native desktop/touch validation remain before merge.
 
 ## Scope
 
