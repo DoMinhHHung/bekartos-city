@@ -2,6 +2,7 @@ use std::f32::consts::FRAC_PI_4;
 
 use bevy::{
     camera::ScalingMode,
+    picking::hover::HoverMap,
     input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollPixelsPerLine},
     prelude::*,
     window::PrimaryWindow,
@@ -215,9 +216,11 @@ fn zoom_camera(
     mut rig: ResMut<CameraRigState>,
     mut zoom_suppression: ResMut<CameraZoomFrameSuppression>,
     camera: Single<(&Camera, &mut Projection), With<CityCamera>>,
+    hover_map: Res<HoverMap>,
+    ui_nodes: Query<(), With<Node>>,
 ) {
     let scroll = mouse_scroll.to_lines(&scroll_conversion).delta.y;
-    if scroll.abs() <= f32::EPSILON {
+    if scroll.abs() <= f32::EPSILON || pointer_is_over_ui(&hover_map, &ui_nodes) {
         return;
     }
 
@@ -243,6 +246,13 @@ fn zoom_camera(
 
     rig.zoom_scale = next_scale;
     orthographic.scale = next_scale;
+}
+
+fn pointer_is_over_ui(hover_map: &HoverMap, ui_nodes: &Query<(), With<Node>>) -> bool {
+    hover_map.values().any(|hits| {
+        hits.keys()
+            .any(|entity| ui_nodes.get(*entity).is_ok())
+    })
 }
 
 fn sync_camera_transform(
