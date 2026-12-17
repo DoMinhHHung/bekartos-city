@@ -1,6 +1,10 @@
 # P03-T02 — Road Network v2: Catalog, Curves, Tools, and Intersections
 
-Status: P03-T02A and P03-T02B (B1–B6 geometry/topology/footprint/fixed-tick foundation) are implemented. P03-T02C is merged to `main` via PR #11 (`2e7ed622`). P03-T02D1 is implemented on `feat/p03-t02d1-straight-road-tools`; D2/D3/D4 and P03-T02E remain open. P03-T02 as a whole remains in progress.
+Status: P03-T02A/B are implemented and P03-T02C is merged to `main` via PR #11 (`2e7ed622`). P03-T02D1 implementation is on PR #12; D1.1 stabilization is in progress on `feat/p03-t02d1-straight-road-tools`. D2 Curved/Freeform has a standalone specification; implementation remains blocked on D1.1 acceptance. D3/D4 and P03-T02E remain open. P03-T02 as a whole remains in progress.
+
+## Current stabilization gate
+
+P03-T02D1.1 is specified in `docs/milestones/P03-T02D1.1-straight-road-stabilization.md`. It is a correctness and bounded-capacity pass, not a new placement tool. D2 must wait for the startup, UI picking, removal, preview parity, straight-road capacity, and native input gates in that document.
 
 ## Goal
 
