@@ -1042,6 +1042,8 @@ fn update_road_profile_picker_ui(
     class_filter: Res<RoadProfileClassFilter>,
     selected: Res<SelectedRoadProfile>,
     selected_tool: Res<SelectedTool>,
+    remove_state: Res<RemovePresentationState>,
+    dialog: Res<PendingDemolitionDialog>,
     mut roots: Query<&mut Node, With<RoadProfilePickerRoot>>,
     mut initialized: Local<bool>,
     mut profiles: Query<
@@ -1054,12 +1056,17 @@ fn update_road_profile_picker_ui(
         && !class_filter.is_changed()
         && !selected.is_changed()
         && !selected_tool.is_changed()
+        && !remove_state.is_changed()
+        && !dialog.is_changed()
     {
         return;
     }
     *initialized = true;
     for mut root in &mut roots {
-        root.display = if selected_tool.0 == BuildTool::Road {
+        root.display = if selected_tool.0 == BuildTool::Road
+            && !remove_state.active
+            && dialog.pending.is_none()
+        {
             Display::Flex
         } else {
             Display::None
@@ -1193,6 +1200,9 @@ fn spawn_road_profile_picker(mut commands: Commands) {
                 top: Val::Px(12.0),
                 right: Val::Px(12.0),
                 width: Val::Px(340.0),
+                max_width: Val::Percent(55.0),
+                max_height: Val::Vh(86.0),
+                overflow: Overflow::scroll_y(),
                 padding: UiRect::all(Val::Px(10.0)),
                 flex_direction: FlexDirection::Column,
                 row_gap: Val::Px(6.0),
@@ -1588,14 +1598,18 @@ fn handle_road_pointer_input(
     hovered_ui: Query<&Hovered, With<Node>>,
 ) {
     session.clear_terminal();
+    let pointer_over_ui = hovered_ui.iter().any(|hovered| hovered.get());
     if gate.suppress_world_actions
         || remove_state.active
         || dialog.pending.is_some()
         || selected_tool.0 != BuildTool::Road
-        || hovered_ui.iter().any(|hovered| hovered.get())
+        || pointer_over_ui
     {
-        if session.start().is_some() && (remove_state.active || dialog.pending.is_some()) {
+        if session.start().is_some() {
             release_road_session(&mut session, &mut cache, RoadPlacementState::Cancelled);
+        }
+        if pointer_over_ui {
+            gate.suppress_world_actions = true;
         }
         return;
     }
