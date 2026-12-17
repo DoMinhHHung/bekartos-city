@@ -208,7 +208,6 @@ struct RoadProfileSummaryText;
 #[derive(Component)]
 struct RoadPlacementGuideText;
 
-
 type RoadProfilePickerRootFilter = (
     With<RoadProfilePickerRoot>,
     Without<RoadProfileOption>,
@@ -1161,6 +1160,13 @@ fn update_road_profile_picker_ui(
             Color::srgb(0.16, 0.18, 0.22)
         };
     }
+}
+
+fn first_profile_id_in_class(class: RoadClass) -> Option<RoadProfileId> {
+    RoadProfileCatalog::builtin()
+        .iter()
+        .find(|profile| profile.class == class)
+        .map(|profile| profile.id)
 }
 
 fn profile_option_label(profile: &game_shared::RoadProfile) -> String {
