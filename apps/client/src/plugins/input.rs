@@ -484,7 +484,6 @@ impl Plugin for InputPlugin {
                 reset_world_input_gate,
                 handle_keyboard_tool_and_remove,
                 handle_road_profile_keyboard,
-                handle_road_profile_picker_interaction,
                 update_road_profile_picker_ui,
                 update_road_profile_summary,
                 update_remove_hover_target,
@@ -604,7 +603,7 @@ fn spawn_queue_full_feedback(mut commands: Commands) {
              mut scroll_areas: Query<
                 (&ComputedNode, &mut RoadProfileScrollStart),
                 With<RoadProfilePickerRoot>,
-             >| {
+            >| {
                 let Ok((computed, mut start)) = scroll_areas.single_mut() else {
                     return;
                 };
@@ -1119,9 +1118,7 @@ fn handle_road_profile_picker_activate(
     }
 
     if let Ok(option) = picker.profiles.get(activate.entity) {
-        if RoadProfileCatalog::builtin().get(option.0).is_some()
-            && picker.selected.0 != option.0
-        {
+        if RoadProfileCatalog::builtin().get(option.0).is_some() && picker.selected.0 != option.0 {
             picker.gate.suppress_world_actions = true;
             picker.selected.0 = option.0;
             release_road_session(
@@ -1148,7 +1145,6 @@ fn handle_road_profile_picker_activate(
         );
     }
 }
-
 
 fn update_road_profile_picker_ui(
     mut picker: RoadProfilePickerUiParams,
