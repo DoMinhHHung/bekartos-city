@@ -1521,11 +1521,11 @@ fn snap_road_angle(start: RoadPoint, end: RoadPoint) -> Option<RoadPoint> {
         return None;
     }
 
-    let round_ratio = |numerator: i128| {
+    let round_ratio = |numerator: i128| -> Option<i128> {
         if numerator >= 0 {
-            numerator.checked_add(SCALE_SQUARED / 2)? / SCALE_SQUARED
+            Some(numerator.checked_add(SCALE_SQUARED / 2)? / SCALE_SQUARED)
         } else {
-            numerator.checked_sub(SCALE_SQUARED / 2)? / SCALE_SQUARED
+            Some(numerator.checked_sub(SCALE_SQUARED / 2)? / SCALE_SQUARED)
         }
     };
     let offset_x = round_ratio(projection_dot.checked_mul(i128::from(ux))?)?;
