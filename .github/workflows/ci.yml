@@ -139,15 +139,10 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.ref }}
-      - name: Build client for WebAssembly
-        id: wasm_build
+      - name: Resolve dependency graph for enabled Bevy UI features
+        id: lock_refresh
         continue-on-error: true
-        run: |
-          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
-            cargo build -p bekartos-client --target wasm32-unknown-unknown --release
-          else
-            cargo build --locked -p bekartos-client --target wasm32-unknown-unknown --release
-          fi
+        run: cargo metadata --format-version 1
       - name: Commit refreshed lockfile to same-repository PR branch
         if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
         run: |
@@ -160,8 +155,11 @@ jobs:
           fi
           git commit -m "chore: refresh Cargo.lock for enabled Bevy UI features"
           git push origin "HEAD:${GITHUB_HEAD_REF}"
-      - name: Fail when the WebAssembly build failed
-        if: steps.wasm_build.outcome == 'failure'
+      - name: Build client for WebAssembly
+        if: steps.lock_refresh.outcome == 'success'
+        run: cargo build --locked -p bekartos-client --target wasm32-unknown-unknown --release
+      - name: Fail when dependency resolution failed
+        if: steps.lock_refresh.outcome == 'failure'
         run: exit 1
       - name: Export refreshed lockfile
         if: always()
