@@ -292,11 +292,8 @@ mod tests {
         let map = MapResource::new(64, 32, 16.0);
         let start = TileCoord { x: 12, y: 9 };
         let end = TileCoord { x: 16, y: 9 };
-        let centerline = RoadPolyline::new(vec![
-            RoadPoint::from_tile(start),
-            RoadPoint::from_tile(end),
-        ])
-        .unwrap();
+        let centerline = RoadPolyline::new(vec![RoadPoint::from_tile(start), RoadPoint::from_tile(end)])
+            .unwrap();
 
         let preview = build_road_preview_polyline_at_start(
             &map,
