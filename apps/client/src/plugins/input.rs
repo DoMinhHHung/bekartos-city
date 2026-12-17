@@ -980,12 +980,17 @@ fn send_touch_non_road_build_requests(
 #[allow(clippy::too_many_arguments)]
 fn handle_road_profile_keyboard(
     keyboard: Res<ButtonInput<KeyCode>>,
+    remove_state: Res<RemovePresentationState>,
+    dialog: Res<PendingDemolitionDialog>,
     mut selected: ResMut<SelectedRoadProfile>,
     mut class_filter: ResMut<RoadProfileClassFilter>,
     mut session: ResMut<RoadPlacementSession>,
     mut cache: ResMut<ChunkRenderCache>,
     mut gate: ResMut<WorldInputGate>,
 ) {
+    if remove_state.active || dialog.pending.is_some() {
+        return;
+    }
     let direction = if keyboard.just_pressed(KeyCode::PageUp) {
         -1
     } else if keyboard.just_pressed(KeyCode::PageDown) {
@@ -1007,6 +1012,8 @@ fn handle_road_profile_keyboard(
 }
 
 fn handle_road_profile_picker_interaction(
+    remove_state: Res<RemovePresentationState>,
+    dialog: Res<PendingDemolitionDialog>,
     mut profiles: Query<(&RoadProfileOption, Has<Pressed>), Added<Pressed>>,
     mut classes: Query<(&RoadProfileClassOption, Has<Pressed>), Added<Pressed>>,
     mut selected: ResMut<SelectedRoadProfile>,
@@ -1015,6 +1022,9 @@ fn handle_road_profile_picker_interaction(
     mut cache: ResMut<ChunkRenderCache>,
     mut gate: ResMut<WorldInputGate>,
 ) {
+    if remove_state.active || dialog.pending.is_some() {
+        return;
+    }
     let catalog = RoadProfileCatalog::builtin();
     for (option, pressed) in &mut profiles {
         if !pressed {
