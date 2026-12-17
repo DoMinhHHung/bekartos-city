@@ -980,6 +980,7 @@ fn send_touch_non_road_build_requests(
 #[allow(clippy::too_many_arguments)]
 fn handle_road_profile_keyboard(
     keyboard: Res<ButtonInput<KeyCode>>,
+    selected_tool: Res<SelectedTool>,
     remove_state: Res<RemovePresentationState>,
     dialog: Res<PendingDemolitionDialog>,
     mut selected: ResMut<SelectedRoadProfile>,
@@ -988,7 +989,7 @@ fn handle_road_profile_keyboard(
     mut cache: ResMut<ChunkRenderCache>,
     mut gate: ResMut<WorldInputGate>,
 ) {
-    if remove_state.active || dialog.pending.is_some() {
+    if selected_tool.0 != BuildTool::Road || remove_state.active || dialog.pending.is_some() {
         return;
     }
     let direction = if keyboard.just_pressed(KeyCode::PageUp) {
@@ -1012,6 +1013,7 @@ fn handle_road_profile_keyboard(
 }
 
 fn handle_road_profile_picker_interaction(
+    selected_tool: Res<SelectedTool>,
     remove_state: Res<RemovePresentationState>,
     dialog: Res<PendingDemolitionDialog>,
     mut profiles: Query<(&RoadProfileOption, Has<Pressed>), Added<Pressed>>,
@@ -1022,7 +1024,7 @@ fn handle_road_profile_picker_interaction(
     mut cache: ResMut<ChunkRenderCache>,
     mut gate: ResMut<WorldInputGate>,
 ) {
-    if remove_state.active || dialog.pending.is_some() {
+    if selected_tool.0 != BuildTool::Road || remove_state.active || dialog.pending.is_some() {
         return;
     }
     let catalog = RoadProfileCatalog::builtin();
@@ -1043,6 +1045,9 @@ fn handle_road_profile_picker_interaction(
         gate.suppress_world_actions = true;
         if class_filter.0 != option.0 {
             class_filter.0 = option.0;
+            if let Some(profile_id) = first_profile_id_in_class(option.0) {
+                selected.0 = profile_id;
+            }
             release_road_session(&mut session, &mut cache, RoadPlacementState::Cancelled);
         }
     }
@@ -1122,6 +1127,13 @@ fn update_road_profile_picker_ui(
             Color::srgb(0.16, 0.18, 0.22)
         };
     }
+}
+
+fn first_profile_id_in_class(class: RoadClass) -> Option<RoadProfileId> {
+    RoadProfileCatalog::builtin()
+        .iter()
+        .find(|profile| profile.class == class)
+        .map(|profile| profile.id)
 }
 
 fn profile_option_label(profile: &game_shared::RoadProfile) -> String {
@@ -2057,6 +2069,21 @@ mod tests {
             profile_ids::SMALL_TWO_LANE_TWO_WAY
         );
         assert!(catalog.get(SelectedRoadProfile::default().0).is_some());
+    }
+
+    #[test]
+    fn every_picker_class_resolves_to_a_catalog_profile() {
+        for class in [
+            RoadClass::Small,
+            RoadClass::Medium,
+            RoadClass::Large,
+            RoadClass::Highway,
+            RoadClass::Pedestrian,
+            RoadClass::Transit,
+        ] {
+            let id = first_profile_id_in_class(class).expect("every displayed class has a profile");
+            assert_eq!(RoadProfileCatalog::builtin().get(id).unwrap().class, class);
+        }
     }
 
     #[test]
