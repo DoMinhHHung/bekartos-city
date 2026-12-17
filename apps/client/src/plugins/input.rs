@@ -1304,8 +1304,7 @@ fn spawn_road_profile_picker(mut commands: Commands) {
                 ),
                 With<RoadProfilePickerRoot>,
             >| {
-                let Ok((node, computed, mut scroll_position, start)) =
-                    scroll_areas.single_mut()
+                let Ok((node, computed, mut scroll_position, start)) = scroll_areas.single_mut()
                 else {
                     return;
                 };
@@ -1320,7 +1319,8 @@ fn spawn_road_profile_picker(mut commands: Commands) {
                 let max_scroll_y = (content_size.y - visible_size.y).max(0.0);
                 scroll_position.y =
                     (start.0.y - drag.distance.y / ui_scale.0).clamp(0.0, max_scroll_y);
-            },        )
+            },
+        )
         .observe(
             |_: On<PointerDragStart>,
              mut scroll_areas: Query<
