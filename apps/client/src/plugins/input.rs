@@ -1948,7 +1948,7 @@ fn update_road_preview(
         .as_ref()
         .filter(|(a, b, id, _)| *a == start && *b == end && *id == profile_id)
         .is_some_and(|(_, _, _, value)| value.is_ok());
-    if cached_valid != valid || inputs_changed || validity_cache.is_none() {
+    if geometry_changed || cached_valid != valid || inputs_changed || validity_cache.is_none() {
         for child in children.iter() {
             let Ok((layer, _, handle)) = preview_layers.get(child) else {
                 continue;
