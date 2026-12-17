@@ -231,13 +231,20 @@ type RoadProfilePickerRootQuery<'w, 's> =
 type RoadProfileOptionQuery<'w, 's> = Query<
     'w,
     's,
-    (&'static RoadProfileOption, &'static mut Node, &'static mut BackgroundColor),
+    (
+        &'static RoadProfileOption,
+        &'static mut Node,
+        &'static mut BackgroundColor,
+    ),
     RoadProfileOptionFilter,
 >;
 type RoadProfileClassOptionQuery<'w, 's> = Query<
     'w,
     's,
-    (&'static RoadProfileClassOption, &'static mut BackgroundColor),
+    (
+        &'static RoadProfileClassOption,
+        &'static mut BackgroundColor,
+    ),
     RoadProfileClassOptionFilter,
 >;
 type PressedRoadProfileQuery<'w, 's> =
@@ -584,7 +591,7 @@ fn spawn_queue_full_feedback(mut commands: Commands) {
              mut scroll_areas: Query<
                 (&mut ScrollPosition, &RoadProfileScrollStart),
                 With<RoadProfilePickerRoot>,
-             >| {
+            >| {
                 let Ok((mut scroll_position, start)) = scroll_areas.single_mut() else {
                     return;
                 };
@@ -1143,7 +1150,6 @@ fn handle_road_profile_picker_interaction(mut picker: RoadProfileInteractionPara
         }
     }
 }
-
 
 fn update_road_profile_picker_ui(
     mut picker: RoadProfilePickerUiParams,
