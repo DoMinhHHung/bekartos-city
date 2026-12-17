@@ -11,6 +11,7 @@ use super::road_rendering::{
 use bevy::{prelude::*, window::PrimaryWindow};
 use game_shared::{
     BuildingId, ChunkCoord, MapResource, RoadGeometryNetwork, RoadGraph, RoadGraphChanged,
+    RoadSegmentId,
     TileChanged, TileCoord, TileData, ZoneDensity, ZoneKind,
 };
 use simulation::SimulationStartupSet;
@@ -34,6 +35,7 @@ pub const DEFAULT_RESIDENT_CHUNK_BUDGET: usize = 64;
 pub enum RemoveTarget {
     Building(BuildingId),
     Road(TileCoord),
+    RoadGeometry { segment_id: RoadSegmentId, position: TileCoord },
     Zone(TileCoord),
 }
 
@@ -1225,6 +1227,7 @@ fn sync_remove_hover_visual(
 
     let (tile, building_height) = match presentation.hover_target {
         Some(RemoveTarget::Road(position) | RemoveTarget::Zone(position)) => (position, None),
+        Some(RemoveTarget::RoadGeometry { position, .. }) => (position, None),
         Some(RemoveTarget::Building(id)) => {
             let Some(visual) = buildings.iter().find(|visual| visual.id == id) else {
                 return;
