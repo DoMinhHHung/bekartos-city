@@ -6,7 +6,7 @@ use bevy::{
     picking::hover::Hovered,
     prelude::*,
     ui::Pressed,
-    ui_widgets::{Activate, Button},
+    ui_widgets::{Activate, Button, ScrollArea},
     window::PrimaryWindow,
 };
 use game_shared::{
@@ -1235,6 +1235,7 @@ fn spawn_road_profile_picker(mut commands: Commands) {
     commands
         .spawn((
             RoadProfilePickerRoot,
+            ScrollArea,
             Node {
                 position_type: PositionType::Absolute,
                 top: Val::Px(12.0),
