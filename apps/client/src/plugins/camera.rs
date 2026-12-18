@@ -4,7 +4,7 @@ use bevy::{
     camera::ScalingMode,
     ecs::system::SystemParam,
     input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollPixelsPerLine},
-    picking::hover::HoverMap,
+    picking::{hover::HoverMap, pointer::PointerId},
     prelude::*,
     window::PrimaryWindow,
 };
@@ -100,18 +100,36 @@ impl CapsLockResetTracker {
 #[derive(Component)]
 pub struct CityCamera;
 
-/// True while any mouse or touch pointer is over a pickable UI node.
+/// UI hit testing scoped to the pointer performing the action.
 #[derive(SystemParam)]
 pub struct PointerOverUi<'w, 's> {
     hover_map: Option<Res<'w, HoverMap>>,
-    nodes: Query<'w, 's, (), With<Node>>,
+    nodes: Query<
+        'w,
+        's,
+        (
+            &'static Node,
+            &'static ComputedNode,
+            &'static UiGlobalTransform,
+            Option<&'static CalculatedClip>,
+        ),
+    >,
 }
 
 impl PointerOverUi<'_, '_> {
-    pub fn get(&self) -> bool {
-        self.hover_map.as_ref().is_some_and(|map| {
-            map.values()
-                .any(|hits| hits.keys().any(|entity| self.nodes.get(*entity).is_ok()))
+    pub fn get(&self, pointer_id: PointerId) -> bool {
+        self.hover_map
+            .as_ref()
+            .and_then(|map| map.get(&pointer_id))
+            .is_some_and(|hits| hits.keys().any(|entity| self.nodes.get(*entity).is_ok()))
+    }
+
+    /// Tests position directly to cover same-frame touch releases.
+    pub fn contains_position(&self, position: Vec2) -> bool {
+        self.nodes.iter().any(|(node, computed, transform, clip)| {
+            node.display != Display::None
+                && computed.contains_point(*transform, position)
+                && clip.is_none_or(|clip| clip.contains_point(position))
         })
     }
 }
@@ -236,7 +254,9 @@ fn zoom_camera(
     camera: Single<(&Camera, &mut Projection), With<CityCamera>>,
     pointer_over_ui: PointerOverUi,
 ) {
-    if pointer_over_ui.get() {
+    if pointer_over_ui.get(PointerId::Mouse)
+        || window.cursor_position().is_some_and(|position| pointer_over_ui.contains_position(position))
+    {
         return;
     }
     let scroll = mouse_scroll.to_lines(&scroll_conversion).delta.y;

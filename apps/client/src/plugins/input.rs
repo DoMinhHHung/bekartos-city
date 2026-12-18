@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use bevy::{
     ecs::system::SystemParam,
     input::touch::Touches,
-    picking::Pickable,
+    picking::{pointer::PointerId, Pickable},
     prelude::*,
     ui_widgets::{Activate, Button, ScrollArea},
     window::PrimaryWindow,
@@ -92,6 +92,15 @@ impl Default for RoadProfileClassFilter {
 enum RoadPointerSource {
     Mouse,
     Touch(u64),
+}
+
+impl RoadPointerSource {
+    fn pointer_id(self) -> PointerId {
+        match self {
+            Self::Mouse => PointerId::Mouse,
+            Self::Touch(id) => PointerId::Touch(id),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -208,7 +217,31 @@ struct RoadProfileSummaryText;
 struct RoadPlacementGuideText;
 
 #[derive(Component, Default)]
-struct RoadProfileScrollStart(Vec2);
+struct RoadProfileScrollStart {
+    pointer: Option<PointerId>,
+    scroll: Vec2,
+}
+
+impl RoadProfileScrollStart {
+    fn capture(&mut self, pointer: PointerId, scroll: Vec2) -> bool {
+        if self.pointer.is_some() {
+            return false;
+        }
+        self.pointer = Some(pointer);
+        self.scroll = scroll;
+        true
+    }
+
+    fn owns(&self, pointer: PointerId) -> bool {
+        self.pointer == Some(pointer)
+    }
+
+    fn release(&mut self, pointer: PointerId) {
+        if self.owns(pointer) {
+            self.pointer = None;
+        }
+    }
+}
 
 type RoadProfilePickerRootFilter = (
     With<RoadProfilePickerRoot>,
@@ -368,8 +401,6 @@ struct QueueFullFeedbackText;
 #[derive(SystemParam)]
 struct RoadPreviewResources<'w> {
     map: Res<'w, MapResource>,
-    roads: Res<'w, RoadGraph>,
-    geometry: Res<'w, RoadGeometryNetwork>,
     budget: Res<'w, CityBudget>,
 }
 
@@ -739,7 +770,7 @@ fn update_remove_hover_target(
         }
         return;
     }
-    if dialog.pending.is_some() || over_ui.get() {
+    if dialog.pending.is_some() || over_ui.get(PointerId::Mouse) {
         if remove_state.hover_target.is_some() {
             remove_state.hover_target = None;
         }
@@ -782,28 +813,27 @@ fn handle_remove_mode_click(
     mut queue: ResMut<CommandQueue>,
     mut feedback: ResMut<QueueFullFeedback>,
 ) {
-    if gate.suppress_world_actions
-        || !remove_state.active
-        || dialog.pending.is_some()
-        || over_ui.get()
-    {
+    if gate.suppress_world_actions || !remove_state.active || dialog.pending.is_some() {
         return;
     }
 
     let pointer = if mouse_buttons.just_pressed(MouseButton::Left) {
-        window.cursor_position()
+        window.cursor_position().map(|position| (PointerId::Mouse, position))
     } else {
-        touches
-            .iter_just_pressed()
-            .next()
-            .map(|touch| touch.position())
+        touches.iter_just_pressed().next().map(|touch| {
+            (PointerId::Touch(touch.id()), touch.position())
+        })
     };
-    let Some(pointer) = pointer else {
+    let Some((pointer_id, pointer_position)) = pointer else {
         return;
     };
+    if over_ui.get(pointer_id) || over_ui.contains_position(pointer_position) {
+        return;
+    }
+
     let (camera_ref, camera_transform) = *camera;
     let camera_global = GlobalTransform::from(*camera_transform);
-    let Some(tile) = screen_to_tile_3d(camera_ref, &camera_global, pointer, &map) else {
+    let Some(tile) = screen_to_tile_3d(camera_ref, &camera_global, pointer_position, &map) else {
         return;
     };
     let Some(target) = resolve_remove_target(tile, &map, &roads, &geometry, &buildings) else {
@@ -839,7 +869,7 @@ fn handle_remove_mode_click(
                     dialog.pending = Some(PendingDemolition {
                         id: entry.id,
                         lot: entry.lot,
-                        kind: entry.state.kind,
+                        kind: entry.kind,
                     });
                 }
             }
@@ -1008,7 +1038,10 @@ fn send_mouse_build_requests(
     gate: Res<WorldInputGate>,
     over_ui: PointerOverUi,
 ) {
-    if gate.suppress_world_actions || over_ui.get() {
+    if gate.suppress_world_actions
+        || over_ui.get(PointerId::Mouse)
+        || window.cursor_position().is_some_and(|position| over_ui.contains_position(position))
+    {
         return;
     }
     if remove_state.active
@@ -1050,13 +1083,17 @@ fn send_touch_non_road_build_requests(
         || remove_state.active
         || dialog.pending.is_some()
         || selected_tool.0 == BuildTool::Road
-        || over_ui.get()
     {
         return;
     }
     let camera_ref = *camera;
     let camera_transform = GlobalTransform::from(rig.compute_transform());
     for touch in touches.iter_just_pressed() {
+        if over_ui.get(PointerId::Touch(touch.id()))
+            || over_ui.contains_position(touch.position())
+        {
+            continue;
+        }
         let Some(position) =
             screen_to_tile_3d(camera_ref, &camera_transform, touch.position(), &map)
         else {
@@ -1329,7 +1366,8 @@ fn spawn_road_profile_picker(mut commands: Commands) {
                 else {
                     return;
                 };
-                if node.overflow.y != OverflowAxis::Scroll
+                if !start.owns(drag.pointer.id)
+                    || node.overflow.y != OverflowAxis::Scroll
                     || !ui_scale.0.is_finite()
                     || ui_scale.0 <= 0.0
                 {
@@ -1339,11 +1377,11 @@ fn spawn_road_profile_picker(mut commands: Commands) {
                 let content_size = computed.content_size() * computed.inverse_scale_factor;
                 let max_scroll_y = (content_size.y - visible_size.y).max(0.0);
                 scroll_position.y =
-                    (start.0.y - drag.distance.y / ui_scale.0).clamp(0.0, max_scroll_y);
+                    (start.scroll.y - drag.distance.y / ui_scale.0).clamp(0.0, max_scroll_y);
             },
         )
         .observe(
-            |_: On<PointerDragStart>,
+            |drag: On<PointerDragStart>,
              mut scroll_areas: Query<
                 (&ComputedNode, &mut RoadProfileScrollStart),
                 With<RoadProfilePickerRoot>,
@@ -1351,7 +1389,17 @@ fn spawn_road_profile_picker(mut commands: Commands) {
                 let Ok((computed, mut start)) = scroll_areas.single_mut() else {
                     return;
                 };
-                start.0 = computed.scroll_position * computed.inverse_scale_factor;
+                let scroll = computed.scroll_position * computed.inverse_scale_factor;
+                start.capture(drag.pointer.id, scroll);
+            },
+        )
+        .observe(
+            |drag: On<PointerDragEnd>,
+             mut scroll_areas: Query<&mut RoadProfileScrollStart, With<RoadProfilePickerRoot>>| {
+                let Ok(mut start) = scroll_areas.single_mut() else {
+                    return;
+                };
+                start.release(drag.pointer.id);
             },
         )
         .with_children(|root| {
@@ -1499,9 +1547,10 @@ fn spawn_road_placement_guide(mut commands: Commands) {
 }
 
 fn road_point_tile_floor(point: RoadPoint) -> Option<TileCoord> {
+    let half_tile = ROAD_GEOMETRY_QUANTA_PER_TILE / 2;
     Some(TileCoord {
-        x: i32::try_from(point.x().div_euclid(ROAD_GEOMETRY_QUANTA_PER_TILE)).ok()?,
-        y: i32::try_from(point.y().div_euclid(ROAD_GEOMETRY_QUANTA_PER_TILE)).ok()?,
+        x: i32::try_from(point.x().checked_add(half_tile)?.div_euclid(ROAD_GEOMETRY_QUANTA_PER_TILE)).ok()?,
+        y: i32::try_from(point.y().checked_add(half_tile)?.div_euclid(ROAD_GEOMETRY_QUANTA_PER_TILE)).ok()?,
     })
 }
 
@@ -1566,23 +1615,16 @@ fn nearest_snap_candidate(
 }
 
 fn road_point_is_in_map(point: RoadPoint, map: &MapResource) -> bool {
-    if let Some(bounds) = map.bounds {
-        let Some(max_x) = i64::try_from(bounds.width_tiles)
-            .ok()
-            .and_then(|value| value.checked_mul(ROAD_GEOMETRY_QUANTA_PER_TILE))
-        else {
-            return false;
-        };
-        let Some(max_y) = i64::try_from(bounds.height_tiles)
-            .ok()
-            .and_then(|value| value.checked_mul(ROAD_GEOMETRY_QUANTA_PER_TILE))
-        else {
-            return false;
-        };
-        point.x() >= 0 && point.y() >= 0 && point.x() < max_x && point.y() < max_y
-    } else {
-        true
+    road_point_tile_floor(point).is_some_and(|tile| map.is_in_bounds(tile))
+}
+
+fn gcd_u128(mut left: u128, mut right: u128) -> u128 {
+    while right != 0 {
+        let remainder = left % right;
+        left = right;
+        right = remainder;
     }
+    left
 }
 
 fn project_point_to_segment(
@@ -1592,26 +1634,31 @@ fn project_point_to_segment(
 ) -> Option<RoadPoint> {
     let dx = i128::from(end.x().checked_sub(start.x())?);
     let dy = i128::from(end.y().checked_sub(start.y())?);
-    let length_squared = dx.checked_mul(dx)?.checked_add(dy.checked_mul(dy)?)?;
-    if length_squared == 0 {
+    let steps = i128::try_from(gcd_u128(dx.unsigned_abs(), dy.unsigned_abs())).ok()?;
+    if steps == 0 {
         return None;
     }
+    let step_x = dx / steps;
+    let step_y = dy / steps;
+    let step_length_squared = step_x
+        .checked_mul(step_x)?
+        .checked_add(step_y.checked_mul(step_y)?)?;
     let offset_x = i128::from(point.x().checked_sub(start.x())?);
     let offset_y = i128::from(point.y().checked_sub(start.y())?);
     let projection = offset_x
-        .checked_mul(dx)?
-        .checked_add(offset_y.checked_mul(dy)?)?
-        .clamp(0, length_squared);
-    let round_ratio = |numerator: i128| -> Option<i128> {
+        .checked_mul(step_x)?
+        .checked_add(offset_y.checked_mul(step_y)?)?;
+    let round_ratio = |numerator: i128, denominator: i128| -> Option<i128> {
         let adjusted = if numerator >= 0 {
-            numerator.checked_add(length_squared / 2)?
+            numerator.checked_add(denominator / 2)?
         } else {
-            numerator.checked_sub(length_squared / 2)?
+            numerator.checked_sub(denominator / 2)?
         };
-        Some(adjusted / length_squared)
+        Some(adjusted / denominator)
     };
-    let x = i128::from(start.x()).checked_add(round_ratio(dx.checked_mul(projection)?)?)?;
-    let y = i128::from(start.y()).checked_add(round_ratio(dy.checked_mul(projection)?)?)?;
+    let nearest_step = round_ratio(projection, step_length_squared)?.clamp(0, steps);
+    let x = i128::from(start.x()).checked_add(step_x.checked_mul(nearest_step)?)?;
+    let y = i128::from(start.y()).checked_add(step_y.checked_mul(nearest_step)?)?;
     RoadPoint::new(i64::try_from(x).ok()?, i64::try_from(y).ok()?).ok()
 }
 
@@ -1741,8 +1788,6 @@ fn snap_road_angle(start: RoadPoint, end: RoadPoint) -> Option<RoadPoint> {
 
 fn road_placement_preview_cost(
     map: &MapResource,
-    roads: &RoadGraph,
-    geometry: &RoadGeometryNetwork,
     budget: &CityBudget,
     start: RoadPoint,
     end: RoadPoint,
@@ -1751,22 +1796,42 @@ fn road_placement_preview_cost(
     if start == end {
         return Err("Zero-length road".to_owned());
     }
-    if RoadProfileCatalog::builtin().get(profile_id).is_none() {
-        return Err("Invalid road profile".to_owned());
+    if !road_point_is_in_map(start, map) || !road_point_is_in_map(end, map) {
+        return Err("Road endpoint is outside the map".to_owned());
     }
-    let curve = RoadCurve::line(start, end).map_err(|error| format!("{error:?}"))?;
-    let mut staged_roads = roads.clone();
-    let candidate = staged_roads
-        .reserve_segment_id()
-        .map_err(|error| format!("{error:?}"))?;
-    let staged_geometry = geometry.clone();
-    let plan = staged_geometry
-        .prepare_add(map, &staged_roads, candidate, curve, profile_id)
-        .map_err(|error| format!("Road geometry: {error:?}"))?;
-    let cost = plan.cost_minor_units();
+    let profile = RoadProfileCatalog::builtin()
+        .get(profile_id)
+        .ok_or_else(|| "Invalid road profile".to_owned())?;
+    let dx = i128::from(end.x()) - i128::from(start.x());
+    let dy = i128::from(end.y()) - i128::from(start.y());
+    let squared_length = dx
+        .checked_mul(dx)
+        .and_then(|x| dy.checked_mul(dy).and_then(|y| x.checked_add(y)))
+        .and_then(|value| u128::try_from(value).ok())
+        .ok_or_else(|| "Road length overflow".to_owned())?;
+    let floor_length = squared_length.isqrt();
+    let length_quanta = floor_length
+        .checked_add(u128::from(
+            floor_length
+                .checked_mul(floor_length)
+                .is_none_or(|square| square != squared_length),
+        ))
+        .ok_or_else(|| "Road length overflow".to_owned())?;
+    let tile_count = length_quanta
+        .checked_add(255)
+        .and_then(|length| length.checked_div(256))
+        .and_then(|length_tiles| length_tiles.checked_add(1))
+        .ok_or_else(|| "Road cost overflow".to_owned())?;
+    let tile_count = i64::try_from(tile_count)
+        .map_err(|_| "Road cost overflow".to_owned())?;
+    let cost = profile
+        .cost
+        .cost_per_tile_minor_units
+        .checked_mul(tile_count)
+        .ok_or_else(|| "Road cost overflow".to_owned())?;
     if cost > budget.available_minor_units {
         return Err(format!(
-            "Insufficient funds: requires {cost}, available {}",
+            "Insufficient funds: estimate {cost}, available {}",
             budget.available_minor_units
         ));
     }
@@ -1792,17 +1857,28 @@ fn handle_road_pointer_input(
     over_ui: PointerOverUi,
 ) {
     session.clear_terminal();
-    let pointer_over_ui = over_ui.get();
+    let session_over_ui = session.start().is_some_and(|(_, source)| {
+        let position_over_ui = match source {
+            RoadPointerSource::Mouse => window
+                .cursor_position()
+                .is_some_and(|position| over_ui.contains_position(position)),
+            RoadPointerSource::Touch(id) => touches
+                .get_pressed(id)
+                .or_else(|| touches.get_released(id))
+                .is_some_and(|touch| over_ui.contains_position(touch.position())),
+        };
+        over_ui.get(source.pointer_id()) || position_over_ui
+    });
     if gate.suppress_world_actions
         || remove_state.active
         || dialog.pending.is_some()
         || selected_tool.0 != BuildTool::Road
-        || pointer_over_ui
+        || session_over_ui
     {
         if session.start().is_some() {
             release_road_session(&mut session, &mut cache, RoadPlacementState::Cancelled);
         }
-        if pointer_over_ui {
+        if session_over_ui {
             gate.suppress_world_actions = true;
         }
         return;
@@ -1823,9 +1899,16 @@ fn handle_road_pointer_input(
     };
 
     if session.start().is_none() {
-        if let Some(touch) = touches.iter_just_pressed().next()
-            && let Some(point) = point_at(touch.position())
-        {
+        if let Some(touch) = touches.iter_just_pressed().next() {
+            if over_ui.get(PointerId::Touch(touch.id()))
+                || over_ui.contains_position(touch.position())
+            {
+                gate.suppress_world_actions = true;
+                return;
+            }
+            let Some(point) = point_at(touch.position()) else {
+                return;
+            };
             if touches.get_released(touch.id()).is_some() {
                 return;
             }
@@ -1842,10 +1925,17 @@ fn handle_road_pointer_input(
             return;
         }
         if mouse.just_pressed(MouseButton::Left) {
+            let Some(position) = window.cursor_position() else {
+                return;
+            };
+            if over_ui.get(PointerId::Mouse) || over_ui.contains_position(position) {
+                gate.suppress_world_actions = true;
+                return;
+            }
             if mouse.just_released(MouseButton::Left) {
                 return;
             }
-            if let Some(point) = window.cursor_position().and_then(point_at) {
+            if let Some(point) = point_at(position) {
                 let point = nearest_existing_snap(
                     point,
                     &world.roads,
@@ -1884,13 +1974,24 @@ fn handle_road_pointer_input(
             RoadPointerSource::Touch(id) if touches.just_canceled(id) => {
                 release_road_session(&mut session, &mut cache, RoadPlacementState::Cancelled);
             }
-            _ => {}
+            _ => {
+                session.update_preview(start);
+                refresh_road_chunk_protection(&mut session, &mut cache, &world.map, start, None);
+            }
         }
         return;
     };
+    if over_ui.get(source.pointer_id()) || over_ui.contains_position(pointer) {
+        release_road_session(&mut session, &mut cache, RoadPlacementState::Cancelled);
+        gate.suppress_world_actions = true;
+        return;
+    }
     let Some(raw_end) = point_at(pointer) else {
         if released {
             release_road_session(&mut session, &mut cache, RoadPlacementState::Cancelled);
+        } else {
+            session.update_preview(start);
+            refresh_road_chunk_protection(&mut session, &mut cache, &world.map, start, None);
         }
         return;
     };
@@ -1979,15 +2080,7 @@ fn update_road_preview(
     {
         cached.clone()
     } else {
-        road_placement_preview_cost(
-            &world.map,
-            &world.roads,
-            &world.geometry,
-            &world.budget,
-            start,
-            end,
-            profile_id,
-        )
+        road_placement_preview_cost(&world.map, &world.budget, start, end, profile_id)
     };
     let valid = result.is_ok();
 
@@ -2088,15 +2181,15 @@ fn update_road_placement_guide(
     }
     let validity = if status.key == Some((start, end, selected.0)) {
         match &status.result {
-            Some(Ok(cost)) => format!("VALID | estimated cost {cost} minor units"),
-            Some(Err(reason)) => format!("INVALID | {reason}"),
-            None => "VALIDATION PENDING".to_owned(),
+            Some(Ok(cost)) => format!("ESTIMATE | cost {cost} minor units"),
+            Some(Err(reason)) => format!("ESTIMATE UNAVAILABLE | {reason}"),
+            None => "COST ESTIMATE PENDING".to_owned(),
         }
     } else {
-        "VALIDATION PENDING".to_owned()
+        "COST ESTIMATE PENDING".to_owned()
     };
     let text = format!(
-        "{}\nLength {:.1} m | Angle {:.1}deg | Width {:.2} m\n{}\nSnap: tile grid, endpoints/junctions, 15deg increments, max 0.375 tile",
+        "{}\nLength {:.1} m | Angle {:.1}deg | Width {:.2} m\n{}\nEstimate only; topology and footprint are checked on commit.\nSnap: tile grid, endpoints/junctions, 15deg increments, max 0.375 tile",
         profile.name,
         length,
         angle,
@@ -2115,6 +2208,12 @@ fn update_road_placement_guide(
 
 fn occupied_lot_would_reject_preview(has_building: bool, tile: TileData, kind: BuildKind) -> bool {
     has_building && build_request_changes_zone(tile, kind)
+}
+
+fn clear_preview_is_valid(tile: TileData, has_geometry_road: bool, has_building: bool) -> bool {
+    !has_geometry_road
+        && (tile.has_road || tile.zone != ZoneKind::None || tile.density != ZoneDensity::Low)
+        && !occupied_lot_would_reject_preview(has_building, tile, BuildKind::Clear)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2197,17 +2296,12 @@ fn update_placement_preview(
         }
         BuildTool::Clear => {
             let lot = LotId::from_tile(position);
-            let occupied_lot_change = occupied_lot_would_reject_preview(
-                buildings.id_at_lot(lot).is_some(),
-                tile,
-                BuildKind::Clear,
-            );
             (
-                (tile.has_road
-                    || geometry.has_road_tile(position)
-                    || tile.zone != ZoneKind::None
-                    || tile.density != ZoneDensity::Low)
-                    && !occupied_lot_change,
+                clear_preview_is_valid(
+                    tile,
+                    geometry.has_road_tile(position),
+                    buildings.id_at_lot(lot).is_some(),
+                ),
                 Color::srgba(0.85, 0.85, 0.88, 0.32),
             )
         }
@@ -2344,40 +2438,52 @@ mod tests {
     }
 
     #[test]
-    fn preview_preflight_uses_staged_authority_and_never_mutates_live_resources() {
+    fn centerline_snap_stays_exactly_on_a_diagonal_integer_chord() {
+        let point = RoadPoint::new(1_280, 1_024).unwrap();
+        let start = RoadPoint::new(1_024, 1_024).unwrap();
+        let end = RoadPoint::new(1_792, 1_280).unwrap();
+        let snapped = project_point_to_segment(point, start, end).unwrap();
+        assert_eq!(snapped, RoadPoint::new(1_255, 1_101).unwrap());
+        let dx = i128::from(end.x() - start.x());
+        let dy = i128::from(end.y() - start.y());
+        let sx = i128::from(snapped.x() - start.x());
+        let sy = i128::from(snapped.y() - start.y());
+        assert_eq!(dx * sy - dy * sx, 0);
+        assert!(sx >= 0 && sx <= dx);
+    }
+
+    #[test]
+    fn road_point_tile_uses_the_preview_center_cell_convention() {
+        let point = RoadPoint::new(4_066, 1_536).unwrap();
+        assert_eq!(road_point_tile_floor(point), Some(TileCoord { x: 16, y: 6 }));
+        assert_eq!(
+            road_point_tile_floor(RoadPoint::from_tile(TileCoord { x: 16, y: 6 })),
+            Some(TileCoord { x: 16, y: 6 })
+        );
+    }
+
+    #[test]
+    fn preview_cost_estimate_is_fast_and_non_authoritative() {
         let map = MapResource::new(32, 32, 16.0);
-        let roads = RoadGraph::default();
-        let geometry = RoadGeometryNetwork::default();
         let budget = CityBudget {
             available_minor_units: i64::MAX,
         };
-        let map_before = map.clone();
-        let roads_before = roads.clone();
-        let geometry_before = geometry.clone();
         let start = RoadPoint::from_tile(TileCoord { x: 4, y: 8 });
         let end = RoadPoint::from_tile(TileCoord { x: 7, y: 8 });
         let cost = road_placement_preview_cost(
             &map,
-            &roads,
-            &geometry,
             &budget,
             start,
             end,
             profile_ids::SMALL_TWO_LANE_TWO_WAY,
         )
-        .expect("valid staged preview");
+        .expect("valid cost estimate");
         assert!(cost > 0);
-        assert_eq!(map, map_before);
-        assert_eq!(roads, roads_before);
-        assert_eq!(geometry, geometry_before);
-        assert_eq!(budget.available_minor_units, i64::MAX);
     }
 
     #[test]
-    fn preview_preflight_rejects_zero_length_insufficient_funds_and_out_of_bounds() {
+    fn preview_cost_estimate_rejects_zero_length_insufficient_funds_and_out_of_bounds() {
         let map = MapResource::new(32, 32, 16.0);
-        let roads = RoadGraph::default();
-        let geometry = RoadGeometryNetwork::default();
         let start = RoadPoint::from_tile(TileCoord { x: 4, y: 8 });
         let end = RoadPoint::from_tile(TileCoord { x: 7, y: 8 });
         let funded = CityBudget {
@@ -2389,8 +2495,6 @@ mod tests {
         assert!(
             road_placement_preview_cost(
                 &map,
-                &roads,
-                &geometry,
                 &funded,
                 start,
                 start,
@@ -2401,8 +2505,6 @@ mod tests {
         assert!(
             road_placement_preview_cost(
                 &map,
-                &roads,
-                &geometry,
                 &empty,
                 start,
                 end,
@@ -2413,8 +2515,6 @@ mod tests {
         assert!(
             road_placement_preview_cost(
                 &map,
-                &roads,
-                &geometry,
                 &funded,
                 RoadPoint::from_tile(TileCoord { x: 30, y: 8 }),
                 RoadPoint::from_tile(TileCoord { x: 35, y: 8 }),
@@ -2422,6 +2522,31 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn clear_preview_rejects_geometry_only_and_accepts_legacy_clearable_tiles() {
+        let geometry_only = TileData::default();
+        assert!(!clear_preview_is_valid(geometry_only, true, false));
+
+        let legacy_road = TileData {
+            has_road: true,
+            ..default()
+        };
+        assert!(clear_preview_is_valid(legacy_road, false, false));
+    }
+
+    #[test]
+    fn picker_scroll_capture_is_owned_by_one_pointer_until_release() {
+        let mut capture = RoadProfileScrollStart::default();
+        assert!(capture.capture(PointerId::Touch(7), Vec2::new(0.0, 24.0)));
+        assert!(!capture.capture(PointerId::Touch(9), Vec2::new(0.0, 48.0)));
+        assert!(capture.owns(PointerId::Touch(7)));
+        assert!(!capture.owns(PointerId::Touch(9)));
+        capture.release(PointerId::Touch(9));
+        assert!(capture.owns(PointerId::Touch(7)));
+        capture.release(PointerId::Touch(7));
+        assert!(!capture.owns(PointerId::Touch(7)));
     }
 
     #[test]
