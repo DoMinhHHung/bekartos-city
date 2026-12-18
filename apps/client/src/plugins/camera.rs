@@ -4,7 +4,7 @@ use bevy::{
     camera::ScalingMode,
     ecs::system::SystemParam,
     input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollPixelsPerLine},
-    picking::{hover::HoverMap, pointer::PointerId},
+    picking::{hover::HoverMap, pointer::PointerId, Pickable},
     prelude::*,
     window::PrimaryWindow,
 };
@@ -112,6 +112,7 @@ pub struct PointerOverUi<'w, 's> {
             &'static ComputedNode,
             &'static UiGlobalTransform,
             Option<&'static CalculatedClip>,
+            Option<&'static Pickable>,
         ),
     >,
 }
@@ -126,8 +127,11 @@ impl PointerOverUi<'_, '_> {
 
     /// Tests position directly to cover same-frame touch releases.
     pub fn contains_position(&self, position: Vec2) -> bool {
-        self.nodes.iter().any(|(node, computed, transform, clip)| {
+        self.nodes.iter().any(|(node, computed, transform, clip, pickable)| {
             node.display != Display::None
+                && pickable.is_none_or(|pickable| {
+                    pickable.is_hoverable || pickable.should_block_lower
+                })
                 && computed.contains_point(*transform, position)
                 && clip.is_none_or(|clip| clip.contains_point(position))
         })
@@ -255,7 +259,9 @@ fn zoom_camera(
     pointer_over_ui: PointerOverUi,
 ) {
     if pointer_over_ui.get(PointerId::Mouse)
-        || window.cursor_position().is_some_and(|position| pointer_over_ui.contains_position(position))
+        || window
+            .cursor_position()
+            .is_some_and(|position| pointer_over_ui.contains_position(position))
     {
         return;
     }

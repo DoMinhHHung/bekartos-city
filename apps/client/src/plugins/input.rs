@@ -401,6 +401,8 @@ struct QueueFullFeedbackText;
 #[derive(SystemParam)]
 struct RoadPreviewResources<'w> {
     map: Res<'w, MapResource>,
+    roads: Res<'w, RoadGraph>,
+    geometry: Res<'w, RoadGeometryNetwork>,
     budget: Res<'w, CityBudget>,
 }
 
@@ -1546,7 +1548,7 @@ fn spawn_road_placement_guide(mut commands: Commands) {
     ));
 }
 
-fn road_point_tile_floor(point: RoadPoint) -> Option<TileCoord> {
+fn road_point_to_tile(point: RoadPoint) -> Option<TileCoord> {
     let half_tile = ROAD_GEOMETRY_QUANTA_PER_TILE / 2;
     Some(TileCoord {
         x: i32::try_from(point.x().checked_add(half_tile)?.div_euclid(ROAD_GEOMETRY_QUANTA_PER_TILE)).ok()?,
@@ -1562,13 +1564,13 @@ fn refresh_road_chunk_protection(
     end: Option<RoadPoint>,
 ) {
     let mut desired = BTreeSet::new();
-    if let Some(tile) = road_point_tile_floor(start)
+    if let Some(tile) = road_point_to_tile(start)
         && let Some(chunk) = map.chunk_of(tile)
     {
         desired.insert(chunk);
     }
     if let Some(end) = end
-        && let Some(tile) = road_point_tile_floor(end)
+        && let Some(tile) = road_point_to_tile(end)
         && let Some(chunk) = map.chunk_of(tile)
     {
         desired.insert(chunk);
@@ -1615,7 +1617,7 @@ fn nearest_snap_candidate(
 }
 
 fn road_point_is_in_map(point: RoadPoint, map: &MapResource) -> bool {
-    road_point_tile_floor(point).is_some_and(|tile| map.is_in_bounds(tile))
+    road_point_to_tile(point).is_some_and(|tile| map.is_in_bounds(tile))
 }
 
 fn gcd_u128(mut left: u128, mut right: u128) -> u128 {
@@ -2002,7 +2004,7 @@ fn handle_road_pointer_input(
         &world.map,
         world.snap.max_distance_quanta,
     );
-    let raw_on_road = road_point_tile_floor(raw_end)
+    let raw_on_road = road_point_to_tile(raw_end)
         .is_some_and(|tile| world.roads.has_road_tile(tile) || world.geometry.has_road_tile(tile));
     let end = snapped.unwrap_or_else(|| {
         constrain_road_end(start, raw_end, raw_on_road, world.snap.max_distance_quanta)
@@ -2455,9 +2457,9 @@ mod tests {
     #[test]
     fn road_point_tile_uses_the_preview_center_cell_convention() {
         let point = RoadPoint::new(4_066, 1_536).unwrap();
-        assert_eq!(road_point_tile_floor(point), Some(TileCoord { x: 16, y: 6 }));
+        assert_eq!(road_point_to_tile(point), Some(TileCoord { x: 16, y: 6 }));
         assert_eq!(
-            road_point_tile_floor(RoadPoint::from_tile(TileCoord { x: 16, y: 6 })),
+            road_point_to_tile(RoadPoint::from_tile(TileCoord { x: 16, y: 6 })),
             Some(TileCoord { x: 16, y: 6 })
         );
     }
