@@ -680,7 +680,12 @@ mod tests {
             let mut network = RoadGeometryNetwork::default();
             let plan = network
                 .prepare_add(&map, &roads, id, curve.clone(), profile.id)
-                .unwrap_or_else(|error| panic!("64-tile road rejected for profile {:?}: {error:?}", profile.id));
+                .unwrap_or_else(|error| {
+                    panic!(
+                        "64-tile road rejected for profile {:?}: {error:?}",
+                        profile.id
+                    )
+                });
             assert!(plan.work_units() <= MAX_ROAD_NETWORK_PLAN_WORK_UNITS);
             network.commit_add(&map, &roads, plan).unwrap();
             let centerline = network.segment(id).unwrap().centerline();
@@ -731,7 +736,11 @@ mod tests {
         let mut roads = RoadGraph::default();
         let mut network = RoadGeometryNetwork::default();
         for row in 0..21_i32 {
-            let (y, length) = if row == 0 { (20, 64) } else { (30 + (row - 1) * 5, 24) };
+            let (y, length) = if row == 0 {
+                (20, 64)
+            } else {
+                (30 + (row - 1) * 5, 24)
+            };
             let curve = RoadCurve::line(
                 RoadPoint::from_tile(TileCoord { x: 10, y }),
                 RoadPoint::from_tile(TileCoord { x: 10 + length, y }),

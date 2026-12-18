@@ -21,8 +21,8 @@ use simulation::CommandQueue;
 use super::{
     buildings::ClientBuildingIndex,
     camera::{
-        CameraRigState, CameraUpdateSet, CameraZoomFrameSuppression, CityCamera, PointerOverUi, screen_to_tile_3d,
-        tile_to_ground_xz,
+        CameraRigState, CameraUpdateSet, CameraZoomFrameSuppression, CityCamera, PointerOverUi,
+        screen_to_tile_3d, tile_to_ground_xz,
     },
     map::{ChunkRenderCache, MapUpdateSet, RemovePresentationState, RemoveTarget},
     road_rendering::{
@@ -2326,10 +2326,10 @@ mod tests {
     }
 
     #[test]
-    fn angle_snap_does_not_move_a_long_endpoint_far_from_the_selected_tile() {
+    fn angle_guide_does_not_snap_a_long_endpoint_far_from_the_selected_tile() {
         let start = RoadPoint::new(0, 0).unwrap();
         let end = RoadPoint::new(2_560, 2_000).unwrap();
-        assert_eq!(snap_road_angle_nearby(start, end), None);
+        assert_eq!(constrain_road_end(start, end, false, 96), end);
     }
 
     #[test]
@@ -2693,7 +2693,6 @@ mod tests {
             BuildTool::Zone(ZoneKind::Industrial, ZoneDensity::High)
         );
     }
-
 
     #[test]
     fn angle_guide_is_bounded_and_never_moves_a_clicked_road_tile() {
