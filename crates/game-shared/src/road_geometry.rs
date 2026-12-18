@@ -194,6 +194,10 @@ pub struct RoadCurve {
 }
 
 impl RoadCurve {
+    pub const fn is_line(&self) -> bool {
+        matches!(&self.kind, RoadCurveKind::Line { .. })
+    }
+
     pub fn line(start: RoadPoint, end: RoadPoint) -> Result<Self, RoadGeometryError> {
         if start == end {
             return Err(RoadGeometryError::DegenerateCurve);
@@ -258,9 +262,6 @@ impl RoadCurve {
     pub fn flatten(&self, options: RoadFlattenOptions) -> Result<RoadPolyline, RoadGeometryError> {
         if !options.is_valid() {
             return Err(RoadGeometryError::InvalidFlattenOptions);
-        }
-        if let RoadCurveKind::Line { start, end } = &self.kind {
-            return RoadPolyline::with_source_parameters(vec![*start, *end], vec![0, u32::MAX]);
         }
         let root = WorkingCurve::from(self);
         if root.is_degenerate() {
@@ -1354,11 +1355,17 @@ mod tests {
     }
 
     #[test]
-    fn straight_lines_preserve_two_endpoints_without_subdivision() {
+    fn straight_lines_are_split_to_the_configured_chord_limit() {
         let curve = RoadCurve::line(point(0, 0), point(256, 0)).unwrap();
         let polyline = curve.flatten(RoadFlattenOptions::default()).unwrap();
-        assert_eq!(polyline.points(), &[point(0, 0), point(256, 0)]);
-        assert_eq!(polyline.source_parameters(), &[0, u32::MAX]);
+        assert_eq!(polyline.points().first(), Some(&point(0, 0)));
+        assert_eq!(polyline.points().last(), Some(&point(256, 0)));
+        assert_eq!(polyline.points().len(), 5);
+        assert!(polyline.points().windows(2).all(|pair| {
+            let dx = i128::from(pair[1].x) - i128::from(pair[0].x);
+            let dy = i128::from(pair[1].y) - i128::from(pair[0].y);
+            dx * dx + dy * dy <= 64_i128 * 64_i128
+        }));
     }
 
     #[test]

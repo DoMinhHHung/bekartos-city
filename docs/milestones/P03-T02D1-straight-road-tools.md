@@ -1,6 +1,6 @@
 # P03-T02D1 — Profile Picker and Straight Road Tool
 
-Status: D1 implementation is on PR #12. D1.1 stabilization is being applied on `feat/p03-t02d1-straight-road-tools`; current-head CI and native desktop/touch acceptance must be re-run before merge.
+Status: D1 implementation is on PR #12. D1.1 hardening is tracked in `P03-T02D1.1-hardening.md`; current-head CI, startup smoke, and native desktop/touch acceptance remain merge gates.
 
 ## Scope
 

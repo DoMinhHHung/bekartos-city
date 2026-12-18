@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use bevy::{
     ecs::system::SystemParam,
     input::touch::Touches,
-    picking::{Pickable, hover::HoverMap},
+    picking::Pickable,
     prelude::*,
     ui_widgets::{Activate, Button, ScrollArea},
     window::PrimaryWindow,
@@ -21,7 +21,7 @@ use simulation::CommandQueue;
 use super::{
     buildings::ClientBuildingIndex,
     camera::{
-        CameraRigState, CameraUpdateSet, CameraZoomFrameSuppression, CityCamera, screen_to_tile_3d,
+        CameraRigState, CameraUpdateSet, CameraZoomFrameSuppression, CityCamera, PointerOverUi, screen_to_tile_3d,
         tile_to_ground_xz,
     },
     map::{ChunkRenderCache, MapUpdateSet, RemovePresentationState, RemoveTarget},
@@ -693,12 +693,6 @@ fn handle_keyboard_tool_and_remove(
     }
 }
 
-fn pointer_is_over_ui(hover_map: &HoverMap, ui_nodes: &Query<(), With<Node>>) -> bool {
-    hover_map
-        .values()
-        .any(|hits| hits.keys().any(|entity| ui_nodes.get(*entity).is_ok()))
-}
-
 fn resolve_remove_target(
     tile: TileCoord,
     map: &MapResource,
@@ -712,11 +706,7 @@ fn resolve_remove_target(
     {
         return Some(RemoveTarget::Building(id));
     }
-    if let Some((_, owners)) = geometry
-        .occupied_tiles()
-        .find(|(position, _)| **position == tile)
-        && let Some(segment_id) = owners.iter().next().copied()
-    {
+    if let Some(segment_id) = geometry.first_segment_at_tile(tile) {
         return Some(RemoveTarget::RoadGeometry {
             segment_id,
             position: tile,
@@ -740,8 +730,7 @@ fn update_remove_hover_target(
     geometry: Res<RoadGeometryNetwork>,
     buildings: Res<ClientBuildingIndex>,
     dialog: Res<PendingDemolitionDialog>,
-    hover_map: Res<HoverMap>,
-    ui_nodes: Query<(), With<Node>>,
+    over_ui: PointerOverUi,
     mut remove_state: ResMut<RemovePresentationState>,
 ) {
     if !remove_state.active {
@@ -750,7 +739,7 @@ fn update_remove_hover_target(
         }
         return;
     }
-    if dialog.pending.is_some() || pointer_is_over_ui(&hover_map, &ui_nodes) {
+    if dialog.pending.is_some() || over_ui.get() {
         if remove_state.hover_target.is_some() {
             remove_state.hover_target = None;
         }
@@ -788,8 +777,7 @@ fn handle_remove_mode_click(
     buildings: Res<ClientBuildingIndex>,
     remove_state: Res<RemovePresentationState>,
     gate: Res<WorldInputGate>,
-    hover_map: Res<HoverMap>,
-    ui_nodes: Query<(), With<Node>>,
+    over_ui: PointerOverUi,
     mut dialog: ResMut<PendingDemolitionDialog>,
     mut queue: ResMut<CommandQueue>,
     mut feedback: ResMut<QueueFullFeedback>,
@@ -797,7 +785,7 @@ fn handle_remove_mode_click(
     if gate.suppress_world_actions
         || !remove_state.active
         || dialog.pending.is_some()
-        || pointer_is_over_ui(&hover_map, &ui_nodes)
+        || over_ui.get()
     {
         return;
     }
@@ -1018,10 +1006,9 @@ fn send_mouse_build_requests(
     mut queue: ResMut<CommandQueue>,
     mut feedback: ResMut<QueueFullFeedback>,
     gate: Res<WorldInputGate>,
-    hover_map: Res<HoverMap>,
-    ui_nodes: Query<(), With<Node>>,
+    over_ui: PointerOverUi,
 ) {
-    if gate.suppress_world_actions || pointer_is_over_ui(&hover_map, &ui_nodes) {
+    if gate.suppress_world_actions || over_ui.get() {
         return;
     }
     if remove_state.active
@@ -1057,14 +1044,13 @@ fn send_touch_non_road_build_requests(
     mut queue: ResMut<CommandQueue>,
     mut feedback: ResMut<QueueFullFeedback>,
     gate: Res<WorldInputGate>,
-    hover_map: Res<HoverMap>,
-    ui_nodes: Query<(), With<Node>>,
+    over_ui: PointerOverUi,
 ) {
     if gate.suppress_world_actions
         || remove_state.active
         || dialog.pending.is_some()
         || selected_tool.0 == BuildTool::Road
-        || pointer_is_over_ui(&hover_map, &ui_nodes)
+        || over_ui.get()
     {
         return;
     }
@@ -1494,6 +1480,7 @@ fn spawn_road_placement_guide(mut commands: Commands) {
         RoadPlacementGuideText,
         Pickable::IGNORE,
         Node {
+            display: Display::None,
             position_type: PositionType::Absolute,
             left: Val::Px(12.0),
             bottom: Val::Px(12.0),
@@ -1672,13 +1659,18 @@ fn nearest_existing_snap(
         max_distance_quanta,
     )
 }
-fn snap_road_angle_nearby(start: RoadPoint, end: RoadPoint) -> Option<RoadPoint> {
-    const MAX_DEVIATION_QUANTA: i128 = 128;
-    let snapped = snap_road_angle(start, end)?;
-    let dx = i128::from(snapped.x()) - i128::from(end.x());
-    let dy = i128::from(snapped.y()) - i128::from(end.y());
-    let deviation_squared = dx.checked_mul(dx)?.checked_add(dy.checked_mul(dy)?)?;
-    (deviation_squared <= MAX_DEVIATION_QUANTA * MAX_DEVIATION_QUANTA).then_some(snapped)
+fn constrain_road_end(
+    start: RoadPoint,
+    raw_end: RoadPoint,
+    raw_on_road: bool,
+    max_distance_quanta: u64,
+) -> RoadPoint {
+    if raw_on_road {
+        return raw_end;
+    }
+    snap_road_angle(start, raw_end)
+        .and_then(|angled| nearest_snap_candidate(raw_end, [angled], max_distance_quanta))
+        .unwrap_or(raw_end)
 }
 
 fn snap_road_angle(start: RoadPoint, end: RoadPoint) -> Option<RoadPoint> {
@@ -1797,11 +1789,10 @@ fn handle_road_pointer_input(
     mut cache: ResMut<ChunkRenderCache>,
     mut placement_commands: RoadPlacementCommands<'_>,
     mut gate: ResMut<WorldInputGate>,
-    hover_map: Res<HoverMap>,
-    ui_nodes: Query<(), With<Node>>,
+    over_ui: PointerOverUi,
 ) {
     session.clear_terminal();
-    let pointer_over_ui = pointer_is_over_ui(&hover_map, &ui_nodes);
+    let pointer_over_ui = over_ui.get();
     if gate.suppress_world_actions
         || remove_state.active
         || dialog.pending.is_some()
@@ -1910,7 +1901,11 @@ fn handle_road_pointer_input(
         &world.map,
         world.snap.max_distance_quanta,
     );
-    let end = snapped.unwrap_or_else(|| snap_road_angle_nearby(start, raw_end).unwrap_or(raw_end));
+    let raw_on_road = road_point_tile_floor(raw_end)
+        .is_some_and(|tile| world.roads.has_road_tile(tile) || world.geometry.has_road_tile(tile));
+    let end = snapped.unwrap_or_else(|| {
+        constrain_road_end(start, raw_end, raw_on_road, world.snap.max_distance_quanta)
+    });
     session.update_preview(end);
     refresh_road_chunk_protection(&mut session, &mut cache, &world.map, start, Some(end));
 
@@ -2068,13 +2063,14 @@ fn update_road_placement_guide(
     selected: Res<SelectedRoadProfile>,
     status: Res<RoadPlacementPreviewStatus>,
     map: Res<MapResource>,
-    mut labels: Query<&mut Text, With<RoadPlacementGuideText>>,
+    mut labels: Query<(&mut Text, &mut Node), With<RoadPlacementGuideText>>,
     mut last: Local<Option<String>>,
 ) {
     let Some((start, end)) = session.preview() else {
         if last.as_deref() != Some("") {
-            for mut label in &mut labels {
+            for (mut label, mut node) in &mut labels {
                 *label = Text::new("");
+                node.display = Display::None;
             }
             *last = Some(String::new());
         }
@@ -2110,8 +2106,9 @@ fn update_road_placement_guide(
     if last.as_deref() == Some(text.as_str()) {
         return;
     }
-    for mut label in &mut labels {
+    for (mut label, mut node) in &mut labels {
         *label = Text::new(text.clone());
+        node.display = Display::Flex;
     }
     *last = Some(text);
 }
@@ -2695,5 +2692,30 @@ mod tests {
             selected.0,
             BuildTool::Zone(ZoneKind::Industrial, ZoneDensity::High)
         );
+    }
+
+
+    #[test]
+    fn angle_guide_is_bounded_and_never_moves_a_clicked_road_tile() {
+        let start = RoadPoint::from_tile(TileCoord { x: 8, y: 28 });
+        let far = RoadPoint::from_tile(TileCoord { x: 20, y: 27 });
+        assert_eq!(constrain_road_end(start, far, false, 96), far);
+        let near = RoadPoint::new(start.x() + 2_560, start.y() + 30).unwrap();
+        let aligned = RoadPoint::new(start.x() + 2_560, start.y()).unwrap();
+        assert_eq!(constrain_road_end(start, near, false, 96), aligned);
+        assert_eq!(constrain_road_end(start, near, true, 96), near);
+    }
+
+    #[test]
+    fn ui_features_required_by_the_client_are_compiled_in() {
+        let _ = bevy::ui::picking_backend::UiPickingPlugin;
+        let _ = bevy::ui_render::UiRenderPlugin;
+    }
+
+    #[test]
+    fn ui_profile_labels_use_only_ascii_glyphs() {
+        for profile in RoadProfileCatalog::builtin().iter() {
+            assert!(profile_option_label(profile).is_ascii());
+        }
     }
 }

@@ -2,6 +2,7 @@ use std::f32::consts::FRAC_PI_4;
 
 use bevy::{
     camera::ScalingMode,
+    ecs::system::SystemParam,
     input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollPixelsPerLine},
     picking::hover::HoverMap,
     prelude::*,
@@ -98,6 +99,22 @@ impl CapsLockResetTracker {
 
 #[derive(Component)]
 pub struct CityCamera;
+
+/// True while any mouse or touch pointer is over a pickable UI node.
+#[derive(SystemParam)]
+pub struct PointerOverUi<'w, 's> {
+    hover_map: Option<Res<'w, HoverMap>>,
+    nodes: Query<'w, 's, (), With<Node>>,
+}
+
+impl PointerOverUi<'_, '_> {
+    pub fn get(&self) -> bool {
+        self.hover_map.as_ref().is_some_and(|map| {
+            map.values()
+                .any(|hits| hits.keys().any(|entity| self.nodes.get(*entity).is_ok()))
+        })
+    }
+}
 
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct CameraUpdateSet;
@@ -217,11 +234,13 @@ fn zoom_camera(
     mut rig: ResMut<CameraRigState>,
     mut zoom_suppression: ResMut<CameraZoomFrameSuppression>,
     camera: Single<(&Camera, &mut Projection), With<CityCamera>>,
-    hover_map: Res<HoverMap>,
-    ui_nodes: Query<(), With<Node>>,
+    pointer_over_ui: PointerOverUi,
 ) {
+    if pointer_over_ui.get() {
+        return;
+    }
     let scroll = mouse_scroll.to_lines(&scroll_conversion).delta.y;
-    if scroll.abs() <= f32::EPSILON || pointer_is_over_ui(&hover_map, &ui_nodes) {
+    if scroll.abs() <= f32::EPSILON {
         return;
     }
 
@@ -247,12 +266,6 @@ fn zoom_camera(
 
     rig.zoom_scale = next_scale;
     orthographic.scale = next_scale;
-}
-
-fn pointer_is_over_ui(hover_map: &HoverMap, ui_nodes: &Query<(), With<Node>>) -> bool {
-    hover_map
-        .values()
-        .any(|hits| hits.keys().any(|entity| ui_nodes.get(*entity).is_ok()))
 }
 
 fn sync_camera_transform(
