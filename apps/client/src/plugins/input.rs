@@ -1096,7 +1096,8 @@ fn send_touch_non_road_build_requests(
     let camera_ref = *camera;
     let camera_transform = GlobalTransform::from(rig.compute_transform());
     for touch in touches.iter_just_pressed() {
-        if over_ui.get(PointerId::Touch(touch.id())) || over_ui.contains_position(touch.position()) {
+        if over_ui.get(PointerId::Touch(touch.id())) || over_ui.contains_position(touch.position())
+        {
             continue;
         }
         let Some(position) =
