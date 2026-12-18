@@ -871,7 +871,7 @@ fn handle_remove_mode_click(
                     dialog.pending = Some(PendingDemolition {
                         id: entry.id,
                         lot: entry.lot,
-                        kind: entry.kind,
+                        kind: entry.state.kind,
                     });
                 }
             }
