@@ -1091,9 +1091,7 @@ fn send_touch_non_road_build_requests(
     let camera_ref = *camera;
     let camera_transform = GlobalTransform::from(rig.compute_transform());
     for touch in touches.iter_just_pressed() {
-        if over_ui.get(PointerId::Touch(touch.id()))
-            || over_ui.contains_position(touch.position())
-        {
+        if over_ui.get(PointerId::Touch(touch.id())) || over_ui.contains_position(touch.position()) {
             continue;
         }
         let Some(position) =
@@ -1551,8 +1549,20 @@ fn spawn_road_placement_guide(mut commands: Commands) {
 fn road_point_to_tile(point: RoadPoint) -> Option<TileCoord> {
     let half_tile = ROAD_GEOMETRY_QUANTA_PER_TILE / 2;
     Some(TileCoord {
-        x: i32::try_from(point.x().checked_add(half_tile)?.div_euclid(ROAD_GEOMETRY_QUANTA_PER_TILE)).ok()?,
-        y: i32::try_from(point.y().checked_add(half_tile)?.div_euclid(ROAD_GEOMETRY_QUANTA_PER_TILE)).ok()?,
+        x: i32::try_from(
+            point
+                .x()
+                .checked_add(half_tile)?
+                .div_euclid(ROAD_GEOMETRY_QUANTA_PER_TILE),
+        )
+        .ok()?,
+        y: i32::try_from(
+            point
+                .y()
+                .checked_add(half_tile)?
+                .div_euclid(ROAD_GEOMETRY_QUANTA_PER_TILE),
+        )
+        .ok()?,
     })
 }
 
@@ -1824,8 +1834,7 @@ fn road_placement_preview_cost(
         .and_then(|length| length.checked_div(256))
         .and_then(|length_tiles| length_tiles.checked_add(1))
         .ok_or_else(|| "Road cost overflow".to_owned())?;
-    let tile_count = i64::try_from(tile_count)
-        .map_err(|_| "Road cost overflow".to_owned())?;
+    let tile_count = i64::try_from(tile_count).map_err(|_| "Road cost overflow".to_owned())?;
     let cost = profile
         .cost
         .cost_per_tile_minor_units

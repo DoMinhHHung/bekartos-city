@@ -100,21 +100,20 @@ impl CapsLockResetTracker {
 #[derive(Component)]
 pub struct CityCamera;
 
+type PointerUiNodeData = (
+    &'static Node,
+    &'static ComputedNode,
+    &'static UiGlobalTransform,
+    Option<&'static CalculatedClip>,
+    Option<&'static Pickable>,
+);
+type PointerUiNodeQuery<'w, 's> = Query<'w, 's, PointerUiNodeData>;
+
 /// UI hit testing scoped to the pointer performing the action.
 #[derive(SystemParam)]
 pub struct PointerOverUi<'w, 's> {
     hover_map: Option<Res<'w, HoverMap>>,
-    nodes: Query<
-        'w,
-        's,
-        (
-            &'static Node,
-            &'static ComputedNode,
-            &'static UiGlobalTransform,
-            Option<&'static CalculatedClip>,
-            Option<&'static Pickable>,
-        ),
-    >,
+    nodes: PointerUiNodeQuery<'w, 's>,
 }
 
 impl PointerOverUi<'_, '_> {
