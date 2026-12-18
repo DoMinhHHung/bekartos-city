@@ -372,7 +372,7 @@ impl RoadGeometryNetwork {
             .revision
             .checked_add(1)
             .ok_or(RoadGeometryNetworkError::WorkLimitExceeded)?;
-        let changed_tiles = union_index_tiles(self, &next);
+        let changed_tiles = changed_index_tiles(self, &next);
         if changed_tiles.len() > MAX_CURVED_ROAD_INDEX_TILES {
             return Err(RoadGeometryNetworkError::WorkLimitExceeded);
         }
@@ -468,7 +468,7 @@ impl RoadGeometryNetwork {
             .revision
             .checked_add(1)
             .ok_or(RoadGeometryNetworkError::WorkLimitExceeded)?;
-        let changed_tiles = union_index_tiles(self, &next);
+        let changed_tiles = changed_index_tiles(self, &next);
         if changed_tiles.len() > MAX_CURVED_ROAD_INDEX_TILES {
             return Err(RoadGeometryNetworkError::WorkLimitExceeded);
         }
@@ -609,13 +609,20 @@ fn graph_segment_snapshot(roads: &RoadGraph) -> Vec<RoadTopologySegment> {
         .collect()
 }
 
-fn union_index_tiles(first: &RoadGeometryNetwork, second: &RoadGeometryNetwork) -> Vec<TileCoord> {
-    let mut tiles = BTreeSet::new();
-    tiles.extend(first.occupied_by_tile.keys().copied());
-    tiles.extend(first.frontage_by_tile.keys().copied());
-    tiles.extend(second.occupied_by_tile.keys().copied());
-    tiles.extend(second.frontage_by_tile.keys().copied());
-    tiles.into_iter().collect()
+fn changed_index_tiles(first: &RoadGeometryNetwork, second: &RoadGeometryNetwork) -> Vec<TileCoord> {
+    let mut candidates = BTreeSet::new();
+    candidates.extend(first.occupied_by_tile.keys().copied());
+    candidates.extend(first.frontage_by_tile.keys().copied());
+    candidates.extend(second.occupied_by_tile.keys().copied());
+    candidates.extend(second.frontage_by_tile.keys().copied());
+
+    candidates
+        .into_iter()
+        .filter(|tile| {
+            first.occupied_by_tile.get(tile) != second.occupied_by_tile.get(tile)
+                || first.frontage_by_tile.get(tile) != second.frontage_by_tile.get(tile)
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -657,6 +664,70 @@ mod tests {
                 .prepare_add(&map, &roads, id, curve, profile_ids::SMALL_TWO_LANE_TWO_WAY)
                 .unwrap_err(),
             RoadGeometryNetworkError::InvalidSegmentReservation
+        );
+    }
+
+    #[test]
+    fn detached_geometry_mutations_only_report_their_changed_index_tiles() {
+        let map = MapResource::from_config(&AppConfig {
+            map_width_tiles: 128,
+            map_height_tiles: 128,
+            infinite_world: false,
+            ..AppConfig::default()
+        });
+        let point = |x: i32, y: i32| RoadPoint::from_tile(TileCoord { x, y });
+        let mut roads = RoadGraph::default();
+        let mut network = RoadGeometryNetwork::default();
+
+        let first_id = roads.reserve_segment_id().unwrap();
+        let first_curve = RoadCurve::line(point(10, 10), point(20, 10)).unwrap();
+        let first_plan = network
+            .prepare_add(
+                &map,
+                &roads,
+                first_id,
+                first_curve,
+                profile_ids::SMALL_TWO_LANE_TWO_WAY,
+            )
+            .unwrap();
+        network.commit_add(&map, &roads, first_plan).unwrap();
+        let first_tiles: BTreeSet<_> = network
+            .occupied_tiles()
+            .map(|(tile, _)| *tile)
+            .chain(network.frontage_tiles().map(|(tile, _)| *tile))
+            .collect();
+
+        let second_id = roads.reserve_segment_id().unwrap();
+        let second_curve = RoadCurve::line(point(80, 80), point(90, 80)).unwrap();
+        let second_plan = network
+            .prepare_add(
+                &map,
+                &roads,
+                second_id,
+                second_curve,
+                profile_ids::SMALL_TWO_LANE_TWO_WAY,
+            )
+            .unwrap();
+        let add_change = network.commit_add(&map, &roads, second_plan).unwrap();
+
+        assert!(!add_change.changed_tiles().is_empty());
+        assert!(
+            add_change
+                .changed_tiles()
+                .iter()
+                .all(|tile| !first_tiles.contains(tile)),
+            "adding a detached segment must not invalidate the first segment's index tiles"
+        );
+
+        let remove_plan = network.prepare_remove(&roads, second_id).unwrap();
+        let remove_change = network.commit_remove(&roads, remove_plan).unwrap();
+        assert!(!remove_change.changed_tiles().is_empty());
+        assert!(
+            remove_change
+                .changed_tiles()
+                .iter()
+                .all(|tile| !first_tiles.contains(tile)),
+            "removing a detached segment must not invalidate the first segment's index tiles"
         );
     }
 

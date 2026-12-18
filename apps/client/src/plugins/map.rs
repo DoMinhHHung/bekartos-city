@@ -238,22 +238,25 @@ fn collect_dirty_chunks(
     mut road_index: ResMut<RoadRenderIndex>,
 ) {
     let halo = road_halo_tiles(map.tile_size_meters);
-    let mut road_changed_positions = BTreeSet::new();
-    for change in road_changes.read() {
+    let road_changed_positions: BTreeSet<_> =
+        road_changes.read().map(|change| change.position).collect();
+    if !road_changed_positions.is_empty() {
         road_index.invalidate();
-        road_changed_positions.insert(change.position);
+    }
+    let mut affected_road_chunks = BTreeSet::new();
+    for position in &road_changed_positions {
         for dy in -halo..=halo {
             for dx in -halo..=halo {
-                if let (Some(nx), Some(ny)) = (
-                    change.position.x.checked_add(dx),
-                    change.position.y.checked_add(dy),
-                ) && let Some(chunk) = map.chunk_of(TileCoord { x: nx, y: ny })
+                if let (Some(nx), Some(ny)) =
+                    (position.x.checked_add(dx), position.y.checked_add(dy))
+                    && let Some(chunk) = map.chunk_of(TileCoord { x: nx, y: ny })
                 {
-                    cache.road_dirty.insert(chunk);
+                    affected_road_chunks.insert(chunk);
                 }
             }
         }
     }
+    cache.road_dirty.extend(affected_road_chunks);
     for change in tile_changes.read() {
         // Road commits also emit TileChanged. The terrain/zone meshes are unchanged
         // for those positions, so keep this invalidation on the road-only path.
