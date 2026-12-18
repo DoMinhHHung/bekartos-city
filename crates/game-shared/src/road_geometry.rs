@@ -1354,17 +1354,11 @@ mod tests {
     }
 
     #[test]
-    fn straight_lines_are_split_to_the_configured_chord_limit() {
+    fn straight_lines_preserve_two_endpoints_without_subdivision() {
         let curve = RoadCurve::line(point(0, 0), point(256, 0)).unwrap();
         let polyline = curve.flatten(RoadFlattenOptions::default()).unwrap();
-        assert_eq!(polyline.points().first(), Some(&point(0, 0)));
-        assert_eq!(polyline.points().last(), Some(&point(256, 0)));
-        assert_eq!(polyline.points().len(), 5);
-        assert!(polyline.points().windows(2).all(|pair| {
-            let dx = i128::from(pair[1].x) - i128::from(pair[0].x);
-            let dy = i128::from(pair[1].y) - i128::from(pair[0].y);
-            dx * dx + dy * dy <= 64_i128 * 64_i128
-        }));
+        assert_eq!(polyline.points(), &[point(0, 0), point(256, 0)]);
+        assert_eq!(polyline.source_parameters(), &[0, u32::MAX]);
     }
 
     #[test]
