@@ -4,7 +4,7 @@ use bevy::{
     camera::ScalingMode,
     ecs::system::SystemParam,
     input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollPixelsPerLine},
-    picking::{hover::HoverMap, pointer::PointerId, Pickable},
+    picking::{Pickable, hover::HoverMap, pointer::PointerId},
     prelude::*,
     window::PrimaryWindow,
 };
@@ -126,14 +126,15 @@ impl PointerOverUi<'_, '_> {
 
     /// Tests position directly to cover same-frame touch releases.
     pub fn contains_position(&self, position: Vec2) -> bool {
-        self.nodes.iter().any(|(node, computed, transform, clip, pickable)| {
-            node.display != Display::None
-                && pickable.is_none_or(|pickable| {
-                    pickable.is_hoverable || pickable.should_block_lower
-                })
-                && computed.contains_point(*transform, position)
-                && clip.is_none_or(|clip| clip.contains_point(position))
-        })
+        self.nodes
+            .iter()
+            .any(|(node, computed, transform, clip, pickable)| {
+                node.display != Display::None
+                    && pickable
+                        .is_none_or(|pickable| pickable.is_hoverable || pickable.should_block_lower)
+                    && computed.contains_point(*transform, position)
+                    && clip.is_none_or(|clip| clip.contains_point(position))
+            })
     }
 }
 

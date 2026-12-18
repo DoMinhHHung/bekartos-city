@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use bevy::{
     ecs::system::SystemParam,
     input::touch::Touches,
-    picking::{pointer::PointerId, Pickable},
+    picking::{Pickable, pointer::PointerId},
     prelude::*,
     ui_widgets::{Activate, Button, ScrollArea},
     window::PrimaryWindow,
@@ -820,11 +820,14 @@ fn handle_remove_mode_click(
     }
 
     let pointer = if mouse_buttons.just_pressed(MouseButton::Left) {
-        window.cursor_position().map(|position| (PointerId::Mouse, position))
+        window
+            .cursor_position()
+            .map(|position| (PointerId::Mouse, position))
     } else {
-        touches.iter_just_pressed().next().map(|touch| {
-            (PointerId::Touch(touch.id()), touch.position())
-        })
+        touches
+            .iter_just_pressed()
+            .next()
+            .map(|touch| (PointerId::Touch(touch.id()), touch.position()))
     };
     let Some((pointer_id, pointer_position)) = pointer else {
         return;
@@ -1042,7 +1045,9 @@ fn send_mouse_build_requests(
 ) {
     if gate.suppress_world_actions
         || over_ui.get(PointerId::Mouse)
-        || window.cursor_position().is_some_and(|position| over_ui.contains_position(position))
+        || window
+            .cursor_position()
+            .is_some_and(|position| over_ui.contains_position(position))
     {
         return;
     }
@@ -1091,7 +1096,9 @@ fn send_touch_non_road_build_requests(
     let camera_ref = *camera;
     let camera_transform = GlobalTransform::from(rig.compute_transform());
     for touch in touches.iter_just_pressed() {
-        if over_ui.get(PointerId::Touch(touch.id())) || over_ui.contains_position(touch.position()) {
+        if over_ui.get(PointerId::Touch(touch.id()))
+            || over_ui.contains_position(touch.position())
+        {
             continue;
         }
         let Some(position) =

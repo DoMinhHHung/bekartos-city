@@ -609,7 +609,10 @@ fn graph_segment_snapshot(roads: &RoadGraph) -> Vec<RoadTopologySegment> {
         .collect()
 }
 
-fn changed_index_tiles(first: &RoadGeometryNetwork, second: &RoadGeometryNetwork) -> Vec<TileCoord> {
+fn changed_index_tiles(
+    first: &RoadGeometryNetwork,
+    second: &RoadGeometryNetwork,
+) -> Vec<TileCoord> {
     let mut candidates = BTreeSet::new();
     candidates.extend(first.occupied_by_tile.keys().copied());
     candidates.extend(first.frontage_by_tile.keys().copied());
