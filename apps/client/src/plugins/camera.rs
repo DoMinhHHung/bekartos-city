@@ -265,9 +265,9 @@ fn zoom_camera(
     pointer_over_ui: PointerOverUi,
 ) {
     if pointer_over_ui.get(PointerId::Mouse)
-        || window
-            .cursor_position()
-            .is_some_and(|position| pointer_over_ui.contains_position(position, window.scale_factor()))
+        || window.cursor_position().is_some_and(|position| {
+            pointer_over_ui.contains_position(position, window.scale_factor())
+        })
     {
         return;
     }

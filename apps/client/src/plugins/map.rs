@@ -599,7 +599,10 @@ mod chunk_budget_tests {
             before,
             after: changed_zone,
         };
-        assert!(tile_change_requires_base_chunk_dirty(&zone_change, &road_positions));
+        assert!(tile_change_requires_base_chunk_dirty(
+            &zone_change,
+            &road_positions
+        ));
 
         let road_only = TileChanged {
             position,
@@ -609,14 +612,20 @@ mod chunk_budget_tests {
                 ..default()
             },
         };
-        assert!(!tile_change_requires_base_chunk_dirty(&road_only, &road_positions));
+        assert!(!tile_change_requires_base_chunk_dirty(
+            &road_only,
+            &road_positions
+        ));
 
         let unrelated_zone = TileChanged {
             position: TileCoord { x: 8, y: 9 },
             before: TileData::default(),
             after: changed_zone,
         };
-        assert!(tile_change_requires_base_chunk_dirty(&unrelated_zone, &road_positions));
+        assert!(tile_change_requires_base_chunk_dirty(
+            &unrelated_zone,
+            &road_positions
+        ));
     }
 
     #[test]

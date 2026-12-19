@@ -224,7 +224,7 @@ struct RoadProfileScrollStart {
 
 impl RoadProfileScrollStart {
     fn capture(&mut self, pointer: PointerId, scroll: Vec2) -> bool {
-        if self.pointer.is_some() {
+        if self.pointer.is_some() || matches!(pointer, PointerId::Custom(_)) {
             return false;
         }
         self.pointer = Some(pointer);
@@ -833,8 +833,7 @@ fn handle_remove_mode_click(
     let Some((pointer_id, pointer_position)) = pointer else {
         return;
     };
-    if over_ui.get(pointer_id)
-        || over_ui.contains_position(pointer_position, window.scale_factor())
+    if over_ui.get(pointer_id) || over_ui.contains_position(pointer_position, window.scale_factor())
     {
         return;
     }
@@ -1100,7 +1099,8 @@ fn send_touch_non_road_build_requests(
     let camera_ref = *camera;
     let camera_transform = GlobalTransform::from(rig.compute_transform());
     for touch in touches.iter_just_pressed() {
-        if over_ui.get(PointerId::Touch(touch.id())) || over_ui.contains_position(touch.position(), window.scale_factor())
+        if over_ui.get(PointerId::Touch(touch.id()))
+            || over_ui.contains_position(touch.position(), window.scale_factor())
         {
             continue;
         }
@@ -1509,11 +1509,11 @@ fn release_finished_road_profile_scroll(
     };
     let touch_released = match pointer {
         PointerId::Touch(id) => touches.just_released(id),
-        PointerId::Mouse => false,
+        PointerId::Mouse | PointerId::Custom(_) => false,
     };
     let touch_cancelled = match pointer {
         PointerId::Touch(id) => touches.just_canceled(id),
-        PointerId::Mouse => false,
+        PointerId::Mouse | PointerId::Custom(_) => false,
     };
     if road_profile_scroll_should_release(
         pointer,
@@ -1534,6 +1534,7 @@ fn road_profile_scroll_should_release(
     match pointer {
         PointerId::Mouse => mouse_left_released,
         PointerId::Touch(_) => touch_released || touch_cancelled,
+        PointerId::Custom(_) => false,
     }
 }
 
@@ -1694,9 +1695,7 @@ fn project_point_to_segment(
 ) -> Option<RoadPoint> {
     let dx = i128::from(end.x().checked_sub(start.x())?);
     let dy = i128::from(end.y().checked_sub(start.y())?);
-    let length_squared = dx
-        .checked_mul(dx)?
-        .checked_add(dy.checked_mul(dy)?)?;
+    let length_squared = dx.checked_mul(dx)?.checked_add(dy.checked_mul(dy)?)?;
     if length_squared == 0 {
         return None;
     }
@@ -1919,7 +1918,9 @@ fn handle_road_pointer_input(
             RoadPointerSource::Touch(id) => touches
                 .get_pressed(id)
                 .or_else(|| touches.get_released(id))
-                .is_some_and(|touch| over_ui.contains_position(touch.position(), window.scale_factor())),
+                .is_some_and(|touch| {
+                    over_ui.contains_position(touch.position(), window.scale_factor())
+                }),
         };
         over_ui.get(source.pointer_id()) || position_over_ui
     });
@@ -1982,7 +1983,9 @@ fn handle_road_pointer_input(
             let Some(position) = window.cursor_position() else {
                 return;
             };
-            if over_ui.get(PointerId::Mouse) || over_ui.contains_position(position, window.scale_factor()) {
+            if over_ui.get(PointerId::Mouse)
+                || over_ui.contains_position(position, window.scale_factor())
+            {
                 gate.suppress_world_actions = true;
                 return;
             }
@@ -2035,7 +2038,8 @@ fn handle_road_pointer_input(
         }
         return;
     };
-    if over_ui.get(source.pointer_id()) || over_ui.contains_position(pointer, window.scale_factor()) {
+    if over_ui.get(source.pointer_id()) || over_ui.contains_position(pointer, window.scale_factor())
+    {
         release_road_session(&mut session, &mut cache, RoadPlacementState::Cancelled);
         gate.suppress_world_actions = true;
         return;
@@ -2599,12 +2603,42 @@ mod tests {
 
     #[test]
     fn picker_scroll_capture_is_owned_by_one_pointer_until_release() {
-        assert!(road_profile_scroll_should_release(PointerId::Touch(7), false, true, false));
-        assert!(road_profile_scroll_should_release(PointerId::Touch(7), false, false, true));
-        assert!(!road_profile_scroll_should_release(PointerId::Touch(7), true, false, false));
-        assert!(!road_profile_scroll_should_release(PointerId::Touch(7), false, false, false));
-        assert!(road_profile_scroll_should_release(PointerId::Mouse, true, false, false));
-        assert!(!road_profile_scroll_should_release(PointerId::Mouse, false, true, true));
+        assert!(road_profile_scroll_should_release(
+            PointerId::Touch(7),
+            false,
+            true,
+            false
+        ));
+        assert!(road_profile_scroll_should_release(
+            PointerId::Touch(7),
+            false,
+            false,
+            true
+        ));
+        assert!(!road_profile_scroll_should_release(
+            PointerId::Touch(7),
+            true,
+            false,
+            false
+        ));
+        assert!(!road_profile_scroll_should_release(
+            PointerId::Touch(7),
+            false,
+            false,
+            false
+        ));
+        assert!(road_profile_scroll_should_release(
+            PointerId::Mouse,
+            true,
+            false,
+            false
+        ));
+        assert!(!road_profile_scroll_should_release(
+            PointerId::Mouse,
+            false,
+            true,
+            true
+        ));
         let mut capture = RoadProfileScrollStart::default();
         assert!(capture.capture(PointerId::Touch(7), Vec2::new(0.0, 24.0)));
         assert!(!capture.capture(PointerId::Touch(9), Vec2::new(0.0, 48.0)));

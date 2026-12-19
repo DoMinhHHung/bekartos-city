@@ -469,15 +469,13 @@ impl RoadPolyline {
         let mut intersections = std::collections::BTreeMap::new();
         for first_index in 0..first_count {
             for second_index in 0..second_count {
-                if let Some((point, first_t, second_t)) =
-                    intersect_line_segments_with_quantization(
-                        self.points[first_index],
-                        self.points[first_index + 1],
-                        other.points[second_index],
-                        other.points[second_index + 1],
-                        allow_quantized_intersections,
-                    )?
-                {
+                if let Some((point, first_t, second_t)) = intersect_line_segments_with_quantization(
+                    self.points[first_index],
+                    self.points[first_index + 1],
+                    other.points[second_index],
+                    other.points[second_index + 1],
+                    allow_quantized_intersections,
+                )? {
                     let first_source_parameter = interpolate_source_parameter(
                         self.source_parameters[first_index],
                         self.source_parameters[first_index + 1],
@@ -1170,7 +1168,13 @@ fn intersect_line_segments(
     second_start: RoadPoint,
     second_end: RoadPoint,
 ) -> Result<Option<(RoadPoint, SegmentParameter, SegmentParameter)>, RoadGeometryError> {
-    intersect_line_segments_with_quantization(first_start, first_end, second_start, second_end, false)
+    intersect_line_segments_with_quantization(
+        first_start,
+        first_end,
+        second_start,
+        second_end,
+        false,
+    )
 }
 
 fn intersect_line_segments_with_quantization(
