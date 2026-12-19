@@ -3,18 +3,22 @@ use std::collections::BTreeSet;
 use bevy::{
     ecs::system::SystemParam,
     input::touch::Touches,
-    picking::{Pickable, pointer::PointerId},
+    picking::{
+        Pickable,
+        pointer::{PointerButton, PointerId},
+    },
     prelude::*,
     ui_widgets::{Activate, Button, ScrollArea},
     window::PrimaryWindow,
 };
 use game_shared::{
-    BuildKind, BuildRequested, BuildingId, BuildingKind, CityBudget, CreateBuildingRequested,
-    DemolishBuildingRequested, DemolitionApproval, LotId, MapResource,
-    ROAD_GEOMETRY_QUANTA_PER_TILE, RemovalPolicy, RoadClass, RoadCurve,
-    RoadCurveSegmentRemovalRequested, RoadCurveSegmentRequested, RoadGeometryNetwork, RoadGraph,
-    RoadPoint, RoadPolyline, RoadProfileCatalog, RoadProfileId, RoadSurface, TileCoord, TileData,
-    ZoneDensity, ZoneKind, build_request_changes_zone, profile_ids,
+    BuildAction, BuildKind, BuildOutcome, BuildOutcomeStatus, BuildRejectionReason, BuildRequested,
+    BuildingId, BuildingKind, CityBudget, CreateBuildingRequested, DemolishBuildingRequested,
+    DemolitionApproval, LotId, MapResource, ROAD_GEOMETRY_QUANTA_PER_TILE, RemovalPolicy,
+    RoadClass, RoadCurve, RoadCurveSegmentRemovalRequested, RoadCurveSegmentRequested,
+    RoadGeometryNetwork, RoadGeometryNetworkError, RoadGraph, RoadPoint, RoadPolyline,
+    RoadProfileCatalog, RoadProfileId, RoadSurface, TileCoord, TileData, ZoneDensity, ZoneKind,
+    build_request_changes_zone, profile_ids,
 };
 use simulation::CommandQueue;
 
@@ -310,17 +314,29 @@ struct RoadProfilePickerUiParams<'w, 's> {
 
 const COMMAND_QUEUE_FULL_FEEDBACK_SECONDS: f32 = 3.0;
 
+const QUEUE_FULL_MESSAGE: &str = "Command queue is full. Wait for pending actions, then retry.";
+
 #[derive(Resource, Default)]
 struct QueueFullFeedback {
     remaining_seconds: f32,
     visible: bool,
+    message: Option<String>,
+    dirty: bool,
 }
 
 impl QueueFullFeedback {
     fn record_enqueue_result(&mut self, accepted: bool) {
         if !accepted {
             self.remaining_seconds = COMMAND_QUEUE_FULL_FEEDBACK_SECONDS;
+            self.message = None;
+            self.dirty = true;
         }
+    }
+
+    fn record_rejection(&mut self, message: String) {
+        self.remaining_seconds = COMMAND_QUEUE_FULL_FEEDBACK_SECONDS;
+        self.message = Some(message);
+        self.dirty = true;
     }
 
     fn tick(&mut self, delta_seconds: f32) -> bool {
@@ -536,7 +552,8 @@ impl Plugin for InputPlugin {
                 update_road_preview,
                 update_road_placement_guide,
                 update_placement_preview,
-                update_queue_full_feedback,
+                collect_road_rejections,
+                update_queue_full_feedback.after(collect_road_rejections),
             )
                 .chain()
                 .in_set(RoadPreviewUpdateSet),
@@ -631,6 +648,78 @@ fn spawn_queue_full_feedback(mut commands: Commands) {
         });
 }
 
+/// Road-related rejections decided by the simulation after the command was queued.
+fn road_rejection_message(reason: BuildRejectionReason) -> String {
+    match reason {
+        BuildRejectionReason::InsufficientFunds => "Not enough funds for this road.".into(),
+        BuildRejectionReason::CurvedRoadRequiresSegmentRemoval => {
+            "Roads drawn with the road tool are removed with Remove, not Clear.".into()
+        }
+        BuildRejectionReason::RoadGeometry(error) => match error {
+            RoadGeometryNetworkError::WorkLimitExceeded
+            | RoadGeometryNetworkError::TooManySegments => {
+                "The road network is too complex for this command. Try a shorter road.".into()
+            }
+            RoadGeometryNetworkError::OutOfBounds => "This road leaves the map.".into(),
+            RoadGeometryNetworkError::ZoneOccupiesRoad => {
+                "A zoned tile is in the way of this road.".into()
+            }
+            RoadGeometryNetworkError::Topology(_) | RoadGeometryNetworkError::Geometry(_) => {
+                "This road cannot join the existing roads there. Move the end onto a junction or a tile center."
+                    .into()
+            }
+            RoadGeometryNetworkError::Footprint(_) => {
+                "This road does not fit here (too close to another road or to water).".into()
+            }
+            RoadGeometryNetworkError::DuplicateSegmentId
+            | RoadGeometryNetworkError::InvalidSegmentReservation
+            | RoadGeometryNetworkError::SegmentNotFound
+            | RoadGeometryNetworkError::StalePlan
+            | RoadGeometryNetworkError::TileSizeChanged
+            | RoadGeometryNetworkError::CostOverflow => {
+                "The road network changed while this action was being processed. Try again.".into()
+            }
+            RoadGeometryNetworkError::InvalidProfile(_) => {
+                "The selected road profile is unavailable. Choose another profile and try again.".into()
+            }
+        },
+        BuildRejectionReason::InvalidRoadCommand => "This road command is invalid.".into(),
+        BuildRejectionReason::NoRoadAccess => "This location does not have road access.".into(),
+        BuildRejectionReason::OccupiedByRoad => "A road already occupies this tile.".into(),
+        BuildRejectionReason::RoadGraph(_) => {
+            "This road conflicts with the existing road network.".into()
+        }
+        BuildRejectionReason::Lot(_)
+        | BuildRejectionReason::InvalidLot
+        | BuildRejectionReason::LotOccupied(_)
+        | BuildRejectionReason::BuildingNotFound(_)
+        | BuildRejectionReason::InvalidBuildingState
+        | BuildRejectionReason::BuildingIdExhausted
+        | BuildRejectionReason::ConfirmationRequired => {
+            "This action cannot be completed here. Check the selected tile and try again.".into()
+        }
+    }
+}
+
+fn collect_road_rejections(
+    mut outcomes: MessageReader<BuildOutcome>,
+    mut feedback: ResMut<QueueFullFeedback>,
+) {
+    for outcome in outcomes.read() {
+        let BuildOutcomeStatus::Rejected(reason) = outcome.status else {
+            continue;
+        };
+        if matches!(
+            outcome.action,
+            BuildAction::PlaceRoadCurve { .. }
+                | BuildAction::RemoveRoadCurve { .. }
+                | BuildAction::ClearTile { .. }
+        ) {
+            feedback.record_rejection(road_rejection_message(reason));
+        }
+    }
+}
+
 fn update_queue_full_feedback(
     time: Res<Time>,
     mut feedback: ResMut<QueueFullFeedback>,
@@ -639,9 +728,14 @@ fn update_queue_full_feedback(
 ) {
     let was_visible = feedback.visible;
     let is_visible = feedback.tick(time.delta_secs());
-    if was_visible == is_visible {
+    let changed = std::mem::take(&mut feedback.dirty);
+    if was_visible == is_visible && !changed {
         return;
     }
+    let message = feedback
+        .message
+        .clone()
+        .unwrap_or_else(|| QUEUE_FULL_MESSAGE.to_string());
     for mut node in &mut roots {
         node.display = if is_visible {
             Display::Flex
@@ -651,7 +745,7 @@ fn update_queue_full_feedback(
     }
     for mut label in &mut labels {
         *label = if is_visible {
-            Text::new("Command queue is full. Wait for pending actions, then retry.")
+            Text::new(message.clone())
         } else {
             Text::new("")
         };
@@ -740,14 +834,16 @@ fn resolve_remove_target(
     {
         return Some(RemoveTarget::Building(id));
     }
+    // Legacy roads keep their `main` behaviour: a tile that also carries a geometry
+    // segment never silently turns a legacy removal into a whole-segment removal.
+    if roads.has_road_tile(tile) {
+        return Some(RemoveTarget::Road(tile));
+    }
     if let Some(segment_id) = geometry.first_segment_at_tile(tile) {
         return Some(RemoveTarget::RoadGeometry {
             segment_id,
             position: tile,
         });
-    }
-    if roads.has_road_tile(tile) {
-        return Some(RemoveTarget::Road(tile));
     }
     if map.tile(tile).is_some_and(|t| t.zone != ZoneKind::None) {
         return Some(RemoveTarget::Zone(tile));
@@ -1376,7 +1472,8 @@ fn spawn_road_profile_picker(mut commands: Commands) {
                 else {
                     return;
                 };
-                if !start.owns(drag.pointer.id)
+                if drag.button != PointerButton::Primary
+                    || !start.owns(drag.pointer.id)
                     || node.overflow.y != OverflowAxis::Scroll
                     || !ui_scale.0.is_finite()
                     || ui_scale.0 <= 0.0
@@ -1396,6 +1493,9 @@ fn spawn_road_profile_picker(mut commands: Commands) {
                 (&ComputedNode, &mut RoadProfileScrollStart),
                 With<RoadProfilePickerRoot>,
             >| {
+                if drag.button != PointerButton::Primary {
+                    return;
+                }
                 let Ok((computed, mut start)) = scroll_areas.single_mut() else {
                     return;
                 };
@@ -1517,7 +1617,7 @@ fn release_finished_road_profile_scroll(
     };
     if road_profile_scroll_should_release(
         pointer,
-        mouse_buttons.just_released(MouseButton::Left),
+        !mouse_buttons.pressed(MouseButton::Left),
         touch_released,
         touch_cancelled,
     ) {
@@ -1527,12 +1627,12 @@ fn release_finished_road_profile_scroll(
 
 fn road_profile_scroll_should_release(
     pointer: PointerId,
-    mouse_left_released: bool,
+    mouse_left_up: bool,
     touch_released: bool,
     touch_cancelled: bool,
 ) -> bool {
     match pointer {
-        PointerId::Mouse => mouse_left_released,
+        PointerId::Mouse => mouse_left_up,
         PointerId::Touch(_) => touch_released || touch_cancelled,
         PointerId::Custom(_) => false,
     }
@@ -2942,5 +3042,102 @@ mod tests {
         for profile in RoadProfileCatalog::builtin().iter() {
             assert!(profile_option_label(profile).is_ascii());
         }
+    }
+
+    #[test]
+    fn rejected_road_command_is_shown_to_the_player() {
+        let mut app = App::new();
+        app.init_resource::<Time>()
+            .init_resource::<QueueFullFeedback>()
+            .add_message::<BuildOutcome>()
+            .add_systems(Startup, spawn_queue_full_feedback)
+            .add_systems(
+                Update,
+                (collect_road_rejections, update_queue_full_feedback).chain(),
+            );
+        app.update();
+        app.world_mut().write_message(BuildOutcome {
+            action: BuildAction::PlaceRoadCurve {
+                segment_id: None,
+                profile_id: profile_ids::SMALL_TWO_LANE_TWO_WAY,
+                start: RoadPoint::from_tile(TileCoord { x: 1, y: 1 }),
+                end: RoadPoint::from_tile(TileCoord { x: 4, y: 1 }),
+            },
+            status: BuildOutcomeStatus::Rejected(BuildRejectionReason::InsufficientFunds),
+        });
+        app.update();
+        let world = app.world_mut();
+        let display = world
+            .query_filtered::<&Node, With<QueueFullFeedbackRoot>>()
+            .single(world)
+            .unwrap()
+            .display;
+        let text = world
+            .query_filtered::<&Text, With<QueueFullFeedbackText>>()
+            .single(world)
+            .unwrap()
+            .0
+            .clone();
+        assert_eq!(display, Display::Flex);
+        assert_eq!(text, "Not enough funds for this road.");
+    }
+
+    #[test]
+    fn road_rejection_messages_do_not_expose_internal_debug_names() {
+        assert_eq!(
+            road_rejection_message(BuildRejectionReason::InvalidRoadCommand),
+            "This road command is invalid."
+        );
+        assert_eq!(
+            road_rejection_message(BuildRejectionReason::RoadGeometry(
+                RoadGeometryNetworkError::InvalidProfile(
+                    profile_ids::SMALL_TWO_LANE_TWO_WAY
+                )
+            )),
+            "The selected road profile is unavailable. Choose another profile and try again."
+        );
+    }
+
+    #[test]
+    fn picker_scroll_owner_is_released_from_input_state_without_drag_end() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = World::new();
+        world.init_resource::<ButtonInput<MouseButton>>();
+        world.init_resource::<Touches>();
+        let picker = world
+            .spawn((RoadProfilePickerRoot, RoadProfileScrollStart::default()))
+            .id();
+        assert!(
+            world
+                .get_mut::<RoadProfileScrollStart>(picker)
+                .unwrap()
+                .capture(PointerId::Mouse, Vec2::ZERO)
+        );
+        world
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Left);
+        world
+            .run_system_once(release_finished_road_profile_scroll)
+            .unwrap();
+        assert!(
+            world
+                .get::<RoadProfileScrollStart>(picker)
+                .unwrap()
+                .pointer
+                .is_some()
+        );
+        world
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .release(MouseButton::Left);
+        world
+            .run_system_once(release_finished_road_profile_scroll)
+            .unwrap();
+        assert!(
+            world
+                .get::<RoadProfileScrollStart>(picker)
+                .unwrap()
+                .pointer
+                .is_none()
+        );
     }
 }

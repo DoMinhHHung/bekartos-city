@@ -606,15 +606,26 @@ impl RoadTopologyPlan {
             }
 
             for intersection in intersections {
+                // A quantized intersection may round onto an endpoint of a centerline.
+                // Use that endpoint's source parameter so the junction and the endpoint
+                // split point are one split, not two adjacent ones.
                 let first_incident = RoadJunctionIncident {
                     segment_id: first.id,
                     profile_id: first.profile_id,
-                    source_parameter: intersection.first_source_parameter(),
+                    source_parameter: endpoint_source_parameter(
+                        &first.centerline,
+                        intersection.point(),
+                        intersection.first_source_parameter(),
+                    ),
                 };
                 let second_incident = RoadJunctionIncident {
                     segment_id: second.id,
                     profile_id: second.profile_id,
-                    source_parameter: intersection.second_source_parameter(),
+                    source_parameter: endpoint_source_parameter(
+                        &second.centerline,
+                        intersection.point(),
+                        intersection.second_source_parameter(),
+                    ),
                 };
                 let incidents = junction_incidents.entry(intersection.point()).or_default();
                 incidents
@@ -761,6 +772,21 @@ impl RoadTopologyPlan {
 
     pub const fn tested_segment_pair_count(&self) -> usize {
         self.tested_segment_pair_count
+    }
+}
+
+fn endpoint_source_parameter(centerline: &RoadPolyline, point: RoadPoint, parameter: u32) -> u32 {
+    let points = centerline.points();
+    let parameters = centerline.source_parameters();
+    match (
+        points.first(),
+        points.last(),
+        parameters.first(),
+        parameters.last(),
+    ) {
+        (Some(first), _, Some(first_parameter), _) if *first == point => *first_parameter,
+        (_, Some(last), _, Some(last_parameter)) if *last == point => *last_parameter,
+        _ => parameter,
     }
 }
 

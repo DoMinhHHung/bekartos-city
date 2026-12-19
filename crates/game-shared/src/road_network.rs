@@ -1072,4 +1072,35 @@ mod tests {
                 .is_ok()
         );
     }
+
+    #[test]
+    fn quantized_junction_rounding_onto_an_endpoint_is_accepted_in_both_orders() {
+        let map = MapResource::from_config(&AppConfig {
+            map_width_tiles: 64,
+            map_height_tiles: 64,
+            infinite_world: false,
+            ..AppConfig::default()
+        });
+        let p = |x: i64, y: i64| RoadPoint::new(x, y).unwrap();
+        let chord = (p(1024, 1024), p(1792, 1280));
+        let branch = (p(1280, 512), p(1254, 1101));
+        for order in [[chord, branch], [branch, chord]] {
+            let mut roads = RoadGraph::default();
+            let mut network = RoadGeometryNetwork::default();
+            for (start, end) in order {
+                let id = roads.reserve_segment_id().unwrap();
+                let plan = network
+                    .prepare_add(
+                        &map,
+                        &roads,
+                        id,
+                        RoadCurve::line(start, end).unwrap(),
+                        profile_ids::SMALL_TWO_LANE_TWO_WAY,
+                    )
+                    .unwrap_or_else(|error| panic!("junction rejected: {error:?}"));
+                network.commit_add(&map, &roads, plan).unwrap();
+            }
+            assert_eq!(network.segment_count(), 2);
+        }
+    }
 }
