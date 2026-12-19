@@ -515,6 +515,7 @@ impl Plugin for InputPlugin {
             Update,
             (
                 reset_world_input_gate,
+                release_finished_road_profile_scroll,
                 handle_keyboard_tool_and_remove,
                 handle_road_profile_keyboard,
                 update_road_profile_picker_ui,
@@ -832,7 +833,9 @@ fn handle_remove_mode_click(
     let Some((pointer_id, pointer_position)) = pointer else {
         return;
     };
-    if over_ui.get(pointer_id) || over_ui.contains_position(pointer_position) {
+    if over_ui.get(pointer_id)
+        || over_ui.contains_position(pointer_position, window.scale_factor())
+    {
         return;
     }
 
@@ -1047,7 +1050,7 @@ fn send_mouse_build_requests(
         || over_ui.get(PointerId::Mouse)
         || window
             .cursor_position()
-            .is_some_and(|position| over_ui.contains_position(position))
+            .is_some_and(|position| over_ui.contains_position(position, window.scale_factor()))
     {
         return;
     }
@@ -1074,6 +1077,7 @@ fn send_mouse_build_requests(
 
 #[allow(clippy::too_many_arguments)]
 fn send_touch_non_road_build_requests(
+    window: Single<&Window, With<PrimaryWindow>>,
     camera: Single<&Camera, With<CityCamera>>,
     rig: Res<CameraRigState>,
     touches: Res<Touches>,
@@ -1096,7 +1100,7 @@ fn send_touch_non_road_build_requests(
     let camera_ref = *camera;
     let camera_transform = GlobalTransform::from(rig.compute_transform());
     for touch in touches.iter_just_pressed() {
-        if over_ui.get(PointerId::Touch(touch.id())) || over_ui.contains_position(touch.position())
+        if over_ui.get(PointerId::Touch(touch.id())) || over_ui.contains_position(touch.position(), window.scale_factor())
         {
             continue;
         }
@@ -1399,15 +1403,6 @@ fn spawn_road_profile_picker(mut commands: Commands) {
                 start.capture(drag.pointer.id, scroll);
             },
         )
-        .observe(
-            |drag: On<PointerDragEnd>,
-             mut scroll_areas: Query<&mut RoadProfileScrollStart, With<RoadProfilePickerRoot>>| {
-                let Ok(mut start) = scroll_areas.single_mut() else {
-                    return;
-                };
-                start.release(drag.pointer.id);
-            },
-        )
         .with_children(|root| {
             root.spawn((
                 Text::new("ROAD PROFILES | 29 BUILT-IN"),
@@ -1499,6 +1494,47 @@ fn spawn_road_profile_picker(mut commands: Commands) {
                 TextColor(Color::srgb(0.78, 0.86, 0.94)),
             ));
         });
+}
+
+fn release_finished_road_profile_scroll(
+    mouse_buttons: Res<ButtonInput<MouseButton>>,
+    touches: Res<Touches>,
+    mut scroll_areas: Query<&mut RoadProfileScrollStart, With<RoadProfilePickerRoot>>,
+) {
+    let Ok(mut start) = scroll_areas.single_mut() else {
+        return;
+    };
+    let Some(pointer) = start.pointer else {
+        return;
+    };
+    let touch_released = match pointer {
+        PointerId::Touch(id) => touches.just_released(id),
+        PointerId::Mouse => false,
+    };
+    let touch_cancelled = match pointer {
+        PointerId::Touch(id) => touches.just_canceled(id),
+        PointerId::Mouse => false,
+    };
+    if road_profile_scroll_should_release(
+        pointer,
+        mouse_buttons.just_released(MouseButton::Left),
+        touch_released,
+        touch_cancelled,
+    ) {
+        start.release(pointer);
+    }
+}
+
+fn road_profile_scroll_should_release(
+    pointer: PointerId,
+    mouse_left_released: bool,
+    touch_released: bool,
+    touch_cancelled: bool,
+) -> bool {
+    match pointer {
+        PointerId::Mouse => mouse_left_released,
+        PointerId::Touch(_) => touch_released || touch_cancelled,
+    }
 }
 
 fn update_road_profile_summary(
@@ -1636,13 +1672,19 @@ fn road_point_is_in_map(point: RoadPoint, map: &MapResource) -> bool {
     road_point_to_tile(point).is_some_and(|tile| map.is_in_bounds(tile))
 }
 
-fn gcd_u128(mut left: u128, mut right: u128) -> u128 {
-    while right != 0 {
-        let remainder = left % right;
-        left = right;
-        right = remainder;
+fn round_ratio_ties_even(numerator: i128, denominator: i128) -> Option<i128> {
+    if denominator <= 0 {
+        return None;
     }
-    left
+    let quotient = numerator.checked_div(denominator)?;
+    let remainder = numerator.checked_rem(denominator)?;
+    let twice_remainder = remainder.checked_abs()?.checked_mul(2)?;
+    match twice_remainder.cmp(&denominator) {
+        std::cmp::Ordering::Less => Some(quotient),
+        std::cmp::Ordering::Greater => quotient.checked_add(remainder.signum()),
+        std::cmp::Ordering::Equal if quotient % 2 == 0 => Some(quotient),
+        std::cmp::Ordering::Equal => quotient.checked_add(remainder.signum()),
+    }
 }
 
 fn project_point_to_segment(
@@ -1652,31 +1694,26 @@ fn project_point_to_segment(
 ) -> Option<RoadPoint> {
     let dx = i128::from(end.x().checked_sub(start.x())?);
     let dy = i128::from(end.y().checked_sub(start.y())?);
-    let steps = i128::try_from(gcd_u128(dx.unsigned_abs(), dy.unsigned_abs())).ok()?;
-    if steps == 0 {
+    let length_squared = dx
+        .checked_mul(dx)?
+        .checked_add(dy.checked_mul(dy)?)?;
+    if length_squared == 0 {
         return None;
     }
-    let step_x = dx / steps;
-    let step_y = dy / steps;
-    let step_length_squared = step_x
-        .checked_mul(step_x)?
-        .checked_add(step_y.checked_mul(step_y)?)?;
     let offset_x = i128::from(point.x().checked_sub(start.x())?);
     let offset_y = i128::from(point.y().checked_sub(start.y())?);
     let projection = offset_x
-        .checked_mul(step_x)?
-        .checked_add(offset_y.checked_mul(step_y)?)?;
-    let round_ratio = |numerator: i128, denominator: i128| -> Option<i128> {
-        let adjusted = if numerator >= 0 {
-            numerator.checked_add(denominator / 2)?
-        } else {
-            numerator.checked_sub(denominator / 2)?
-        };
-        Some(adjusted / denominator)
-    };
-    let nearest_step = round_ratio(projection, step_length_squared)?.clamp(0, steps);
-    let x = i128::from(start.x()).checked_add(step_x.checked_mul(nearest_step)?)?;
-    let y = i128::from(start.y()).checked_add(step_y.checked_mul(nearest_step)?)?;
+        .checked_mul(dx)?
+        .checked_add(offset_y.checked_mul(dy)?)?
+        .clamp(0, length_squared);
+    let x_numerator = i128::from(start.x())
+        .checked_mul(length_squared)?
+        .checked_add(dx.checked_mul(projection)?)?;
+    let y_numerator = i128::from(start.y())
+        .checked_mul(length_squared)?
+        .checked_add(dy.checked_mul(projection)?)?;
+    let x = round_ratio_ties_even(x_numerator, length_squared)?;
+    let y = round_ratio_ties_even(y_numerator, length_squared)?;
     RoadPoint::new(i64::try_from(x).ok()?, i64::try_from(y).ok()?).ok()
 }
 
@@ -1878,11 +1915,11 @@ fn handle_road_pointer_input(
         let position_over_ui = match source {
             RoadPointerSource::Mouse => window
                 .cursor_position()
-                .is_some_and(|position| over_ui.contains_position(position)),
+                .is_some_and(|position| over_ui.contains_position(position, window.scale_factor())),
             RoadPointerSource::Touch(id) => touches
                 .get_pressed(id)
                 .or_else(|| touches.get_released(id))
-                .is_some_and(|touch| over_ui.contains_position(touch.position())),
+                .is_some_and(|touch| over_ui.contains_position(touch.position(), window.scale_factor())),
         };
         over_ui.get(source.pointer_id()) || position_over_ui
     });
@@ -1918,7 +1955,7 @@ fn handle_road_pointer_input(
     if session.start().is_none() {
         if let Some(touch) = touches.iter_just_pressed().next() {
             if over_ui.get(PointerId::Touch(touch.id()))
-                || over_ui.contains_position(touch.position())
+                || over_ui.contains_position(touch.position(), window.scale_factor())
             {
                 gate.suppress_world_actions = true;
                 return;
@@ -1945,7 +1982,7 @@ fn handle_road_pointer_input(
             let Some(position) = window.cursor_position() else {
                 return;
             };
-            if over_ui.get(PointerId::Mouse) || over_ui.contains_position(position) {
+            if over_ui.get(PointerId::Mouse) || over_ui.contains_position(position, window.scale_factor()) {
                 gate.suppress_world_actions = true;
                 return;
             }
@@ -1998,7 +2035,7 @@ fn handle_road_pointer_input(
         }
         return;
     };
-    if over_ui.get(source.pointer_id()) || over_ui.contains_position(pointer) {
+    if over_ui.get(source.pointer_id()) || over_ui.contains_position(pointer, window.scale_factor()) {
         release_road_session(&mut session, &mut cache, RoadPlacementState::Cancelled);
         gate.suppress_world_actions = true;
         return;
@@ -2455,18 +2492,25 @@ mod tests {
     }
 
     #[test]
-    fn centerline_snap_stays_exactly_on_a_diagonal_integer_chord() {
+    fn centerline_snap_quantizes_the_nearest_continuous_projection() {
         let point = RoadPoint::new(1_280, 1_024).unwrap();
         let start = RoadPoint::new(1_024, 1_024).unwrap();
         let end = RoadPoint::new(1_792, 1_280).unwrap();
-        let snapped = project_point_to_segment(point, start, end).unwrap();
-        assert_eq!(snapped, RoadPoint::new(1_255, 1_101).unwrap());
-        let dx = i128::from(end.x() - start.x());
-        let dy = i128::from(end.y() - start.y());
-        let sx = i128::from(snapped.x() - start.x());
-        let sy = i128::from(snapped.y() - start.y());
-        assert_eq!(dx * sy - dy * sx, 0);
-        assert!(sx >= 0 && sx <= dx);
+        assert_eq!(
+            project_point_to_segment(point, start, end),
+            Some(RoadPoint::new(1_254, 1_101).unwrap())
+        );
+    }
+
+    #[test]
+    fn centerline_snap_preserves_interior_candidates_on_coprime_chords() {
+        let start = RoadPoint::new(0, 0).unwrap();
+        let end = RoadPoint::new(1_025, 256).unwrap();
+        let cursor = RoadPoint::new(512, 128).unwrap();
+        let projected = project_point_to_segment(cursor, start, end).unwrap();
+        assert_eq!(projected, RoadPoint::new(512, 128).unwrap());
+        assert_ne!(projected, start);
+        assert_ne!(projected, end);
     }
 
     #[test]
@@ -2555,6 +2599,12 @@ mod tests {
 
     #[test]
     fn picker_scroll_capture_is_owned_by_one_pointer_until_release() {
+        assert!(road_profile_scroll_should_release(PointerId::Touch(7), false, true, false));
+        assert!(road_profile_scroll_should_release(PointerId::Touch(7), false, false, true));
+        assert!(!road_profile_scroll_should_release(PointerId::Touch(7), true, false, false));
+        assert!(!road_profile_scroll_should_release(PointerId::Touch(7), false, false, false));
+        assert!(road_profile_scroll_should_release(PointerId::Mouse, true, false, false));
+        assert!(!road_profile_scroll_should_release(PointerId::Mouse, false, true, true));
         let mut capture = RoadProfileScrollStart::default();
         assert!(capture.capture(PointerId::Touch(7), Vec2::new(0.0, 24.0)));
         assert!(!capture.capture(PointerId::Touch(9), Vec2::new(0.0, 48.0)));

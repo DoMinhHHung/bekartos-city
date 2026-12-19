@@ -125,7 +125,13 @@ impl PointerOverUi<'_, '_> {
     }
 
     /// Tests position directly to cover same-frame touch releases.
-    pub fn contains_position(&self, position: Vec2) -> bool {
+    pub fn contains_position(&self, position: Vec2, scale_factor: f32) -> bool {
+        let scale_factor = if scale_factor.is_finite() && scale_factor > 0.0 {
+            scale_factor
+        } else {
+            1.0
+        };
+        let position = position * scale_factor;
         self.nodes
             .iter()
             .any(|(node, computed, transform, clip, pickable)| {
@@ -261,7 +267,7 @@ fn zoom_camera(
     if pointer_over_ui.get(PointerId::Mouse)
         || window
             .cursor_position()
-            .is_some_and(|position| pointer_over_ui.contains_position(position))
+            .is_some_and(|position| pointer_over_ui.contains_position(position, window.scale_factor()))
     {
         return;
     }

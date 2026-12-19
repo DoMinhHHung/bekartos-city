@@ -257,19 +257,29 @@ fn collect_dirty_chunks(
         }
     }
     cache.road_dirty.extend(affected_road_chunks);
+    let mut affected_base_chunks = BTreeSet::new();
     for change in tile_changes.read() {
-        // Road commits also emit TileChanged. The terrain/zone meshes are unchanged
-        // for those positions, so keep this invalidation on the road-only path.
-        if road_changed_positions.contains(&change.position) {
-            continue;
-        }
-        if let Some(chunk) = map.chunk_of(change.position) {
-            cache.dirty.insert(chunk);
+        // Road-only tile changes use the road mesh path. Independent zone changes
+        // at the same position still rebuild the base and zoning meshes.
+        if tile_change_requires_base_chunk_dirty(change, &road_changed_positions)
+            && let Some(chunk) = map.chunk_of(change.position)
+        {
+            affected_base_chunks.insert(chunk);
         }
     }
+    cache.dirty.extend(affected_base_chunks);
 }
 
 #[allow(clippy::too_many_arguments)]
+fn tile_change_requires_base_chunk_dirty(
+    change: &TileChanged,
+    road_changed_positions: &BTreeSet<TileCoord>,
+) -> bool {
+    !road_changed_positions.contains(&change.position)
+        || change.before.zone != change.after.zone
+        || change.before.density != change.after.density
+}
+
 fn stream_chunks(
     mut commands: Commands,
     window: Single<&Window, With<PrimaryWindow>>,
@@ -569,6 +579,45 @@ fn prioritized_load_queue(
 #[cfg(test)]
 mod chunk_budget_tests {
     use super::*;
+
+    #[test]
+    fn zone_changes_are_not_discarded_when_road_and_tile_events_share_a_tile() {
+        let position = TileCoord { x: 7, y: 9 };
+        let road_positions = BTreeSet::from([position]);
+        let before = TileData {
+            has_road: true,
+            ..default()
+        };
+        let changed_zone = TileData {
+            has_road: true,
+            zone: ZoneKind::Residential,
+            density: ZoneDensity::High,
+            ..default()
+        };
+        let zone_change = TileChanged {
+            position,
+            before,
+            after: changed_zone,
+        };
+        assert!(tile_change_requires_base_chunk_dirty(&zone_change, &road_positions));
+
+        let road_only = TileChanged {
+            position,
+            before: TileData::default(),
+            after: TileData {
+                has_road: true,
+                ..default()
+            },
+        };
+        assert!(!tile_change_requires_base_chunk_dirty(&road_only, &road_positions));
+
+        let unrelated_zone = TileChanged {
+            position: TileCoord { x: 8, y: 9 },
+            before: TileData::default(),
+            after: changed_zone,
+        };
+        assert!(tile_change_requires_base_chunk_dirty(&unrelated_zone, &road_positions));
+    }
 
     #[test]
     fn visible_chunk_selection_is_nearest_first_and_respects_resident_budget() {
