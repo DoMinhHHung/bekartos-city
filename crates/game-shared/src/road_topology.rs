@@ -572,7 +572,7 @@ impl RoadTopologyPlan {
             } else {
                 first
                     .centerline
-                    .intersections(&second.centerline)
+                    .intersections_quantized(&second.centerline)
                     .map_err(RoadTopologyError::Geometry)?
             };
             let has_unresolved_near_contact = if shared_legacy_overlap {
@@ -586,7 +586,7 @@ impl RoadTopologyPlan {
             } else {
                 first
                     .centerline
-                    .has_near_contact_excluding_intersections(&second.centerline, 8)
+                    .has_near_contact_excluding_quantized_intersections(&second.centerline, 8)
                     .map_err(RoadTopologyError::Geometry)?
             };
             if has_unresolved_near_contact {
@@ -606,15 +606,26 @@ impl RoadTopologyPlan {
             }
 
             for intersection in intersections {
+                // A quantized intersection may round onto an endpoint of a centerline.
+                // Use that endpoint's source parameter so the junction and the endpoint
+                // split point are one split, not two adjacent ones.
                 let first_incident = RoadJunctionIncident {
                     segment_id: first.id,
                     profile_id: first.profile_id,
-                    source_parameter: intersection.first_source_parameter(),
+                    source_parameter: endpoint_source_parameter(
+                        &first.centerline,
+                        intersection.point(),
+                        intersection.first_source_parameter(),
+                    ),
                 };
                 let second_incident = RoadJunctionIncident {
                     segment_id: second.id,
                     profile_id: second.profile_id,
-                    source_parameter: intersection.second_source_parameter(),
+                    source_parameter: endpoint_source_parameter(
+                        &second.centerline,
+                        intersection.point(),
+                        intersection.second_source_parameter(),
+                    ),
                 };
                 let incidents = junction_incidents.entry(intersection.point()).or_default();
                 incidents
@@ -764,6 +775,21 @@ impl RoadTopologyPlan {
     }
 }
 
+fn endpoint_source_parameter(centerline: &RoadPolyline, point: RoadPoint, parameter: u32) -> u32 {
+    let points = centerline.points();
+    let parameters = centerline.source_parameters();
+    match (
+        points.first(),
+        points.last(),
+        parameters.first(),
+        parameters.last(),
+    ) {
+        (Some(first), _, Some(first_parameter), _) if *first == point => *first_parameter,
+        (_, Some(last), _, Some(last_parameter)) if *last == point => *last_parameter,
+        _ => parameter,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -906,6 +932,32 @@ mod tests {
             Err(RoadTopologyError::SelfIntersection(
                 RoadSegmentId::new(1).unwrap()
             ))
+        );
+    }
+
+    #[test]
+    fn topology_quantizes_coprime_off_grid_junctions() {
+        let matrix = RoadConnectionMatrix::builtin().unwrap();
+        let segments = vec![
+            segment(
+                1,
+                crate::profile_ids::SMALL_TWO_LANE_TWO_WAY,
+                &[(0, 0), (1_025, 256)],
+            ),
+            segment(
+                2,
+                crate::profile_ids::SMALL_TWO_LANE_TWO_WAY,
+                &[(512, 0), (512, 256)],
+            ),
+        ];
+        let candidates = RoadTopologyPlan::candidate_pairs_for(&segments).unwrap();
+        let plan = RoadTopologyPlan::build(&segments, &candidates, &matrix).unwrap();
+        assert_eq!(plan.junctions().len(), 1);
+        assert_eq!(plan.junctions()[0].point(), point(512, 128));
+        assert!(
+            plan.segment_splits()
+                .iter()
+                .all(|split| split.interior_split_count() == 1)
         );
     }
 

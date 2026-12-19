@@ -1,6 +1,10 @@
 # P03-T02 — Road Network v2: Catalog, Curves, Tools, and Intersections
 
-Status: P03-T02A and P03-T02B (B1–B6 geometry/topology/footprint/fixed-tick foundation) are implemented on feat/p03-t02b-road-geometry-kernel. P03-T02C specification is ready on docs/p03-t02c-road-mesh-preview-spec; implementation remains open. P03-T02D (client tools/UI) and P03-T02E (structures/advanced intersections) remain open. P03-T02 as a whole is still in progress.
+Status: P03-T02A/B are implemented and P03-T02C is merged to `main` via PR #11 (`2e7ed622`). P03-T02D1 implementation is on PR #12; D1.1 hardening is in progress on `feat/p03-t02d1-straight-road-tools`. D2 Curved/Freeform has a standalone specification; implementation remains blocked on the D1.1 hardening exit gate. D3/D4 and P03-T02E remain open. P03-T02 as a whole remains in progress.
+
+## Current stabilization gate
+
+P03-T02D1.1 is specified in `docs/milestones/P03-T02D1.1-hardening.md`. It is a correctness and bounded-capacity pass, not a new placement tool. D2 must wait for the scheduler/plan budget separation, startup smoke, UI picking, geometry removal, preview parity, straight-road capacity, incremental planning, and native input gates in that document.
 
 ## Goal
 
@@ -120,10 +124,11 @@ Optional road features must be composable modifiers where possible, not duplicat
    - Copy/paste executor prompt: `docs/milestones/P03-T02C-grok-implementation-prompt.md`.
 
 4. **P03-T02D — Road tools and UI**
-   - Implement Straight, Curved, Freeform, Grid, Parallel, and Replace/Upgrade modes.
-   - Add built-in profile selection to the client; current placement still submits legacy `RoadType::Local` requests.
-   - Implement atomic profile upgrades/replacements on existing segments with deterministic cost and topology preservation.
-   - Add snap targets, road guides, keyboard/mouse/touch state machines, and cancel semantics.
+   - [x] D1: 29-profile picker, Straight placement, fixed-point endpoint/junction snapping, 15-degree angle guides, length/angle/width/cost preview, and unified mouse/touch session. Implementation branch: `feat/p03-t02d1-straight-road-tools`; CI/review are required before merge.
+   - [ ] D2: Curved and Freeform placement tools.
+   - [ ] D3: Grid and Parallel tools with atomic batch validation.
+   - [ ] D4: Upgrade/Replace with stable segment identity and deterministic cost deltas.
+   - Keep simulation as the only owner of segment-ID allocation, topology validation, construction cost debit, and command processing.
 
 5. **P03-T02E — Structures and intersections**
    - Add elevation, bridges/tunnels/cut-fill, ramps, roundabouts, cul-de-sacs, and intersection controls.
@@ -131,11 +136,11 @@ Optional road features must be composable modifiers where possible, not duplicat
 
 ## P03-T02A completion record
 
-P03-T02A provides the current non-persistent orthogonal graph foundation: road edges store RoadProfileId and canonical/directional orientation; legacy RoadType requests map to profiles 6/8; profile requests apply through the fixed-tick simulation queue with a 64-command limit, a 4,096-work-unit limit, and a 4,096-command pending cap; the queue preserves FIFO order and exposes depth, per-tick processed count, and rejected-full enqueue count. Costs and explicit per-profile frontage-zone sets come from the catalog; frontage is side-based and road end caps do not count; the 29-by-3 profile frontage policy is pinned by a golden test; stale plans cannot overwrite committed graph orientation; malformed edge endpoint accessors return None; lane, bus-lane, and cross-section orientation is exposed relative to either valid endpoint; symmetric graph state is independent of draw direction; invalid profiles and stale plans fail before mutation. The client still submits legacy Local requests; profile selection is P03-T02D work. RoadGraph is not serialized, so there is no persisted graph-save migration yet. A future versioned save DTO must persist profile IDs and migrate legacy RoadType values before save/load ships.
+P03-T02A provides the current non-persistent orthogonal graph foundation: road edges store RoadProfileId and canonical/directional orientation; legacy RoadType requests map to profiles 6/8; profile requests apply through the fixed-tick simulation queue with a 64-command limit, a 4,096-work-unit limit, and a 4,096-command pending cap; the queue preserves FIFO order and exposes depth, per-tick processed count, and rejected-full enqueue count. Costs and explicit per-profile frontage-zone sets come from the catalog; frontage is side-based and road end caps do not count; the 29-by-3 profile frontage policy is pinned by a golden test; stale plans cannot overwrite committed graph orientation; malformed edge endpoint accessors return None; lane, bus-lane, and cross-section orientation is exposed relative to either valid endpoint; symmetric graph state is independent of draw direction; invalid profiles and stale plans fail before mutation. At the P03-T02A completion baseline, the client still submitted legacy Local requests. P03-T02D1 now adds the profile-driven Straight tool on `feat/p03-t02d1-straight-road-tools` and enqueues `RoadCurveSegmentRequested`; PR #12 is open and not merged. Legacy `RoadSegmentRequested` and `RoadProfileSegmentRequested` contracts remain supported. RoadGraph is not serialized, so there is no persisted graph-save migration yet. A future versioned save DTO must persist profile IDs and migrate legacy RoadType values before save/load ships.
 
 ## Acceptance criteria
 
-- The immutable domain catalog contains all initial built-in profiles with valid width, lane direction, cross-section, explicit zone frontage, and cost metadata. Client profile selection and previews are delivered in P03-T02D; the current client still submits legacy `RoadType::Local` requests.
+- The immutable domain catalog contains all initial built-in profiles with valid width, lane direction, cross-section, explicit zone frontage, and cost metadata. P03-T02D1 provides profile selection and Straight preview/placement on its feature branch; until PR #12 is merged, `main` continues to use its legacy `RoadType::Local` client path.
 - Straight/curved/freeform/grid/parallel placement works with deterministic previews and atomic simulation acceptance/rejection.
 - Curves render smoothly at multiple zoom levels and do not collapse into blocky tile paths.
 - Crossings produce one stable intersection and valid connected topology; removing/replacing a segment preserves unrelated connections.

@@ -194,6 +194,10 @@ pub struct RoadCurve {
 }
 
 impl RoadCurve {
+    pub const fn is_line(&self) -> bool {
+        matches!(&self.kind, RoadCurveKind::Line { .. })
+    }
+
     pub fn line(start: RoadPoint, end: RoadPoint) -> Result<Self, RoadGeometryError> {
         if start == end {
             return Err(RoadGeometryError::DegenerateCurve);
@@ -436,6 +440,24 @@ impl RoadPolyline {
         &self,
         other: &Self,
     ) -> Result<Vec<RoadPolylineIntersection>, RoadGeometryError> {
+        self.intersections_with_quantization(other, false)
+    }
+
+    /// Returns continuous line crossings rounded to the nearest geometry quantum.
+    /// Exact source parameters are retained so both incident segments split at the
+    /// same quantized junction location.
+    pub fn intersections_quantized(
+        &self,
+        other: &Self,
+    ) -> Result<Vec<RoadPolylineIntersection>, RoadGeometryError> {
+        self.intersections_with_quantization(other, true)
+    }
+
+    fn intersections_with_quantization(
+        &self,
+        other: &Self,
+        allow_quantized_intersections: bool,
+    ) -> Result<Vec<RoadPolylineIntersection>, RoadGeometryError> {
         let first_count = self.points.len() - 1;
         let second_count = other.points.len() - 1;
         let pair_count = first_count
@@ -444,15 +466,15 @@ impl RoadPolyline {
         if pair_count > MAX_ROAD_INTERSECTION_TEST_PAIRS {
             return Err(RoadGeometryError::IntersectionWorkLimitExceeded);
         }
-
         let mut intersections = std::collections::BTreeMap::new();
         for first_index in 0..first_count {
             for second_index in 0..second_count {
-                if let Some((point, first_t, second_t)) = intersect_line_segments(
+                if let Some((point, first_t, second_t)) = intersect_line_segments_with_quantization(
                     self.points[first_index],
                     self.points[first_index + 1],
                     other.points[second_index],
                     other.points[second_index + 1],
+                    allow_quantized_intersections,
                 )? {
                     let first_source_parameter = interpolate_source_parameter(
                         self.source_parameters[first_index],
@@ -585,6 +607,23 @@ impl RoadPolyline {
         other: &Self,
         maximum_distance_quanta: u32,
     ) -> Result<bool, RoadGeometryError> {
+        self.has_near_contact_excluding_intersections_impl(other, maximum_distance_quanta, false)
+    }
+
+    pub fn has_near_contact_excluding_quantized_intersections(
+        &self,
+        other: &Self,
+        maximum_distance_quanta: u32,
+    ) -> Result<bool, RoadGeometryError> {
+        self.has_near_contact_excluding_intersections_impl(other, maximum_distance_quanta, true)
+    }
+
+    fn has_near_contact_excluding_intersections_impl(
+        &self,
+        other: &Self,
+        maximum_distance_quanta: u32,
+        allow_quantized_intersections: bool,
+    ) -> Result<bool, RoadGeometryError> {
         let first_count = self.points.len() - 1;
         let second_count = other.points.len() - 1;
         let pair_count = first_count
@@ -602,8 +641,14 @@ impl RoadPolyline {
             for second_index in 0..second_count {
                 let second_start = other.points[second_index];
                 let second_end = other.points[second_index + 1];
-                if intersect_line_segments(first_start, first_end, second_start, second_end)?
-                    .is_some()
+                if intersect_line_segments_with_quantization(
+                    first_start,
+                    first_end,
+                    second_start,
+                    second_end,
+                    allow_quantized_intersections,
+                )?
+                .is_some()
                 {
                     continue;
                 }
@@ -1123,6 +1168,22 @@ fn intersect_line_segments(
     second_start: RoadPoint,
     second_end: RoadPoint,
 ) -> Result<Option<(RoadPoint, SegmentParameter, SegmentParameter)>, RoadGeometryError> {
+    intersect_line_segments_with_quantization(
+        first_start,
+        first_end,
+        second_start,
+        second_end,
+        false,
+    )
+}
+
+fn intersect_line_segments_with_quantization(
+    first_start: RoadPoint,
+    first_end: RoadPoint,
+    second_start: RoadPoint,
+    second_end: RoadPoint,
+    allow_quantized_intersections: bool,
+) -> Result<Option<(RoadPoint, SegmentParameter, SegmentParameter)>, RoadGeometryError> {
     let first_direction = subtract_points(first_end, first_start);
     let second_direction = subtract_points(second_end, second_start);
     let offset = subtract_points(second_start, first_start);
@@ -1173,13 +1234,16 @@ fn intersect_line_segments(
             .checked_mul(denominator)
             .and_then(|value| value.checked_add(first_direction.1 * first_numerator))
             .ok_or(RoadGeometryError::ArithmeticOverflow)?;
-        if x_numerator.rem_euclid(denominator) != 0 || y_numerator.rem_euclid(denominator) != 0 {
+        if !allow_quantized_intersections
+            && (x_numerator.rem_euclid(denominator) != 0
+                || y_numerator.rem_euclid(denominator) != 0)
+        {
             return Err(RoadGeometryError::NonQuantizedIntersection);
         }
         let point = RoadPoint::new(
-            i64::try_from(x_numerator / denominator)
+            i64::try_from(round_div_ties_even(x_numerator, denominator))
                 .map_err(|_| RoadGeometryError::CoordinateOutOfRange)?,
-            i64::try_from(y_numerator / denominator)
+            i64::try_from(round_div_ties_even(y_numerator, denominator))
                 .map_err(|_| RoadGeometryError::CoordinateOutOfRange)?,
         )?;
         Ok(Some((
@@ -1485,6 +1549,19 @@ mod tests {
             first.intersections(&second),
             Err(RoadGeometryError::NonQuantizedIntersection)
         );
+    }
+
+    #[test]
+    fn quantized_intersections_accept_coprime_off_grid_crossings() {
+        let first = RoadPolyline::new(vec![point(0, 0), point(1_025, 256)]).unwrap();
+        let second = RoadPolyline::new(vec![point(512, 0), point(512, 256)]).unwrap();
+        assert_eq!(
+            first.intersections(&second),
+            Err(RoadGeometryError::NonQuantizedIntersection)
+        );
+        let quantized = first.intersections_quantized(&second).unwrap();
+        assert_eq!(quantized.len(), 1);
+        assert_eq!(quantized[0].point(), point(512, 128));
     }
 
     #[test]

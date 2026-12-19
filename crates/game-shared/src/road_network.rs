@@ -10,12 +10,17 @@ use crate::{
     RoadTopologyPlan, RoadTopologySegment, TileCoord, TileSizeMillimeters, ZoneKind,
 };
 
-pub const MAX_ROAD_GEOMETRY_NETWORK_SEGMENTS: usize = 64;
+pub const MAX_ROAD_GEOMETRY_NETWORK_SEGMENTS: usize = 256;
+/// Fixed-tick scheduler charge for one geometry/topology command.
 pub const MAX_CURVED_ROAD_COMMAND_WORK_UNITS: usize = 4_096;
+/// Maximum staged work for one whole-network add/remove/refresh plan.
+pub const MAX_ROAD_NETWORK_PLAN_WORK_UNITS: usize = 262_144;
+/// Straight roads are sampled into chords no longer than eight tiles.
+pub const STRAIGHT_ROAD_MAX_CHORD_LENGTH_QUANTA: u64 = 8 * 256;
 
-const MAX_CURVED_ROAD_TOPOLOGY_WORK_UNITS: usize = 2_048;
-const MAX_CURVED_ROAD_FOOTPRINT_CANDIDATES: usize = 1_024;
-const MAX_CURVED_ROAD_INDEX_TILES: usize = 1_024;
+const MAX_CURVED_ROAD_TOPOLOGY_WORK_UNITS: usize = 262_144;
+const MAX_CURVED_ROAD_FOOTPRINT_CANDIDATES: usize = 4_096;
+const MAX_CURVED_ROAD_INDEX_TILES: usize = 65_536;
 const CURVED_ROAD_MAX_SUBDIVISION_DEPTH: u8 = 7;
 const CURVED_ROAD_MAX_POLYLINE_POINTS: usize = (1 << CURVED_ROAD_MAX_SUBDIVISION_DEPTH) + 1;
 
@@ -234,6 +239,13 @@ impl RoadGeometryNetwork {
             .map(|(tile, frontage)| (tile, frontage.as_slice()))
     }
 
+    /// Lowest-ID geometry segment whose footprint occupies the requested tile.
+    pub fn first_segment_at_tile(&self, position: TileCoord) -> Option<RoadSegmentId> {
+        self.occupied_by_tile
+            .get(&position)
+            .and_then(|owners| owners.iter().next().copied())
+    }
+
     pub fn has_road_tile(&self, position: TileCoord) -> bool {
         self.occupied_by_tile.contains_key(&position)
     }
@@ -279,7 +291,11 @@ impl RoadGeometryNetwork {
             .ok_or(RoadGeometryNetworkError::InvalidProfile(profile_id))?;
         let options = RoadFlattenOptions::new(
             DEFAULT_ROAD_FLATNESS_TOLERANCE_QUANTA,
-            DEFAULT_ROAD_MAX_CHORD_LENGTH_QUANTA,
+            if curve.is_line() {
+                STRAIGHT_ROAD_MAX_CHORD_LENGTH_QUANTA
+            } else {
+                DEFAULT_ROAD_MAX_CHORD_LENGTH_QUANTA
+            },
             CURVED_ROAD_MAX_SUBDIVISION_DEPTH,
             CURVED_ROAD_MAX_POLYLINE_POINTS,
         )
@@ -348,7 +364,7 @@ impl RoadGeometryNetwork {
             .and_then(|work| work.checked_add(graph_copy_work))
             .and_then(|work| work.checked_add(next.segments.len()))
             .ok_or(RoadGeometryNetworkError::WorkLimitExceeded)?;
-        if work_units > MAX_CURVED_ROAD_COMMAND_WORK_UNITS {
+        if work_units > MAX_ROAD_NETWORK_PLAN_WORK_UNITS {
             return Err(RoadGeometryNetworkError::WorkLimitExceeded);
         }
 
@@ -356,7 +372,7 @@ impl RoadGeometryNetwork {
             .revision
             .checked_add(1)
             .ok_or(RoadGeometryNetworkError::WorkLimitExceeded)?;
-        let changed_tiles = union_index_tiles(self, &next);
+        let changed_tiles = changed_index_tiles(self, &next);
         if changed_tiles.len() > MAX_CURVED_ROAD_INDEX_TILES {
             return Err(RoadGeometryNetworkError::WorkLimitExceeded);
         }
@@ -445,14 +461,14 @@ impl RoadGeometryNetwork {
             .and_then(|work| work.checked_add(graph_read_work))
             .and_then(|work| work.checked_add(self.segments.len()))
             .ok_or(RoadGeometryNetworkError::WorkLimitExceeded)?;
-        if work_units > MAX_CURVED_ROAD_COMMAND_WORK_UNITS {
+        if work_units > MAX_ROAD_NETWORK_PLAN_WORK_UNITS {
             return Err(RoadGeometryNetworkError::WorkLimitExceeded);
         }
         next.revision = self
             .revision
             .checked_add(1)
             .ok_or(RoadGeometryNetworkError::WorkLimitExceeded)?;
-        let changed_tiles = union_index_tiles(self, &next);
+        let changed_tiles = changed_index_tiles(self, &next);
         if changed_tiles.len() > MAX_CURVED_ROAD_INDEX_TILES {
             return Err(RoadGeometryNetworkError::WorkLimitExceeded);
         }
@@ -507,7 +523,7 @@ impl RoadGeometryNetwork {
             .and_then(|work| work.checked_add(base_work_units))
             .and_then(|work| work.checked_add(self.segments.len()))
             .ok_or(RoadGeometryNetworkError::WorkLimitExceeded)?;
-        if total_work > MAX_CURVED_ROAD_COMMAND_WORK_UNITS {
+        if total_work > MAX_ROAD_NETWORK_PLAN_WORK_UNITS {
             return Err(RoadGeometryNetworkError::WorkLimitExceeded);
         }
         next.revision = self
@@ -593,13 +609,23 @@ fn graph_segment_snapshot(roads: &RoadGraph) -> Vec<RoadTopologySegment> {
         .collect()
 }
 
-fn union_index_tiles(first: &RoadGeometryNetwork, second: &RoadGeometryNetwork) -> Vec<TileCoord> {
-    let mut tiles = BTreeSet::new();
-    tiles.extend(first.occupied_by_tile.keys().copied());
-    tiles.extend(first.frontage_by_tile.keys().copied());
-    tiles.extend(second.occupied_by_tile.keys().copied());
-    tiles.extend(second.frontage_by_tile.keys().copied());
-    tiles.into_iter().collect()
+fn changed_index_tiles(
+    first: &RoadGeometryNetwork,
+    second: &RoadGeometryNetwork,
+) -> Vec<TileCoord> {
+    let mut candidates = BTreeSet::new();
+    candidates.extend(first.occupied_by_tile.keys().copied());
+    candidates.extend(first.frontage_by_tile.keys().copied());
+    candidates.extend(second.occupied_by_tile.keys().copied());
+    candidates.extend(second.frontage_by_tile.keys().copied());
+
+    candidates
+        .into_iter()
+        .filter(|tile| {
+            first.occupied_by_tile.get(tile) != second.occupied_by_tile.get(tile)
+                || first.frontage_by_tile.get(tile) != second.frontage_by_tile.get(tile)
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -645,7 +671,167 @@ mod tests {
     }
 
     #[test]
-    fn oversized_footprint_is_rejected_by_preflight_before_rasterization() {
+    fn detached_geometry_mutations_only_report_their_changed_index_tiles() {
+        let map = MapResource::from_config(&AppConfig {
+            map_width_tiles: 128,
+            map_height_tiles: 128,
+            infinite_world: false,
+            ..AppConfig::default()
+        });
+        let point = |x: i32, y: i32| RoadPoint::from_tile(TileCoord { x, y });
+        let mut roads = RoadGraph::default();
+        let mut network = RoadGeometryNetwork::default();
+
+        let first_id = roads.reserve_segment_id().unwrap();
+        let first_curve = RoadCurve::line(point(10, 10), point(20, 10)).unwrap();
+        let first_plan = network
+            .prepare_add(
+                &map,
+                &roads,
+                first_id,
+                first_curve,
+                profile_ids::SMALL_TWO_LANE_TWO_WAY,
+            )
+            .unwrap();
+        network.commit_add(&map, &roads, first_plan).unwrap();
+        let first_tiles: BTreeSet<_> = network
+            .occupied_tiles()
+            .map(|(tile, _)| *tile)
+            .chain(network.frontage_tiles().map(|(tile, _)| *tile))
+            .collect();
+
+        let second_id = roads.reserve_segment_id().unwrap();
+        let second_curve = RoadCurve::line(point(80, 80), point(90, 80)).unwrap();
+        let second_plan = network
+            .prepare_add(
+                &map,
+                &roads,
+                second_id,
+                second_curve,
+                profile_ids::SMALL_TWO_LANE_TWO_WAY,
+            )
+            .unwrap();
+        let add_change = network.commit_add(&map, &roads, second_plan).unwrap();
+
+        assert!(!add_change.changed_tiles().is_empty());
+        assert!(
+            add_change
+                .changed_tiles()
+                .iter()
+                .all(|tile| !first_tiles.contains(tile)),
+            "adding a detached segment must not invalidate the first segment's index tiles"
+        );
+
+        let remove_plan = network.prepare_remove(&roads, second_id).unwrap();
+        let remove_change = network.commit_remove(&roads, remove_plan).unwrap();
+        assert!(!remove_change.changed_tiles().is_empty());
+        assert!(
+            remove_change
+                .changed_tiles()
+                .iter()
+                .all(|tile| !first_tiles.contains(tile)),
+            "removing a detached segment must not invalidate the first segment's index tiles"
+        );
+    }
+
+    #[test]
+    fn sixty_four_tile_straight_roads_fit_for_every_builtin_profile() {
+        let map = MapResource::from_config(&AppConfig {
+            map_width_tiles: 128,
+            map_height_tiles: 128,
+            infinite_world: false,
+            ..AppConfig::default()
+        });
+        let curve = RoadCurve::line(
+            RoadPoint::from_tile(TileCoord { x: 8, y: 64 }),
+            RoadPoint::from_tile(TileCoord { x: 72, y: 64 }),
+        )
+        .unwrap();
+
+        for profile in RoadProfileCatalog::builtin().iter() {
+            let mut roads = RoadGraph::default();
+            let id = roads.reserve_segment_id().unwrap();
+            let mut network = RoadGeometryNetwork::default();
+            let plan = network
+                .prepare_add(&map, &roads, id, curve.clone(), profile.id)
+                .unwrap_or_else(|error| {
+                    panic!(
+                        "64-tile road rejected for profile {:?}: {error:?}",
+                        profile.id
+                    )
+                });
+            assert!(plan.work_units() <= MAX_ROAD_NETWORK_PLAN_WORK_UNITS);
+            network.commit_add(&map, &roads, plan).unwrap();
+            let centerline = network.segment(id).unwrap().centerline();
+            assert_eq!(centerline.points().len(), 9);
+            assert!(centerline.points().windows(2).all(|pair| {
+                let dx = i128::from(pair[1].x()) - i128::from(pair[0].x());
+                let dy = i128::from(pair[1].y()) - i128::from(pair[0].y());
+                dx * dx + dy * dy <= i128::from(STRAIGHT_ROAD_MAX_CHORD_LENGTH_QUANTA).pow(2)
+            }));
+        }
+    }
+
+    #[test]
+    fn geometry_network_supports_more_than_one_hundred_straight_segments() {
+        let map = MapResource::new(128, 128, 16.0);
+        let mut roads = RoadGraph::default();
+        let mut network = RoadGeometryNetwork::default();
+
+        for index in 0..100_i32 {
+            let x = 1 + (index % 10) * 12;
+            let y = 1 + (index / 10) * 12;
+            let start = RoadPoint::from_tile(TileCoord { x, y });
+            let end = RoadPoint::from_tile(TileCoord { x: x + 8, y });
+            let curve = RoadCurve::line(start, end).unwrap();
+            let segment_id = roads.reserve_segment_id().unwrap();
+            let plan = network
+                .prepare_add(
+                    &map,
+                    &roads,
+                    segment_id,
+                    curve,
+                    profile_ids::SMALL_TWO_LANE_TWO_WAY,
+                )
+                .expect("100 separated straight segments should fit the bounded work budget");
+            network.commit_add(&map, &roads, plan).unwrap();
+        }
+        assert_eq!(network.segment_count(), 100);
+    }
+
+    #[test]
+    fn long_straight_roads_and_many_segments_fit_the_plan_budget() {
+        let map = MapResource::from_config(&AppConfig {
+            map_width_tiles: 256,
+            map_height_tiles: 256,
+            infinite_world: false,
+            ..AppConfig::default()
+        });
+        let mut roads = RoadGraph::default();
+        let mut network = RoadGeometryNetwork::default();
+        for row in 0..21_i32 {
+            let (y, length) = if row == 0 {
+                (20, 64)
+            } else {
+                (30 + (row - 1) * 5, 24)
+            };
+            let curve = RoadCurve::line(
+                RoadPoint::from_tile(TileCoord { x: 10, y }),
+                RoadPoint::from_tile(TileCoord { x: 10 + length, y }),
+            )
+            .unwrap();
+            let id = roads.reserve_segment_id().unwrap();
+            let plan = network
+                .prepare_add(&map, &roads, id, curve, profile_ids::SMALL_TWO_LANE_TWO_WAY)
+                .unwrap_or_else(|error| panic!("road {row} rejected: {error:?}"));
+            assert!(plan.work_units() <= MAX_ROAD_NETWORK_PLAN_WORK_UNITS);
+            network.commit_add(&map, &roads, plan).unwrap();
+        }
+        assert_eq!(network.segment_count(), 21);
+    }
+
+    #[test]
+    fn crossing_and_t_junction_of_long_roads_are_accepted() {
         let map = MapResource::from_config(&AppConfig {
             map_width_tiles: 64,
             map_height_tiles: 64,
@@ -653,23 +839,25 @@ mod tests {
             ..AppConfig::default()
         });
         let mut roads = RoadGraph::default();
-        let id = roads.reserve_segment_id().unwrap();
-        let curve = RoadCurve::line(
-            RoadPoint::from_tile(TileCoord { x: 20, y: 20 }),
-            RoadPoint::from_tile(TileCoord { x: 36, y: 20 }),
-        )
-        .unwrap();
-        let result = RoadGeometryNetwork::default().prepare_add(
-            &map,
-            &roads,
-            id,
-            curve,
-            profile_ids::SMALL_TWO_LANE_TWO_WAY,
-        );
-        assert_eq!(
-            result.unwrap_err(),
-            RoadGeometryNetworkError::WorkLimitExceeded
-        );
+        let mut network = RoadGeometryNetwork::default();
+        let point = |x: i32, y: i32| RoadPoint::from_tile(TileCoord { x, y });
+        for (start, end) in [
+            (point(10, 30), point(40, 30)),
+            (point(25, 10), point(25, 50)),
+            (point(40, 30), point(40, 55)),
+        ] {
+            let id = roads.reserve_segment_id().unwrap();
+            let plan = network
+                .prepare_add(
+                    &map,
+                    &roads,
+                    id,
+                    RoadCurve::line(start, end).unwrap(),
+                    profile_ids::SMALL_TWO_LANE_TWO_WAY,
+                )
+                .expect("long crossing/T-junction roads should be accepted");
+            network.commit_add(&map, &roads, plan).unwrap();
+        }
     }
 
     #[test]
@@ -883,5 +1071,36 @@ mod tests {
                 )
                 .is_ok()
         );
+    }
+
+    #[test]
+    fn quantized_junction_rounding_onto_an_endpoint_is_accepted_in_both_orders() {
+        let map = MapResource::from_config(&AppConfig {
+            map_width_tiles: 64,
+            map_height_tiles: 64,
+            infinite_world: false,
+            ..AppConfig::default()
+        });
+        let p = |x: i64, y: i64| RoadPoint::new(x, y).unwrap();
+        let chord = (p(1024, 1024), p(1792, 1280));
+        let branch = (p(1280, 512), p(1254, 1101));
+        for order in [[chord, branch], [branch, chord]] {
+            let mut roads = RoadGraph::default();
+            let mut network = RoadGeometryNetwork::default();
+            for (start, end) in order {
+                let id = roads.reserve_segment_id().unwrap();
+                let plan = network
+                    .prepare_add(
+                        &map,
+                        &roads,
+                        id,
+                        RoadCurve::line(start, end).unwrap(),
+                        profile_ids::SMALL_TWO_LANE_TWO_WAY,
+                    )
+                    .unwrap_or_else(|error| panic!("junction rejected: {error:?}"));
+                network.commit_add(&map, &roads, plan).unwrap();
+            }
+            assert_eq!(network.segment_count(), 2);
+        }
     }
 }
