@@ -3090,9 +3090,7 @@ mod tests {
         );
         assert_eq!(
             road_rejection_message(BuildRejectionReason::RoadGeometry(
-                RoadGeometryNetworkError::InvalidProfile(
-                    profile_ids::SMALL_TWO_LANE_TWO_WAY
-                )
+                RoadGeometryNetworkError::InvalidProfile(profile_ids::SMALL_TWO_LANE_TWO_WAY)
             )),
             "The selected road profile is unavailable. Choose another profile and try again."
         );
