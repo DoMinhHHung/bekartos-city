@@ -84,6 +84,8 @@ pub mod profile_ids {
     pub const SMALL_TREE_VERGE_STREET: RoadProfileId = RoadProfileId(27);
     pub const SMALL_GRASS_VERGE_STREET: RoadProfileId = RoadProfileId(28);
     pub const MEDIUM_PARKING_AVENUE: RoadProfileId = RoadProfileId(29);
+    pub const HIGHWAY_ONE_WAY_CARRIAGEWAY: RoadProfileId = RoadProfileId(30);
+    pub const HIGHWAY_ONE_WAY_RAMP: RoadProfileId = RoadProfileId(31);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -1020,7 +1022,7 @@ const fn checked_add_u32(a: u32, b: u32) -> u32 {
 
 /// Build a cross-section; total is the checked component sum (same formula as `component_sum`).
 ///
-/// Positional arguments keep the 24-row built-in table compact and const-evaluable.
+/// Positional arguments keep the built-in table compact and const-evaluable.
 #[allow(clippy::too_many_arguments)]
 const fn cs(
     motor_lane_w: u32,
@@ -2025,6 +2027,44 @@ static BUILTIN_PROFILES: &[RoadProfile] = &[
         maintenance: MaintenanceClass::Standard,
         quay_compatible: false,
     },
+    RoadProfile {
+        id: profile_ids::HIGHWAY_ONE_WAY_CARRIAGEWAY,
+        name: "Highway One-Way Three-Lane",
+        class: RoadClass::Highway,
+        surface: RoadSurface::Concrete,
+        lanes: LaneLayout::one_way(3),
+        transit: TransitWay::None,
+        bus_lanes: BusLaneAllocation::NONE,
+        access: RoadAccessPolicy::highway_no_frontage(),
+        features: RoadFeatureSet::SOUND_BARRIER,
+        cross_section: cs(LANE_W, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, SHOULDER_MM, SHOULDER_MM, 0, 0, 0),
+        cost: RoadConstructionCost {
+            cost_per_tile_minor_units: 75_000,
+        },
+        speed: SpeedClass::Highway,
+        noise: NoiseClass::VeryLoud,
+        maintenance: MaintenanceClass::High,
+        quay_compatible: false,
+    },
+    RoadProfile {
+        id: profile_ids::HIGHWAY_ONE_WAY_RAMP,
+        name: "Highway One-Way Ramp",
+        class: RoadClass::Highway,
+        surface: RoadSurface::Concrete,
+        lanes: LaneLayout::one_way(1),
+        transit: TransitWay::None,
+        bus_lanes: BusLaneAllocation::NONE,
+        access: RoadAccessPolicy::highway_no_frontage(),
+        features: RoadFeatureSet::SOUND_BARRIER,
+        cross_section: cs(LANE_W, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, SHOULDER_MM, SHOULDER_MM, 0, 0, 0),
+        cost: RoadConstructionCost {
+            cost_per_tile_minor_units: 45_000,
+        },
+        speed: SpeedClass::Highway,
+        noise: NoiseClass::VeryLoud,
+        maintenance: MaintenanceClass::High,
+        quay_compatible: false,
+    },
 ];
 
 #[cfg(test)]
@@ -2033,8 +2073,8 @@ mod profile_catalog_tests {
     use super::*;
 
     #[test]
-    fn catalog_contains_all_29_builtin_profiles() {
-        assert_eq!(RoadProfileCatalog::builtin().len(), 29);
+    fn catalog_contains_all_31_builtin_profiles() {
+        assert_eq!(RoadProfileCatalog::builtin().len(), 31);
     }
 
     #[test]
@@ -2764,6 +2804,8 @@ mod profile_catalog_tests {
             (27, "Small Tree-Verge Street"),
             (28, "Small Grass-Verge Street"),
             (29, "Medium Parking Avenue"),
+            (30, "Highway One-Way Three-Lane"),
+            (31, "Highway One-Way Ramp"),
         ];
         let actual: Vec<_> = RoadProfileCatalog::builtin()
             .iter()
@@ -2803,5 +2845,21 @@ mod profile_catalog_tests {
         assert_eq!(SMALL_TREE_VERGE_STREET.0, 27);
         assert_eq!(SMALL_GRASS_VERGE_STREET.0, 28);
         assert_eq!(MEDIUM_PARKING_AVENUE.0, 29);
+        assert_eq!(HIGHWAY_ONE_WAY_CARRIAGEWAY.0, 30);
+        assert_eq!(HIGHWAY_ONE_WAY_RAMP.0, 31);
+    }
+
+    #[test]
+    fn seeded_highway_profiles_are_one_way_and_have_no_frontage() {
+        let catalog = RoadProfileCatalog::builtin();
+        let carriageway = catalog.get(HIGHWAY_ONE_WAY_CARRIAGEWAY).unwrap();
+        let ramp = catalog.get(HIGHWAY_ONE_WAY_RAMP).unwrap();
+        assert_eq!(carriageway.class, RoadClass::Highway);
+        assert_eq!(carriageway.lanes, LaneLayout::one_way(3));
+        assert_eq!(ramp.lanes, LaneLayout::one_way(1));
+        assert!(!carriageway.access.grants_zoning_frontage);
+        assert!(!ramp.access.grants_zoning_frontage);
+        assert!(carriageway.cross_section.shoulder_any());
+        assert!(ramp.cross_section.shoulder_any());
     }
 }

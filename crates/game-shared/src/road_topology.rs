@@ -6,7 +6,7 @@ use crate::{
     RoadSegmentId, RoadSegmentRecord, RoadSegmentSourceRange,
 };
 
-pub const BUILTIN_ROAD_PROFILE_COUNT: usize = 29;
+pub const BUILTIN_ROAD_PROFILE_COUNT: usize = 31;
 pub const MAX_ROAD_TOPOLOGY_SEGMENTS: usize = 256;
 pub const MAX_ROAD_TOPOLOGY_CANDIDATE_PAIRS: usize = 4_096;
 pub const MAX_ROAD_TOPOLOGY_TOTAL_PAIR_WORK: usize = 262_144;
@@ -25,13 +25,13 @@ const BUILTIN_COMPATIBILITY_MASKS: [u32; BUILTIN_ROAD_PROFILE_COUNT] = [
     527_441_919,
     527_441_919,
     527_441_919,
-    1_040_384,
-    1_040_384,
-    1_040_384,
-    1_040_384,
-    1_040_384,
-    1_040_384,
-    1_040_384,
+    1_611_653_120,
+    1_611_653_120,
+    1_611_653_120,
+    1_611_653_120,
+    1_611_653_120,
+    1_611_653_120,
+    1_611_653_120,
     535_830_527,
     535_830_527,
     527_441_895,
@@ -41,6 +41,8 @@ const BUILTIN_COMPATIBILITY_MASKS: [u32; BUILTIN_ROAD_PROFILE_COUNT] = [
     527_441_919,
     527_441_919,
     527_441_919,
+    1_611_653_120,
+    1_611_653_120,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

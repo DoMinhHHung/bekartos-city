@@ -1,6 +1,13 @@
 use std::collections::VecDeque;
 
 mod buildings;
+mod starter_scenario;
+
+pub use starter_scenario::{
+    HighwayGateway, HighwayGatewayFlow, HighwayGatewayKind, HighwayTravelDirection,
+    StarterScenario, StarterScenarioPlugin,
+};
+
 use buildings::{BuildingRegistry, BuildingRegistryError};
 
 use bevy_app::{App, FixedUpdate, Plugin, Startup};
