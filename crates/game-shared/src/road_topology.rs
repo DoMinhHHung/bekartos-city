@@ -572,7 +572,7 @@ impl RoadTopologyPlan {
             } else {
                 first
                     .centerline
-                    .intersections(&second.centerline)
+                    .intersections_quantized(&second.centerline)
                     .map_err(RoadTopologyError::Geometry)?
             };
             let has_unresolved_near_contact = if shared_legacy_overlap {
@@ -586,7 +586,7 @@ impl RoadTopologyPlan {
             } else {
                 first
                     .centerline
-                    .has_near_contact_excluding_intersections(&second.centerline, 8)
+                    .has_near_contact_excluding_quantized_intersections(&second.centerline, 8)
                     .map_err(RoadTopologyError::Geometry)?
             };
             if has_unresolved_near_contact {
@@ -906,6 +906,32 @@ mod tests {
             Err(RoadTopologyError::SelfIntersection(
                 RoadSegmentId::new(1).unwrap()
             ))
+        );
+    }
+
+    #[test]
+    fn topology_quantizes_coprime_off_grid_junctions() {
+        let matrix = RoadConnectionMatrix::builtin().unwrap();
+        let segments = vec![
+            segment(
+                1,
+                crate::profile_ids::SMALL_TWO_LANE_TWO_WAY,
+                &[(0, 0), (1_025, 256)],
+            ),
+            segment(
+                2,
+                crate::profile_ids::SMALL_TWO_LANE_TWO_WAY,
+                &[(512, 0), (512, 256)],
+            ),
+        ];
+        let candidates = RoadTopologyPlan::candidate_pairs_for(&segments).unwrap();
+        let plan = RoadTopologyPlan::build(&segments, &candidates, &matrix).unwrap();
+        assert_eq!(plan.junctions().len(), 1);
+        assert_eq!(plan.junctions()[0].point(), point(512, 128));
+        assert!(
+            plan.segment_splits()
+                .iter()
+                .all(|split| split.interior_split_count() == 1)
         );
     }
 

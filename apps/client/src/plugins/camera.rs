@@ -2,7 +2,9 @@ use std::f32::consts::FRAC_PI_4;
 
 use bevy::{
     camera::ScalingMode,
+    ecs::system::SystemParam,
     input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollPixelsPerLine},
+    picking::{Pickable, hover::HoverMap, pointer::PointerId},
     prelude::*,
     window::PrimaryWindow,
 };
@@ -97,6 +99,50 @@ impl CapsLockResetTracker {
 
 #[derive(Component)]
 pub struct CityCamera;
+
+type PointerUiNodeData = (
+    &'static Node,
+    &'static ComputedNode,
+    &'static UiGlobalTransform,
+    Option<&'static CalculatedClip>,
+    Option<&'static Pickable>,
+);
+type PointerUiNodeQuery<'w, 's> = Query<'w, 's, PointerUiNodeData>;
+
+/// UI hit testing scoped to the pointer performing the action.
+#[derive(SystemParam)]
+pub struct PointerOverUi<'w, 's> {
+    hover_map: Option<Res<'w, HoverMap>>,
+    nodes: PointerUiNodeQuery<'w, 's>,
+}
+
+impl PointerOverUi<'_, '_> {
+    pub fn get(&self, pointer_id: PointerId) -> bool {
+        self.hover_map
+            .as_ref()
+            .and_then(|map| map.get(&pointer_id))
+            .is_some_and(|hits| hits.keys().any(|entity| self.nodes.get(*entity).is_ok()))
+    }
+
+    /// Tests position directly to cover same-frame touch releases.
+    pub fn contains_position(&self, position: Vec2, scale_factor: f32) -> bool {
+        let scale_factor = if scale_factor.is_finite() && scale_factor > 0.0 {
+            scale_factor
+        } else {
+            1.0
+        };
+        let position = position * scale_factor;
+        self.nodes
+            .iter()
+            .any(|(node, computed, transform, clip, pickable)| {
+                node.display != Display::None
+                    && pickable
+                        .is_none_or(|pickable| pickable.is_hoverable || pickable.should_block_lower)
+                    && computed.contains_point(*transform, position)
+                    && clip.is_none_or(|clip| clip.contains_point(position))
+            })
+    }
+}
 
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct CameraUpdateSet;
@@ -208,6 +254,7 @@ fn move_and_orbit_camera(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn zoom_camera(
     mouse_scroll: Res<AccumulatedMouseScroll>,
     scroll_conversion: Res<MouseScrollPixelsPerLine>,
@@ -215,7 +262,15 @@ fn zoom_camera(
     mut rig: ResMut<CameraRigState>,
     mut zoom_suppression: ResMut<CameraZoomFrameSuppression>,
     camera: Single<(&Camera, &mut Projection), With<CityCamera>>,
+    pointer_over_ui: PointerOverUi,
 ) {
+    if pointer_over_ui.get(PointerId::Mouse)
+        || window.cursor_position().is_some_and(|position| {
+            pointer_over_ui.contains_position(position, window.scale_factor())
+        })
+    {
+        return;
+    }
     let scroll = mouse_scroll.to_lines(&scroll_conversion).delta.y;
     if scroll.abs() <= f32::EPSILON {
         return;

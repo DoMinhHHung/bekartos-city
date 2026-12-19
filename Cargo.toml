@@ -20,6 +20,8 @@ bevy = { version = "=0.20.1", default-features = false, features = [
     "bevy_ui",
     "bevy_picking",
     "bevy_ui_widgets",
+    "bevy_ui_render",
+    "ui_picking",
     "std",
     "bevy_winit",
     "default_font",
