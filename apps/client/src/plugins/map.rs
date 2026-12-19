@@ -270,7 +270,6 @@ fn collect_dirty_chunks(
     cache.dirty.extend(affected_base_chunks);
 }
 
-#[allow(clippy::too_many_arguments)]
 fn tile_change_requires_base_chunk_dirty(
     change: &TileChanged,
     road_changed_positions: &BTreeSet<TileCoord>,
@@ -280,6 +279,7 @@ fn tile_change_requires_base_chunk_dirty(
         || change.before.density != change.after.density
 }
 
+#[allow(clippy::too_many_arguments)]
 fn stream_chunks(
     mut commands: Commands,
     window: Single<&Window, With<PrimaryWindow>>,
