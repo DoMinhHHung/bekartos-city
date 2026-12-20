@@ -66,7 +66,7 @@ impl TrafficControlNetwork {
                 };
                 let kind = if profile.class != RoadClass::Highway {
                     JunctionRoadKind::Urban
-                } else if incident.profile_id().0 == 31 {
+                } else if incident.profile_id() == game_shared::profile_ids::HIGHWAY_ONE_WAY_RAMP {
                     JunctionRoadKind::HighwayRamp
                 } else {
                     JunctionRoadKind::HighwayMainline
@@ -591,7 +591,7 @@ fn advance_traffic(
         runtime.last_error = None;
     }
 
-    if game_time.paused {
+    if game_time.paused || !config.has_valid_simulation_tick_hz() {
         return;
     }
 
@@ -614,9 +614,9 @@ fn advance_traffic(
     let Some(simulation) = simulation_slot.as_mut() else {
         return;
     };
-    *signal_snapshots = control_network.signal_snapshots(simulation.tick());
     let controls = control_network.edge_controls(simulation, tick_hz);
     simulation.step(&|edge| controls.get(&edge).copied().unwrap_or(EdgeEndControl::Free));
+    *signal_snapshots = control_network.signal_snapshots(simulation.tick());
 
     if let Some(scenario) = scenario.as_deref() {
         spawn_gateway_trip(simulation, scenario, gateway_spawn_sequence, tick_hz);
@@ -721,6 +721,49 @@ mod tests {
                 .iter()
                 .all(|snapshot| snapshot.direction != (0, 0))
         );
+    }
+
+    #[test]
+    fn invalid_tick_rate_freezes_traffic_with_the_simulation_clock() {
+        let mut app = App::new();
+        app.insert_resource(AppConfig {
+            simulation_tick_hz: 0.0,
+            ..AppConfig::default()
+        });
+        app.add_plugins((TimePlugin, SimulationPlugin, StarterScenarioPlugin));
+        app.update();
+
+        for _ in 0..8 {
+            app.world_mut().run_schedule(bevy_app::FixedUpdate);
+        }
+
+        let runtime = app.world().resource::<TrafficRuntime>();
+        assert_eq!(runtime.simulation().map(TrafficSim::tick), Some(0));
+        assert_eq!(app.world().resource::<TimeResource>().tick, 0);
+    }
+
+    #[test]
+    fn render_path_sampling_preserves_polyline_turn_and_direction() {
+        let path = TrafficRenderPath::new(vec![
+            RoadPoint::new(0, 0).unwrap(),
+            RoadPoint::new(256, 0).unwrap(),
+            RoadPoint::new(256, 256).unwrap(),
+        ])
+        .unwrap();
+
+        let (turn, tangent) = path.sample(16_000_000, 0, 32_000).unwrap();
+        assert_eq!(turn, RoadPoint::new(256, 0).unwrap());
+        assert_eq!(tangent, (0, 256));
+
+        let reverse = TrafficRenderPath::new(vec![
+            RoadPoint::new(256, 256).unwrap(),
+            RoadPoint::new(256, 0).unwrap(),
+            RoadPoint::new(0, 0).unwrap(),
+        ])
+        .unwrap();
+        let (reverse_turn, reverse_tangent) = reverse.sample(16_000_000, 0, 32_000).unwrap();
+        assert_eq!(reverse_turn, RoadPoint::new(256, 0).unwrap());
+        assert_eq!(reverse_tangent, (0, -256));
     }
 
     #[test]

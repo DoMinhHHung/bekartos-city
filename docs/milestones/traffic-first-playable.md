@@ -45,9 +45,10 @@ The new one-way motorway profiles use new stable IDs. Existing profile IDs 1–2
 
 ## Traffic signals
 
-A signalized intersection is an at-grade urban junction with at least three incident road approaches and at least one Small, Medium or Large road profile. Four signal assemblies are placed around the junction. The first implementation provides visible heads and red/amber/green lenses; it does not yet implement phase timing, detectors, vehicle stop lines or signal-aware routing. Those behaviors belong with vehicle movement and right-of-way logic.
+The runtime builds junction controls from the authoritative combined road topology. Each detected inbound approach arm receives an exclusive green phase, with green/amber/all-red timing. This is intentionally conservative: it prevents conflicting approaches from receiving green simultaneously, but does not yet optimize opposing straight-through movements or protected/permissive turns.
 
-Free-flow motorway merges, diverges and mainline endpoints remain uncontrolled. A later traffic slice may introduce merge priority and lane-change rules rather than traffic signals.
+The client renders one signal head per inbound arm and consumes the same tick-stamped signal snapshot used by the simulation. Signal visuals are presentation only. Highway mainline/ramp joins use priority/yield controls and do not receive traffic lights. A ramp waits while a priority vehicle is estimated to arrive within the configured merge gap.
+
 
 ## A1 acceptance criteria
 
@@ -81,6 +82,18 @@ The traffic core now lives under `crates/simulation/src/traffic` and is kept ind
 - Vehicle simulation is integer-only and fixed-tick. It enforces the population cap, entry access/room checks, a hard minimum bumper gap, stop-line controls and topology-change revalidation. A vehicle may transition at most one topology edge per tick; it cannot carry leftover movement across an unchecked stop line.
 - Amber Proceed is only permission to cross while amber remains active. A blocked exit does not authorize crossing on red.
 
-Still pending: wire the adapter and TrafficSim into SimulationPlugin's fixed-tick schedule; construct signal/right-of-way controls from actual topology junction arms; deterministic starter-gateway trip spawning; client entity synchronization/rendering; demand/activity anchors; an end-to-end playable smoke test.
+## A2/A3 deterministic traffic, runtime and initial vehicle presentation
 
-This slice is not complete until workspace CI, MSRV, WASM, native smoke and behavior tests pass on the actual PR head.
+The following slices are now implemented on the feature branch:
+
+- The Bevy-free traffic core provides bounded deterministic Dijkstra routing, stable edge/node identities, topology revision checks, vehicle-class access masks and route revalidation after road edits.
+- The topology adapter derives directed route edges and render paths from the authoritative combination of legacy `RoadGraph` and `RoadGeometryNetwork`. It preserves source-parameter intervals and reverses polyline samples for reverse-direction lanes.
+- `TrafficRuntime` is installed into `SimulationPlugin` and runs in `FixedUpdate` after `ApplyCommands` and before `AdvanceClock`. Invalid tick-rate configuration freezes traffic consistently with the simulation clock.
+- Junction controls come from real topology incidents and approach directions. Urban signals have exclusive per-inbound-arm phases; highway mainline/ramp joins use priority/yield instead of signals. The initial merge check uses a bounded, conservative 3-second gap.
+- Starter gateway traffic is spawned deterministically at a fixed interval. The initial vehicle classes are private car, service, bus and delivery, subject to road-profile access.
+- The vehicle simulation is integer/fixed-tick, has a hard population cap, enforces a minimum bumper gap, checks signal/yield controls and advances at most one topology edge per tick.
+- The runtime publishes presentation-only vehicle poses sampled from directed render paths. The client creates low-poly vehicle entities and follows the simulation snapshots; client transforms never become routing or movement authority.
+
+Still pending for a fuller playable milestone: lane-level route/placement selection, lane changes, explicit movement-conflict modeling and higher-throughput signal plans, more complete vehicle collision/queue behavior, demand/activity anchors and player-road demand response (A4), render interpolation, and a native client smoke/visual review on supported desktop hardware.
+
+The implementation is not considered complete until the current PR head passes workspace CI, MSRV, WASM and all desktop checks, and the native client smoke test confirms the starter highway, signals and moving vehicles behave correctly in a real render loop.

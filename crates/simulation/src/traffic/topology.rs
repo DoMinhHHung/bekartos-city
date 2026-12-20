@@ -192,18 +192,17 @@ pub fn build_route_render_paths(
             return Err(TopologyAdapterError::InvalidSourceRange);
         }
 
-        let mut forward = Vec::new();
+        let points = centerline.points();
+        let parameters = centerline.source_parameters();
+        if points.len() != parameters.len() {
+            return Err(TopologyAdapterError::InvalidSourceRange);
+        }
+        let first_interior = parameters.partition_point(|parameter| *parameter <= range.start());
+        let end_interior = parameters.partition_point(|parameter| *parameter < range.end());
+        let mut forward = Vec::with_capacity(end_interior.saturating_sub(first_interior) + 2);
         forward.push(edge.start());
-        for (point, parameter) in centerline
-            .points()
-            .iter()
-            .copied()
-            .zip(centerline.source_parameters().iter().copied())
-        {
-            if parameter > range.start()
-                && parameter < range.end()
-                && forward.last().copied() != Some(point)
-            {
+        for point in points[first_interior..end_interior].iter().copied() {
+            if forward.last().copied() != Some(point) {
                 forward.push(point);
             }
         }
