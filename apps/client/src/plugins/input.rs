@@ -1505,7 +1505,10 @@ fn spawn_road_profile_picker(mut commands: Commands) {
         )
         .with_children(|root| {
             root.spawn((
-                Text::new(format!("ROAD PROFILES | {} BUILT-IN", RoadProfileCatalog::builtin().len())),
+                Text::new(format!(
+                    "ROAD PROFILES | {} BUILT-IN",
+                    RoadProfileCatalog::builtin().len()
+                )),
                 TextFont {
                     font_size: FontSize::Px(14.0),
                     ..default()
@@ -2490,7 +2493,11 @@ mod tests {
     fn profile_picker_exposes_all_builtin_profiles_and_uses_local_default() {
         let catalog = RoadProfileCatalog::builtin();
         assert_eq!(catalog.len(), 31);
-        assert!(catalog.get(profile_ids::HIGHWAY_ONE_WAY_CARRIAGEWAY).is_some());
+        assert!(
+            catalog
+                .get(profile_ids::HIGHWAY_ONE_WAY_CARRIAGEWAY)
+                .is_some()
+        );
         assert!(catalog.get(profile_ids::HIGHWAY_ONE_WAY_RAMP).is_some());
         assert!(catalog.validate_all().is_ok());
         assert_eq!(
