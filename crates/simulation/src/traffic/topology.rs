@@ -215,23 +215,14 @@ pub fn build_route_render_paths(
         }
 
         if profile.lanes.forward > 0 {
-            let id = route_edge_id_for_source(
-                segment_id.value(),
-                range.start(),
-                range.end(),
-                false,
-            );
+            let id =
+                route_edge_id_for_source(segment_id.value(), range.start(), range.end(), false);
             if paths.insert(id, forward.clone()).is_some() {
                 return Err(TopologyAdapterError::DuplicateStableEdge);
             }
         }
         if profile.lanes.reverse > 0 {
-            let id = route_edge_id_for_source(
-                segment_id.value(),
-                range.start(),
-                range.end(),
-                true,
-            );
+            let id = route_edge_id_for_source(segment_id.value(), range.start(), range.end(), true);
             let mut reverse = forward;
             reverse.reverse();
             if paths.insert(id, reverse).is_some() {
@@ -397,7 +388,9 @@ mod tests {
 
         assert_eq!(paths.len(), graph.edges().len());
         for route_edge in graph.edges() {
-            let path = paths.get(&route_edge.id).expect("every route edge has a render path");
+            let path = paths
+                .get(&route_edge.id)
+                .expect("every route edge has a render path");
             assert!(path.len() >= 2);
             assert_eq!(
                 route_edge.from,

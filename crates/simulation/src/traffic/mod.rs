@@ -18,6 +18,5 @@ pub use sim::{
 };
 pub use topology::{
     TopologyAdapterError, authoritative_topology_plan, build_route_graph, build_route_render_paths,
-    route_edge_id_for_source,
-    route_node_id_for_point,
+    route_edge_id_for_source, route_node_id_for_point,
 };

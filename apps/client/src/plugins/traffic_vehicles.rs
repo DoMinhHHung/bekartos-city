@@ -100,10 +100,7 @@ fn vehicle_scale(class: VehicleClass) -> Vec3 {
     }
 }
 
-fn vehicle_transform(
-    snapshot: &TrafficVehicleRenderSnapshot,
-    map: &MapResource,
-) -> Transform {
+fn vehicle_transform(snapshot: &TrafficVehicleRenderSnapshot, map: &MapResource) -> Transform {
     let position = road_point_to_world(snapshot.position, map.tile_size_meters);
     let direction = Vec3::new(
         snapshot.direction.0 as f32,
@@ -223,8 +220,7 @@ mod tests {
     fn vehicle_classes_have_distinct_world_dimensions() {
         assert!(vehicle_scale(VehicleClass::Bus).z > vehicle_scale(VehicleClass::PrivateCar).z);
         assert!(
-            vehicle_scale(VehicleClass::Delivery).z
-                > vehicle_scale(VehicleClass::PrivateCar).z
+            vehicle_scale(VehicleClass::Delivery).z > vehicle_scale(VehicleClass::PrivateCar).z
         );
     }
 }

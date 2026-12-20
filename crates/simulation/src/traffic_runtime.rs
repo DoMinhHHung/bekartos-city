@@ -12,9 +12,9 @@ use crate::{HighwayGatewayFlow, SimulationFixedSet, StarterScenario};
 use super::traffic::{
     ArmId, EdgeEndControl, IncidentEdge, JunctionControl, JunctionRoadKind, RouteEdgeId,
     SignalAspect, SignalController, SignalError, SignalTiming, TickRate, TrafficSim, VehicleClass,
-    YieldState, authoritative_topology_plan, build_phases, build_route_graph, classify_junction,
-    build_route_render_paths, detect_arms, merge_gap_clear, route_edge_id_for_source,
-    route_node_id_for_point,
+    YieldState, authoritative_topology_plan, build_phases, build_route_graph,
+    build_route_render_paths, classify_junction, detect_arms, merge_gap_clear,
+    route_edge_id_for_source, route_node_id_for_point,
 };
 
 const SIGNAL_GREEN_MILLIS: u32 = 8_000;
@@ -711,7 +711,10 @@ mod tests {
                 .vehicles()
                 .all(|vehicle| !vehicle.route.is_empty())
         );
-        assert_eq!(runtime.vehicle_snapshots().len(), simulation.vehicle_count());
+        assert_eq!(
+            runtime.vehicle_snapshots().len(),
+            simulation.vehicle_count()
+        );
         assert!(
             runtime
                 .vehicle_snapshots()
