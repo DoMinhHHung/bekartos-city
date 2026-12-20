@@ -454,6 +454,29 @@ mod tests {
     use crate::{SimulationPlugin, StarterScenarioPlugin};
 
     #[test]
+    fn fixed_tick_runtime_spawns_vehicles_from_starter_gateways() {
+        let mut app = App::new();
+        app.add_plugins((TimePlugin, SimulationPlugin, StarterScenarioPlugin));
+        app.update();
+
+        for _ in 0..40 {
+            app.world_mut().run_schedule(bevy_app::FixedUpdate);
+        }
+
+        let runtime = app.world().resource::<TrafficRuntime>();
+        let simulation = runtime
+            .simulation()
+            .expect("fixed-tick runtime should initialize its route graph");
+        assert!(simulation.tick() >= 40);
+        assert!(
+            simulation.vehicle_count() > 0,
+            "reachable starter gateways should produce deterministic traffic"
+        );
+        assert!(simulation.vehicle_count() <= super::super::traffic::MAX_TRAFFIC_VEHICLES);
+        assert!(simulation.vehicles().all(|vehicle| !vehicle.route.is_empty()));
+    }
+
+    #[test]
     fn starter_highway_builds_authoritative_routes_and_priority_junctions() {
         let mut app = App::new();
         app.add_plugins((TimePlugin, SimulationPlugin, StarterScenarioPlugin));
