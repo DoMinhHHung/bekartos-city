@@ -159,6 +159,65 @@ fn advance_um(speed: u32, hz: u32) -> i64 {
     i64::from(speed) * UM_PER_MM / i64::from(hz)
 }
 
+fn remap_edge_progress(
+    old_edge: &super::route::RouteEdge,
+    graph: &RouteGraph,
+    position_um: i64,
+    access: VehicleAccessMask,
+) -> Option<(super::route::RouteEdge, i64)> {
+    let old_length_um = u128::from(old_edge.length_mm).checked_mul(UM_PER_MM as u128)?;
+    if old_length_um == 0 {
+        return None;
+    }
+    let old_span = u128::from(old_edge.source_end.checked_sub(old_edge.source_start)?);
+    if old_span == 0 {
+        return None;
+    }
+    let progress_um = u128::try_from(position_um.max(0))
+        .ok()?
+        .min(old_length_um);
+    let parameter_offset = old_span.checked_mul(progress_um)? / old_length_um;
+    let parameter = if old_edge.reverse {
+        u128::from(old_edge.source_end).checked_sub(parameter_offset)?
+    } else {
+        u128::from(old_edge.source_start).checked_add(parameter_offset)?
+    };
+    let parameter = u32::try_from(parameter).ok()?;
+
+    let mut candidates: Vec<_> = graph
+        .edges()
+        .iter()
+        .filter(|edge| {
+            edge.segment_id == old_edge.segment_id
+                && edge.reverse == old_edge.reverse
+                && edge.access.allows(access)
+                && edge.source_start <= parameter
+                && parameter <= edge.source_end
+        })
+        .collect();
+    candidates.sort_by_key(|edge| edge.id);
+    let preferred = candidates.iter().copied().find(|edge| {
+        if old_edge.reverse {
+            edge.source_end == parameter
+        } else {
+            edge.source_start == parameter
+        }
+    });
+    let replacement = preferred.or_else(|| candidates.first().copied())?;
+    let new_span = u128::from(replacement.source_end.checked_sub(replacement.source_start)?);
+    if new_span == 0 {
+        return None;
+    }
+    let new_offset = if replacement.reverse {
+        u128::from(replacement.source_end.checked_sub(parameter)?)
+    } else {
+        u128::from(parameter.checked_sub(replacement.source_start)?)
+    };
+    let new_length_um = u128::from(replacement.length_mm).checked_mul(UM_PER_MM as u128)?;
+    let new_position = new_length_um.checked_mul(new_offset)? / new_span;
+    Some((*replacement, i64::try_from(new_position).ok()?))
+}
+
 #[derive(Clone, Debug)]
 pub struct TrafficSim {
     graph: RouteGraph,
@@ -418,57 +477,85 @@ impl TrafficSim {
         let mut removed = Vec::new();
         let ids: Vec<_> = self.vehicles.keys().copied().collect();
         for id in ids {
-            let Some(v) = self.vehicles.get(&id) else {
+            let Some(vehicle) = self.vehicles.get(&id).cloned() else {
                 continue;
             };
-            let Some(current_id) = v.current_edge() else {
+            let Some(old_edge_id) = vehicle.current_edge() else {
                 self.vehicles.remove(&id);
                 removed.push((id, DespawnReason::NoRoute));
                 continue;
             };
-            let Some(current) = graph.edge(current_id).copied() else {
+            let Some(old_edge) = self.graph.edge(old_edge_id).copied() else {
                 self.vehicles.remove(&id);
                 removed.push((id, DespawnReason::EdgeRemoved));
                 continue;
             };
-            let tail = &v.route[v.cursor..];
-            let tail_allowed = graph.is_traversable(tail)
-                && tail.iter().all(|edge_id| {
-                    graph
-                        .edge(*edge_id)
-                        .is_some_and(|edge| edge.access.allows(v.class.access()))
-                });
-            if tail_allowed {
-                if let Some(m) = self.vehicles.get_mut(&id) {
-                    m.position_um = m.position_um.min(i64::from(current.length_mm) * UM_PER_MM);
-                }
+
+            let exact_current = graph.edge(old_edge_id).copied();
+            let remapped = if exact_current.is_none() {
+                remap_edge_progress(
+                    &old_edge,
+                    &graph,
+                    vehicle.position_um,
+                    vehicle.class.access(),
+                )
+            } else {
+                None
+            };
+            let current_data = exact_current
+                .map(|edge| (edge, vehicle.position_um))
+                .or(remapped);
+            let Some((current, current_position)) = current_data else {
+                self.vehicles.remove(&id);
+                removed.push((id, DespawnReason::EdgeRemoved));
                 continue;
-            }
-            if !current.access.allows(v.class.access()) {
+            };
+            if !current.access.allows(vehicle.class.access()) {
                 self.vehicles.remove(&id);
                 removed.push((id, DespawnReason::NoRoute));
                 continue;
             }
-            let destination = v.destination;
-            let replanned = if current.to == destination {
+
+            let old_tail = &vehicle.route[vehicle.cursor..];
+            let tail_is_unchanged = exact_current.is_some()
+                && graph.is_traversable(old_tail)
+                && old_tail.iter().all(|edge_id| {
+                    graph
+                        .edge(*edge_id)
+                        .is_some_and(|edge| edge.access.allows(vehicle.class.access()))
+                });
+            if tail_is_unchanged {
+                if let Some(updated) = self.vehicles.get_mut(&id) {
+                    updated.position_um = current_position
+                        .min(i64::from(current.length_mm) * UM_PER_MM);
+                }
+                continue;
+            }
+
+            let replanned = if current.to == vehicle.destination {
                 Some(vec![current.id])
             } else {
                 graph
-                    .shortest_route_for(current.to, destination, v.class.access())
+                    .shortest_route_for(
+                        current.to,
+                        vehicle.destination,
+                        vehicle.class.access(),
+                    )
                     .ok()
-                    .map(|r| {
-                        let mut ids = vec![current.id];
-                        ids.extend(r.edges);
-                        ids
+                    .map(|route| {
+                        let mut route_edges = vec![current.id];
+                        route_edges.extend(route.edges);
+                        route_edges
                     })
-                    .filter(|ids| graph.is_traversable(ids))
+                    .filter(|route_edges| graph.is_traversable(route_edges))
             };
             if let Some(route) = replanned {
-                if let Some(m) = self.vehicles.get_mut(&id) {
-                    m.route = route;
-                    m.cursor = 0;
-                    m.position_um = m.position_um.min(i64::from(current.length_mm) * UM_PER_MM);
-                    m.light_decision = LightDecision::Undecided;
+                if let Some(updated) = self.vehicles.get_mut(&id) {
+                    updated.route = route;
+                    updated.cursor = 0;
+                    updated.position_um =
+                        current_position.min(i64::from(current.length_mm) * UM_PER_MM);
+                    updated.light_decision = LightDecision::Undecided;
                 }
             } else {
                 self.vehicles.remove(&id);
@@ -508,6 +595,56 @@ mod tests {
     fn free(_: RouteEdgeId) -> EdgeEndControl {
         EdgeEndControl::Free
     }
+    #[test]
+    fn adding_a_frontage_split_remaps_a_vehicle_to_the_matching_child_edge() {
+        let old = sim(vec![edge(10, 1, 3, 400_000)]);
+        let mut running = old;
+        let vehicle = running
+            .spawn(VehicleClass::PrivateCar, RouteNodeId(1), RouteNodeId(3))
+            .unwrap();
+        for _ in 0..120 {
+            running.step(&free);
+        }
+        let old_position = running.vehicle(vehicle).unwrap().position_um;
+        assert!(old_position > 0);
+
+        let first = RouteEdge {
+            id: RouteEdgeId(101),
+            segment_id: 10,
+            topology_edge_id: 101,
+            reverse: false,
+            source_start: 0,
+            source_end: u32::MAX / 2,
+            from: RouteNodeId(1),
+            to: RouteNodeId(2),
+            length_mm: 200_000,
+            speed_mmps: 16_000,
+            access: VehicleAccessMask::ALL,
+        };
+        let second = RouteEdge {
+            id: RouteEdgeId(102),
+            segment_id: 10,
+            topology_edge_id: 102,
+            reverse: false,
+            source_start: u32::MAX / 2,
+            source_end: u32::MAX,
+            from: RouteNodeId(2),
+            to: RouteNodeId(3),
+            length_mm: 200_000,
+            speed_mmps: 16_000,
+            access: VehicleAccessMask::ALL,
+        };
+        let graph = RouteGraph::new(2, vec![first, second], RoutingPolicy::default()).unwrap();
+        let removed = running.replace_graph(graph);
+        assert!(removed.is_empty());
+
+        let updated = running.vehicle(vehicle).unwrap();
+        assert_eq!(updated.current_edge(), Some(RouteEdgeId(101)));
+        assert_eq!(updated.cursor, 0);
+        assert!(updated.position_um > 0);
+        assert!(updated.route.contains(&RouteEdgeId(102)));
+    }
+
     #[test]
     fn never_skips_a_red_signal_on_the_next_short_edge() {
         let mut s = sim(vec![

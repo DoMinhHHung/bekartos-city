@@ -17,6 +17,8 @@ pub use sim::{
     TrafficSim, TrafficVehicle, VehicleClass, VehicleId, YieldState,
 };
 pub use topology::{
-    TopologyAdapterError, authoritative_topology_plan, build_route_graph, build_route_render_paths,
+    RoadAccessPoint, TopologyAdapterError, authoritative_topology_plan, build_route_graph,
+    build_route_graph_with_access_points, build_route_render_paths,
+    build_route_render_paths_with_access_points, point_at_source_parameter,
     route_edge_id_for_source, route_node_id_for_point,
 };

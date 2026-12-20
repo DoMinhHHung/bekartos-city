@@ -29,6 +29,14 @@ The traffic first-playable needs route selection and vehicle motion to consume a
 - An amber Proceed decision does not override a later red aspect while the vehicle remains before the stop line. A blocked exit likewise cannot authorize entry on red.
 - Keep starter gateway spawning deterministic and bounded by the traffic population cap.
 
+### Building activity anchors and demand
+
+- Derive activity anchors only from completed residential buildings with residents and completed commercial/industrial buildings with jobs.
+- Require a current road frontage allowed by the building's zone and private-vehicle access policy. Geometry frontage uses its recorded source parameter; legacy road frontage uses the owner source range of the adjacent authoritative road edge.
+- Split directed route edges and render paths at the same access source parameters. The building access node is a stable road-centerline topology node, not a nearest-junction approximation.
+- Bound anchor discovery to 1,024 building records and 256 anchors. Generate deterministic activity trips on a fixed five-second interval and let the class-filtered routing graph decide reachability. Never spawn a trip for an unreachable pair.
+- When a graph revision adds frontage splits, remap an existing vehicle to the matching child edge using segment ID, direction and source-parameter progress, then replan the remaining trip. If the segment is removed or the vehicle class loses access, remove/reject the vehicle rather than routing through an invalid connection.
+
 ### Presentation boundary
 
 - Build directed render paths from the same topology source intervals used by routing. Reverse-direction edges receive reversed point order.
@@ -42,5 +50,5 @@ The traffic first-playable needs route selection and vehicle motion to consume a
 - The topology adapter is two-dimensional because the current road kernel has no elevation/layer metadata. Grade-separated routing is not supported.
 - One-arm-per-phase is conservative and reduces junction throughput. A movement-conflict graph is required before protected or permissive multi-arm phases are enabled.
 - The initial vehicle renderer uses simple procedural low-poly meshes and interpolates previous/current fixed-tick pose snapshots using Bevy's fixed-time overstep fraction. Lane-level placement, lane changes and detailed collision geometry remain future work.
-- Demand/activity anchors and player-road demand response (A4), pedestrian traffic and dynamic traffic demand remain future work.
+- The initial frontage-derived building activity-anchor and deterministic commute loop is implemented. Weighted demand elasticity, departure schedules, transit/pedestrian activity and peak-hour behavior remain future work.
 - The adapter, runtime and initial renderer are not production-verified until the current PR head passes the pinned toolchain, workspace tests, Clippy, MSRV, WASM and desktop CI, and a native client smoke/visual review is completed.

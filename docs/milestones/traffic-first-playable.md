@@ -92,8 +92,21 @@ The following slices are now implemented on the feature branch:
 - Junction controls come from real topology incidents and approach directions. Urban signals have exclusive per-inbound-arm phases; highway mainline/ramp joins use priority/yield instead of signals. The initial merge check uses a bounded, conservative 3-second gap.
 - Starter gateway traffic is spawned deterministically at a fixed interval. The initial vehicle classes are private car, service, bus and delivery, subject to road-profile access.
 - The vehicle simulation is integer/fixed-tick, has a hard population cap, enforces a minimum bumper gap, checks signal/yield controls and advances at most one topology edge per tick.
-- The runtime publishes presentation-only vehicle poses sampled from directed render paths. The client creates low-poly vehicle entities and follows the simulation snapshots; client transforms never become routing or movement authority.
+- The runtime publishes previous/current presentation-only vehicle poses sampled from directed render paths. The client creates low-poly vehicle entities and interpolates their transforms using the fixed-time overstep fraction; client transforms never become routing or movement authority.
 
-The headless native client smoke test is now part of CI and exercises startup, UI picking and road placement with Xvfb/Mesa software Vulkan. The first attempt exposed a missing `libxkbcommon-x11` runtime package in the runner; the CI job is being hardened to install it and re-run. A successful smoke run and native visual review on supported desktop hardware are still required. Remaining gameplay work: lane-level route/placement selection and offsets, lane changes, explicit movement-conflict modeling and higher-throughput signal plans, more complete vehicle collision/queue behavior, demand/activity anchors and player-road demand response (A4).
+The headless native client smoke test is part of CI and exercises native startup, UI rendering/picking, tab interaction and road placement with Xvfb/Mesa software Vulkan. CI run #729 passed this smoke job after validating the X11 xkbcommon runtime and Lavapipe ICD. A manual visual review on supported desktop hardware is still required. Remaining gameplay work: lane-level route/placement selection and offsets, lane changes, explicit movement-conflict modeling and higher-throughput signal plans, more complete vehicle collision/queue behavior, weighted demand elasticity, scheduled departures, transit/pedestrian activity and peak-hour behavior.
 
-The implementation is not considered complete until the current PR head passes workspace CI, MSRV, WASM and all desktop checks, and the native client smoke test confirms the starter highway, signals and moving vehicles behave correctly in a real render loop.
+## A4 initial activity anchors and connected-road demand
+
+The initial deterministic building-to-road demand loop is implemented on this branch:
+
+- Only completed residential buildings with residents and completed commercial/industrial buildings with jobs are considered active.
+- Each active building must have a permitted private-vehicle road frontage. Legacy grid roads use the authoritative road-edge owner/source range; geometry roads use the recorded frontage source parameter.
+- The route graph and presentation paths are split at those exact segment/source-parameter access points. Building anchors attach to real route nodes on the road centerline rather than teleporting to a segment endpoint or nearest intersection.
+- Anchor discovery is bounded to 1,024 building records and at most 256 active anchors. A fixed deterministic activity trip is considered every five seconds; the current starter policy sends home/work pairs between each other, or to/from an external gateway when only one activity role exists.
+- A trip is spawned only when the class-filtered route graph can connect its origin and destination. Disconnected road islands and access-restricted links do not create phantom vehicles.
+- When a frontage addition splits a road edge, an existing vehicle is remapped to the matching child interval using segment identity, direction and source-parameter progress, then its remaining route is replanned. Removed roads or truly unreachable destinations still despawn safely.
+
+This is a bounded first demand model, not a full economic simulation. It does not yet model per-building departure schedules, weighted population/job demand, lane selection, transit timetables, pedestrian activity or dynamic peak-hour elasticity.
+
+The implementation is not considered complete until the current PR head passes workspace CI, MSRV, WASM and all desktop checks. CI now includes a headless native smoke test; manual visual review on a supported desktop GPU is still pending.
