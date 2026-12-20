@@ -40,6 +40,25 @@ fn hash_words(words: &[u64]) -> u64 {
 fn node_id(p: RoadPoint) -> u64 {
     hash_words(&[p.x() as u64, p.y() as u64, 0x4e4f4445])
 }
+
+pub fn route_node_id_for_point(point: RoadPoint) -> RouteNodeId {
+    RouteNodeId(node_id(point))
+}
+
+pub fn route_edge_id_for_source(
+    segment_id: u64,
+    source_start: u32,
+    source_end: u32,
+    reverse: bool,
+) -> RouteEdgeId {
+    RouteEdgeId(hash_words(&[
+        segment_id,
+        u64::from(source_start),
+        u64::from(source_end),
+        u64::from(reverse),
+        0x45444745,
+    ]))
+}
 fn topology_id(s: u64, a: u32, b: u32) -> u64 {
     hash_words(&[s, u64::from(a), u64::from(b), 0x544f504f])
 }
@@ -112,6 +131,13 @@ fn road_access(p: &game_shared::RoadProfile) -> VehicleAccessMask {
     }
     VehicleAccessMask(m)
 }
+pub fn authoritative_topology_plan(
+    roads: &RoadGraph,
+    geometry: &RoadGeometryNetwork,
+) -> Result<RoadTopologyPlan, TopologyAdapterError> {
+    topology_plan(roads, geometry)
+}
+
 fn topology_plan(
     roads: &RoadGraph,
     geometry: &RoadGeometryNetwork,

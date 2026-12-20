@@ -88,8 +88,14 @@ pub fn detect_arms(incident: &[IncidentEdge]) -> Result<Vec<Arm>, SignalError> {
             a.edge_keys.push(e.edge_key);
             a.has_inbound |= e.inbound;
             a.has_outbound |= e.outbound;
-            if e.kind.is_highway() {
-                a.kind = e.kind;
+            if e.kind == JunctionRoadKind::HighwayRamp
+                || a.kind == JunctionRoadKind::HighwayRamp
+            {
+                a.kind = JunctionRoadKind::HighwayRamp;
+            } else if e.kind == JunctionRoadKind::HighwayMainline
+                || a.kind == JunctionRoadKind::HighwayMainline
+            {
+                a.kind = JunctionRoadKind::HighwayMainline;
             }
         } else {
             let id = ArmId(u32::try_from(arms.len()).map_err(|_| SignalError::TooManyPhases)?);
@@ -114,17 +120,37 @@ pub enum JunctionControl {
     RampTerminalYield,
 }
 pub fn classify_junction(arms: &[Arm]) -> JunctionControl {
+    let has_mainline = arms
+        .iter()
+        .any(|arm| arm.kind == JunctionRoadKind::HighwayMainline);
+    let has_ramp = arms
+        .iter()
+        .any(|arm| arm.kind == JunctionRoadKind::HighwayRamp);
+    let has_urban = arms
+        .iter()
+        .any(|arm| arm.kind == JunctionRoadKind::Urban);
+
+    // A shallow-angle ramp may share a geometric ray with its mainline approach.
+    // It remains a distinct logical inbound flow and must retain merge priority.
+    if has_mainline && has_ramp && !has_urban {
+        return JunctionControl::HighwayPriority;
+    }
+    if has_urban && has_ramp {
+        return JunctionControl::RampTerminalYield;
+    }
     if arms.len() < 3 {
         return JunctionControl::Uncontrolled;
     }
-    let highway = arms.iter().filter(|a| a.kind.is_highway()).count();
+
+    let highway = arms.iter().filter(|arm| arm.kind.is_highway()).count();
     if highway == arms.len() {
         return JunctionControl::HighwayPriority;
     }
     if highway > 0 {
         return JunctionControl::RampTerminalYield;
     }
-    if arms.iter().filter(|a| a.has_inbound).count() >= 2 {
+    let inbound = arms.iter().filter(|arm| arm.has_inbound).count();
+    if inbound >= 2 {
         JunctionControl::Signalized
     } else {
         JunctionControl::Uncontrolled
@@ -280,6 +306,28 @@ mod tests {
         assert_eq!(arms[0].kind, JunctionRoadKind::HighwayRamp);
         assert_eq!(classify_junction(&arms), JunctionControl::RampTerminalYield);
     }
+    #[test]
+    fn shallow_angle_mainline_ramp_merge_remains_priority_after_same_ray_collapse() {
+        let arms = detect_arms(&[
+            edge(1, (-100, 0), JunctionRoadKind::HighwayMainline),
+            edge(2, (-200, 5), JunctionRoadKind::HighwayRamp),
+            edge(3, (100, 0), JunctionRoadKind::HighwayMainline),
+        ])
+        .unwrap();
+        assert_eq!(arms.len(), 2, "the ramp and upstream mainline share one ray");
+        assert_eq!(classify_junction(&arms), JunctionControl::HighwayPriority);
+    }
+
+    #[test]
+    fn two_arm_ramp_terminal_meeting_urban_road_yields() {
+        let arms = detect_arms(&[
+            edge(1, (-100, 0), JunctionRoadKind::HighwayRamp),
+            edge(2, (100, 0), JunctionRoadKind::Urban),
+        ])
+        .unwrap();
+        assert_eq!(classify_junction(&arms), JunctionControl::RampTerminalYield);
+    }
+
     #[test]
     fn conflicting_approach_arms_never_share_a_green_phase() {
         let arms = detect_arms(&[

@@ -2,7 +2,10 @@ use std::collections::VecDeque;
 
 mod buildings;
 mod starter_scenario;
+mod traffic_runtime;
 pub mod traffic;
+
+pub use traffic_runtime::TrafficRuntime;
 
 pub use starter_scenario::{
     HighwayGateway, HighwayGatewayFlow, HighwayGatewayKind, HighwayTravelDirection,
@@ -185,6 +188,7 @@ impl Plugin for SimulationPlugin {
                 FixedUpdate,
                 advance_simulation_time.in_set(SimulationFixedSet::AdvanceClock),
             );
+        traffic_runtime::install_traffic_runtime(app);
     }
 }
 
