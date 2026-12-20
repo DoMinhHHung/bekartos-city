@@ -373,6 +373,7 @@ fn advance_traffic(
         return;
     }
 
+    let runtime = &mut *runtime;
     let (simulation_slot, control_network, gateway_spawn_sequence) = (
         &mut runtime.simulation,
         &runtime.controls,
