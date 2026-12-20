@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use bevy::prelude::*;
 use game_shared::{
     MapResource, RoadClass, RoadGeometryNetwork, RoadGraph, RoadPoint, RoadProfileCatalog,
-    RoadProfileId, TileCoord, profile_ids,
+    RoadProfileId, TileCoord,
 };
 
 #[derive(Resource, Default)]
@@ -106,9 +106,7 @@ fn sync_traffic_signals(
             ];
             for (x, z, yaw) in fixtures {
                 parent
-                    .spawn(Transform::from_xyz(x, 0.0, z).with_rotation(
-                        Quat::from_rotation_y(yaw),
-                    ))
+                    .spawn(Transform::from_xyz(x, 0.0, z).with_rotation(Quat::from_rotation_y(yaw)))
                     .with_children(|fixture| {
                         fixture.spawn((
                             Mesh3d(assets.pole_mesh.clone()),
@@ -193,18 +191,21 @@ fn signalized_junction_points(
 fn is_signalized_intersection(profiles: &[RoadProfileId]) -> bool {
     profiles.len() >= 3
         && profiles.iter().any(|profile_id| {
-            RoadProfileCatalog::builtin().get(*profile_id).is_some_and(|profile| {
-                matches!(
-                    profile.class,
-                    RoadClass::Small | RoadClass::Medium | RoadClass::Large
-                )
-            })
+            RoadProfileCatalog::builtin()
+                .get(*profile_id)
+                .is_some_and(|profile| {
+                    matches!(
+                        profile.class,
+                        RoadClass::Small | RoadClass::Medium | RoadClass::Large
+                    )
+                })
         })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use game_shared::profile_ids;
 
     #[test]
     fn three_way_urban_junction_requires_traffic_signals() {
