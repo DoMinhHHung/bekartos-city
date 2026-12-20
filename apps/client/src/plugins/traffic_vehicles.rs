@@ -136,7 +136,9 @@ fn interpolated_vehicle_transform(
         translation: previous_transform
             .translation
             .lerp(current_transform.translation, alpha),
-        rotation: previous_transform.rotation.slerp(current_transform.rotation, alpha),
+        rotation: previous_transform
+            .rotation
+            .slerp(current_transform.rotation, alpha),
         scale: current_transform.scale,
     }
 }
@@ -257,12 +259,9 @@ mod tests {
 
         let previous_transform = vehicle_transform(&previous, &map);
         let current_transform = vehicle_transform(&current, &map);
-        let at_previous =
-            interpolated_vehicle_transform(&current, Some(&previous), &map, 0.0);
-        let at_current =
-            interpolated_vehicle_transform(&current, Some(&previous), &map, 1.0);
-        let halfway =
-            interpolated_vehicle_transform(&current, Some(&previous), &map, 0.5);
+        let at_previous = interpolated_vehicle_transform(&current, Some(&previous), &map, 0.0);
+        let at_current = interpolated_vehicle_transform(&current, Some(&previous), &map, 1.0);
+        let halfway = interpolated_vehicle_transform(&current, Some(&previous), &map, 0.5);
 
         assert_eq!(at_previous.translation, previous_transform.translation);
         assert_eq!(at_current.translation, current_transform.translation);
