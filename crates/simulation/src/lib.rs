@@ -2,6 +2,7 @@ use std::collections::VecDeque;
 
 mod buildings;
 mod starter_scenario;
+pub mod traffic;
 
 pub use starter_scenario::{
     HighwayGateway, HighwayGatewayFlow, HighwayGatewayKind, HighwayTravelDirection,

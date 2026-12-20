@@ -69,3 +69,18 @@ Moving vehicles, pathfinding, traffic demand, congestion, traffic-signal phase c
 ## Asset direction
 
 Do not block the first playable on external assets. Procedural geometry is sufficient to validate layout and topology. After the behavior and scale are stable, accept GLB/GLTF assets for vehicles, signs, barriers, gantries and street furniture. Reference screenshots are useful for matching proportions, markings and interchange style; they are not a substitute for a 3D model with correct scale, pivot, forward axis and materials.
+
+
+## A2/A3 deterministic core and authoritative topology adapter (implementation started)
+
+The traffic core now lives under `crates/simulation/src/traffic` and is kept independent of Bevy:
+
+- Directed route snapshots have deterministic stable edge/node identities, bounded Dijkstra, endpoint validation, topology revision stamps, and per-vehicle-class access filtering derived from the road profile policy.
+- The topology adapter reads legacy `RoadGraph` records and `RoadGeometryNetwork` topology/segments. When no geometry topology snapshot exists (legacy-only worlds), it builds an equivalent topology plan from the authoritative records. Route edge IDs derive from segment identity and source-parameter ranges, not vector positions.
+- Junction approach detection merges same-ray topology incidents. The current safe signal phase policy gives each inbound arm its own phase; protected/permissive turning movement optimization is intentionally deferred until a movement-conflict graph exists.
+- Vehicle simulation is integer-only and fixed-tick. It enforces the population cap, entry access/room checks, a hard minimum bumper gap, stop-line controls and topology-change revalidation. A vehicle may transition at most one topology edge per tick; it cannot carry leftover movement across an unchecked stop line.
+- Amber Proceed is only permission to cross while amber remains active. A blocked exit does not authorize crossing on red.
+
+Still pending: wire the adapter and TrafficSim into SimulationPlugin's fixed-tick schedule; construct signal/right-of-way controls from actual topology junction arms; deterministic starter-gateway trip spawning; client entity synchronization/rendering; demand/activity anchors; an end-to-end playable smoke test.
+
+This slice is not complete until workspace CI, MSRV, WASM, native smoke and behavior tests pass on the actual PR head.
