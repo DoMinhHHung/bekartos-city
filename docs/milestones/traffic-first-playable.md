@@ -15,7 +15,7 @@ The visual target is a polished, familiar city-builder motorway: separated direc
 This is the first implementation slice.
 
 - Seed two physically separated one-way motorway carriageways. Each carriageway has three motor lanes and shoulders; the carriageways are offset to create a central separation zone.
-- Seed four directional ramps: eastbound on/off and westbound on/off. Each ramp is a one-way highway segment and joins its matching carriageway tangentially.
+- Seed four directional ramp paths: eastbound on/off and westbound on/off. Each path is a one-way chain made from a broad cubic curve and a short terminal link; the terminal meets its matching carriageway at a shallow-angle, validated at-grade junction.
 - Expose eight stable-in-session gateway anchors: both ends of each mainline carriageway and the external end of each ramp. Each gateway records travel direction, entry/exit flow, and whether it belongs to the mainline or a ramp.
 - Store all seeded roads in the authoritative RoadGeometryNetwork, using reserved RoadSegmentIds, profile IDs and the existing topology/footprint validation. They are simulation state, not renderer-only decoration.
 - Seed transactionally: build against staged graph/network copies and publish only when every segment succeeds. Do not charge the player's construction budget for map-authored starter infrastructure.
@@ -51,7 +51,7 @@ Free-flow motorway merges, diverges and mainline endpoints remain uncontrolled. 
 
 ## A1 acceptance criteria
 
-1. The client starts with exactly two mainline carriageways and four one-way ramps in authoritative RoadGeometryNetwork state.
+1. The client starts with exactly two mainline carriageways and four one-way ramp paths in authoritative RoadGeometryNetwork state; each ramp path is represented by a curved body and a terminal-link segment.
 2. Mainline profiles are three lanes in one direction only; ramps are one lane in one direction only. Direction is consistent from gateway through the merge/diverge.
 3. The layout has two separated carriageways, a visible central separation zone, shoulders and smooth ramp curvature.
 4. Eight gateway anchors are exposed as stable in-session data for the next traffic slice.
