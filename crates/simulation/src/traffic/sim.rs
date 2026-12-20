@@ -173,9 +173,7 @@ fn remap_edge_progress(
     if old_span == 0 {
         return None;
     }
-    let progress_um = u128::try_from(position_um.max(0))
-        .ok()?
-        .min(old_length_um);
+    let progress_um = u128::try_from(position_um.max(0)).ok()?.min(old_length_um);
     let parameter_offset = old_span.checked_mul(progress_um)? / old_length_um;
     let parameter = if old_edge.reverse {
         u128::from(old_edge.source_end).checked_sub(parameter_offset)?
@@ -204,7 +202,11 @@ fn remap_edge_progress(
         }
     });
     let replacement = preferred.or_else(|| candidates.first().copied())?;
-    let new_span = u128::from(replacement.source_end.checked_sub(replacement.source_start)?);
+    let new_span = u128::from(
+        replacement
+            .source_end
+            .checked_sub(replacement.source_start)?,
+    );
     if new_span == 0 {
         return None;
     }
@@ -526,8 +528,8 @@ impl TrafficSim {
                 });
             if tail_is_unchanged {
                 if let Some(updated) = self.vehicles.get_mut(&id) {
-                    updated.position_um = current_position
-                        .min(i64::from(current.length_mm) * UM_PER_MM);
+                    updated.position_um =
+                        current_position.min(i64::from(current.length_mm) * UM_PER_MM);
                 }
                 continue;
             }
@@ -536,11 +538,7 @@ impl TrafficSim {
                 Some(vec![current.id])
             } else {
                 graph
-                    .shortest_route_for(
-                        current.to,
-                        vehicle.destination,
-                        vehicle.class.access(),
-                    )
+                    .shortest_route_for(current.to, vehicle.destination, vehicle.class.access())
                     .ok()
                     .map(|route| {
                         let mut route_edges = vec![current.id];

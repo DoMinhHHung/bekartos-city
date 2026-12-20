@@ -5,7 +5,8 @@ use super::route::{
 };
 use game_shared::{
     MapResource, RoadConnectionMatrix, RoadGeometryNetwork, RoadGraph, RoadPoint, RoadPolyline,
-    RoadProfileCatalog, RoadProfileId, RoadSegmentId, RoadTopologyPlan, RoadTopologySegment,
+    RoadProfileCatalog, RoadProfileId, RoadSegmentId, RoadTopologyEdge, RoadTopologyPlan,
+    RoadTopologySegment,
     SpeedClass,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -211,13 +212,11 @@ pub fn point_at_source_parameter(
     let offset = i128::from(parameter - start_parameter);
     let span = i128::from(end_parameter - start_parameter);
     let x = i64::try_from(
-        i128::from(start.x())
-            + (i128::from(end.x()) - i128::from(start.x())) * offset / span,
+        i128::from(start.x()) + (i128::from(end.x()) - i128::from(start.x())) * offset / span,
     )
     .map_err(|_| TopologyAdapterError::LengthOverflow)?;
     let y = i64::try_from(
-        i128::from(start.y())
-            + (i128::from(end.y()) - i128::from(start.y())) * offset / span,
+        i128::from(start.y()) + (i128::from(end.y()) - i128::from(start.y())) * offset / span,
     )
     .map_err(|_| TopologyAdapterError::LengthOverflow)?;
     RoadPoint::new(x, y).map_err(|_| TopologyAdapterError::InvalidSourceRange)
@@ -255,7 +254,10 @@ fn split_source_boundaries(
     if let Some(points) = access_parameters.get(&edge.segment_id()) {
         parameters.extend(
             points
-                .range((std::ops::Bound::Excluded(range.start()), std::ops::Bound::Excluded(range.end())))
+                .range((
+                    std::ops::Bound::Excluded(range.start()),
+                    std::ops::Bound::Excluded(range.end()),
+                ))
                 .copied(),
         );
     }
@@ -269,12 +271,16 @@ fn split_source_boundaries(
         } else {
             point_at_source_parameter(line, parameter)?
         };
-        if boundaries.last().is_some_and(|(_, previous)| *previous == point) {
+        if boundaries
+            .last()
+            .is_some_and(|(_, previous)| *previous == point)
+        {
             continue;
         }
         boundaries.push((parameter, point));
     }
-    if boundaries.len() < 2 || boundaries.first().map(|entry| entry.1) != Some(edge.start())
+    if boundaries.len() < 2
+        || boundaries.first().map(|entry| entry.1) != Some(edge.start())
         || boundaries.last().map(|entry| entry.1) != Some(edge.end())
     {
         return Err(TopologyAdapterError::InvalidSourceRange);
@@ -347,13 +353,8 @@ pub fn build_route_render_paths_with_access_points(
         for pair in boundaries.windows(2) {
             let (start_parameter, start_point) = pair[0];
             let (end_parameter, end_point) = pair[1];
-            let forward = interval_points(
-                line,
-                start_parameter,
-                end_parameter,
-                start_point,
-                end_point,
-            )?;
+            let forward =
+                interval_points(line, start_parameter, end_parameter, start_point, end_point)?;
             if profile.lanes.forward > 0 {
                 let id = route_edge_id_for_source(
                     segment_id.value(),
@@ -448,12 +449,7 @@ pub fn build_route_graph_with_access_points(
             let access = road_access(profile);
             let speed = road_speed(profile.speed);
             let make = |reverse: bool, from: u64, to: u64| RouteEdge {
-                id: route_edge_id_for_source(
-                    segment_id.value(),
-                    source_start,
-                    source_end,
-                    reverse,
-                ),
+                id: route_edge_id_for_source(segment_id.value(), source_start, source_end, reverse),
                 segment_id: segment_id.value(),
                 topology_edge_id: topo_id,
                 reverse,

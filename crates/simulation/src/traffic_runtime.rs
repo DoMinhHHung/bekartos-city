@@ -4,22 +4,20 @@ use std::collections::{BTreeMap, BTreeSet};
 use bevy_ecs::prelude::{MessageReader, Res, ResMut, Resource};
 use game_shared::{
     AppConfig, BuildingId, BuildingKind, BuildingSnapshot, ConstructionState, MapResource,
-    RoadClass, RoadFootprintFrontage, RoadGeometryNetwork, RoadGraph, RoadGraphChanged,
-    RoadNodeId, RoadPoint, RoadProfileCatalog, RoadSegmentId, RoadTopologyEdge,
-    RoadTopologyPlan, TimeResource, TileCoord, ZoneKind,
+    RoadClass, RoadFootprintFrontage, RoadGeometryNetwork, RoadGraph, RoadGraphChanged, RoadNodeId,
+    RoadPoint, RoadProfileCatalog, RoadSegmentId, RoadTopologyEdge, RoadTopologyPlan, TileCoord,
+    TimeResource, ZoneKind,
 };
 
 use crate::{HighwayGatewayFlow, SimulationFixedSet, StarterScenario};
 
 use super::traffic::{
     ArmId, EdgeEndControl, IncidentEdge, JunctionControl, JunctionRoadKind, RoadAccessPoint,
-    RouteEdgeId,
-    SignalAspect, SignalController, SignalError, SignalTiming, TickRate, TrafficSim, VehicleClass,
-    YieldState, authoritative_topology_plan,
-    build_phases, build_route_graph, build_route_graph_with_access_points,
-    build_route_render_paths_with_access_points, classify_junction, detect_arms,
-    merge_gap_clear, point_at_source_parameter, route_edge_id_for_source,
-    route_node_id_for_point,
+    RouteEdgeId, SignalAspect, SignalController, SignalError, SignalTiming, TickRate, TrafficSim,
+    VehicleClass, YieldState, authoritative_topology_plan, build_phases,
+    build_route_graph_with_access_points, build_route_render_paths_with_access_points,
+    classify_junction, detect_arms, merge_gap_clear, point_at_source_parameter,
+    route_edge_id_for_source, route_node_id_for_point,
 };
 
 const SIGNAL_GREEN_MILLIS: u32 = 8_000;
@@ -452,7 +450,11 @@ fn segment_centerline<'a>(
     geometry
         .segment(segment_id)
         .map(|segment| segment.centerline())
-        .or_else(|| roads.segment(segment_id).map(|segment| segment.centerline()))
+        .or_else(|| {
+            roads
+                .segment(segment_id)
+                .map(|segment| segment.centerline())
+        })
 }
 
 fn collect_activity_inputs(
@@ -482,8 +484,7 @@ fn collect_activity_inputs(
         };
 
         let lot = record.lot.tile();
-        let mut candidates =
-            geometry_frontage_candidates(lot, zone, &frontage_index, &catalog);
+        let mut candidates = geometry_frontage_candidates(lot, zone, &frontage_index, &catalog);
         candidates.extend(legacy_frontage_candidates(lot, zone, roads, &catalog));
         candidates.sort();
         candidates.dedup();
@@ -560,10 +561,10 @@ fn spawn_activity_trip(
         ([], []) => return,
         (homes, workplaces) if !homes.is_empty() && !workplaces.is_empty() => {
             let source = homes[usize::try_from(current % homes.len() as u64).unwrap_or(0)];
-            let target = workplaces[
-                usize::try_from((current / homes.len() as u64) % workplaces.len() as u64)
-                    .unwrap_or(0)
-            ];
+            let target = workplaces[usize::try_from(
+                (current / homes.len() as u64) % workplaces.len() as u64,
+            )
+            .unwrap_or(0)];
             (source.node, target.node)
         }
         (homes, []) if !homes.is_empty() && !leaving.is_empty() => {
@@ -573,7 +574,8 @@ fn spawn_activity_trip(
         }
         ([], workplaces) if !workplaces.is_empty() && !entering.is_empty() => {
             let source = entering[usize::try_from(current % entering.len() as u64).unwrap_or(0)];
-            let target = workplaces[usize::try_from(current % workplaces.len() as u64).unwrap_or(0)];
+            let target =
+                workplaces[usize::try_from(current % workplaces.len() as u64).unwrap_or(0)];
             (source, target.node)
         }
         _ => return,
@@ -839,8 +841,7 @@ fn advance_traffic(
         .round()
         .clamp(1.0, 1_000.0) as u32;
 
-    let building_snapshot_changed =
-        runtime.building_snapshot_revision != Some(buildings.revision);
+    let building_snapshot_changed = runtime.building_snapshot_revision != Some(buildings.revision);
     if runtime.simulation.is_none() || topology_changed || building_snapshot_changed {
         let activity_inputs = collect_activity_inputs(&buildings, &roads, &geometry);
         let graph = match build_route_graph_with_access_points(
@@ -1084,10 +1085,8 @@ mod tests {
 
     #[test]
     fn only_complete_occupied_buildings_with_road_frontage_create_activity_anchors() {
-        let (map, roads) = test_road_map(&[(
-            TileCoord { x: 4, y: 8 },
-            TileCoord { x: 20, y: 8 },
-        )]);
+        let (map, roads) =
+            test_road_map(&[(TileCoord { x: 4, y: 8 }, TileCoord { x: 20, y: 8 })]);
         let geometry = RoadGeometryNetwork::default();
         let mut buildings = BuildingSnapshot::default();
         buildings.replace([
@@ -1132,7 +1131,11 @@ mod tests {
         assert_eq!(inputs.anchors.len(), 2);
         assert_eq!(inputs.access_points.len(), 2);
         assert_eq!(
-            inputs.anchors.iter().filter(|anchor| anchor.role == ActivityRole::Home).count(),
+            inputs
+                .anchors
+                .iter()
+                .filter(|anchor| anchor.role == ActivityRole::Home)
+                .count(),
             1
         );
         assert_eq!(
@@ -1421,7 +1424,8 @@ mod tests {
         let roads = app.world().resource::<RoadGraph>().clone();
         let geometry = app.world().resource::<RoadGeometryNetwork>().clone();
         let config = app.world().resource::<AppConfig>().clone();
-        let graph = build_route_graph(&map, &roads, &geometry, Default::default()).unwrap();
+        let graph =
+            super::traffic::build_route_graph(&map, &roads, &geometry, Default::default()).unwrap();
         let topology = authoritative_topology_plan(&roads, &geometry).unwrap();
         let controls = TrafficControlNetwork::build(
             &topology,
