@@ -389,14 +389,12 @@ mod tests {
             .junctions()
             .iter()
             .filter(|junction| {
-                junction
+                junction.incidents().iter().any(|incident| {
+                    incident.profile_id() == profile_ids::HIGHWAY_ONE_WAY_CARRIAGEWAY
+                }) && junction
                     .incidents()
                     .iter()
-                    .any(|incident| incident.profile_id() == profile_ids::HIGHWAY_ONE_WAY_CARRIAGEWAY)
-                    && junction
-                        .incidents()
-                        .iter()
-                        .any(|incident| incident.profile_id() == profile_ids::HIGHWAY_ONE_WAY_RAMP)
+                    .any(|incident| incident.profile_id() == profile_ids::HIGHWAY_ONE_WAY_RAMP)
             })
             .count();
         assert_eq!(mainline_ramp_joins, 4);
