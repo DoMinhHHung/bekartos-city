@@ -121,6 +121,26 @@ fn vehicle_transform(snapshot: &TrafficVehicleRenderSnapshot, map: &MapResource)
     }
 }
 
+fn interpolated_vehicle_transform(
+    current: &TrafficVehicleRenderSnapshot,
+    previous: Option<&TrafficVehicleRenderSnapshot>,
+    map: &MapResource,
+    alpha: f32,
+) -> Transform {
+    let current_transform = vehicle_transform(current, map);
+    let Some(previous) = previous.filter(|previous| previous.class == current.class) else {
+        return current_transform;
+    };
+    let previous_transform = vehicle_transform(previous, map);
+    Transform {
+        translation: previous_transform
+            .translation
+            .lerp(current_transform.translation, alpha),
+        rotation: previous_transform.rotation.slerp(current_transform.rotation, alpha),
+        scale: current_transform.scale,
+    }
+}
+
 fn road_point_to_world(point: RoadPoint, tile_size_meters: f32) -> Vec3 {
     let quanta = game_shared::ROAD_GEOMETRY_QUANTA_PER_TILE as f64;
     let x = (point.x() as f64 / quanta + 0.5) * f64::from(tile_size_meters);
@@ -133,9 +153,16 @@ fn sync_traffic_vehicles(
     map: Res<MapResource>,
     traffic: Res<TrafficRuntime>,
     assets: Res<TrafficVehicleAssets>,
+    fixed_time: Res<Time<Fixed>>,
     mut registry: ResMut<TrafficVehicleRegistry>,
     mut transforms: Query<&mut Transform>,
 ) {
+    let alpha = fixed_time.overstep_fraction().clamp(0.0, 1.0);
+    let previous_by_id: BTreeMap<_, _> = traffic
+        .previous_vehicle_snapshots()
+        .iter()
+        .map(|snapshot| (snapshot.id, snapshot))
+        .collect();
     let desired_ids: BTreeSet<_> = traffic
         .vehicle_snapshots()
         .iter()
@@ -155,7 +182,12 @@ fn sync_traffic_vehicles(
     }
 
     for snapshot in traffic.vehicle_snapshots() {
-        let transform = vehicle_transform(snapshot, &map);
+        let transform = interpolated_vehicle_transform(
+            snapshot,
+            previous_by_id.get(&snapshot.id).copied(),
+            &map,
+            alpha,
+        );
         if let Some(entity) = registry.entities.get(&snapshot.id).copied() {
             if let Ok(mut current) = transforms.get_mut(entity) {
                 *current = transform;
@@ -214,6 +246,33 @@ mod tests {
         let north = vehicle_transform(&snapshot((0, 256)), &map);
         let north_forward = north.rotation * Vec3::NEG_Z;
         assert!(north_forward.z < -0.99);
+    }
+
+    #[test]
+    fn render_interpolation_blends_pose_without_mutating_simulation_snapshots() {
+        let map = MapResource::default();
+        let previous = snapshot((256, 0));
+        let mut current = snapshot((0, 256));
+        current.position = RoadPoint::new(256, 256).unwrap();
+
+        let previous_transform = vehicle_transform(&previous, &map);
+        let current_transform = vehicle_transform(&current, &map);
+        let at_previous =
+            interpolated_vehicle_transform(&current, Some(&previous), &map, 0.0);
+        let at_current =
+            interpolated_vehicle_transform(&current, Some(&previous), &map, 1.0);
+        let halfway =
+            interpolated_vehicle_transform(&current, Some(&previous), &map, 0.5);
+
+        assert_eq!(at_previous.translation, previous_transform.translation);
+        assert_eq!(at_current.translation, current_transform.translation);
+        assert_eq!(
+            halfway.translation,
+            previous_transform
+                .translation
+                .lerp(current_transform.translation, 0.5)
+        );
+        assert_eq!(previous.position, RoadPoint::new(0, 0).unwrap());
     }
 
     #[test]

@@ -41,6 +41,6 @@ The traffic first-playable needs route selection and vehicle motion to consume a
 - The traffic core has no Bevy dependencies and can be unit-tested independently.
 - The topology adapter is two-dimensional because the current road kernel has no elevation/layer metadata. Grade-separated routing is not supported.
 - One-arm-per-phase is conservative and reduces junction throughput. A movement-conflict graph is required before protected or permissive multi-arm phases are enabled.
-- The initial vehicle renderer uses simple procedural low-poly meshes and fixed-tick pose snapshots. Render interpolation, lane-level placement, lane changes and detailed collision geometry remain future work.
+- The initial vehicle renderer uses simple procedural low-poly meshes and interpolates previous/current fixed-tick pose snapshots using Bevy's fixed-time overstep fraction. Lane-level placement, lane changes and detailed collision geometry remain future work.
 - Demand/activity anchors and player-road demand response (A4), pedestrian traffic and dynamic traffic demand remain future work.
 - The adapter, runtime and initial renderer are not production-verified until the current PR head passes the pinned toolchain, workspace tests, Clippy, MSRV, WASM and desktop CI, and a native client smoke/visual review is completed.

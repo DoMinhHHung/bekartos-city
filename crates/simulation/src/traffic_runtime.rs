@@ -473,6 +473,7 @@ pub struct TrafficRuntime {
     signal_snapshots: Vec<TrafficJunctionSignalSnapshot>,
     render_paths: BTreeMap<RouteEdgeId, TrafficRenderPath>,
     vehicle_snapshots: Vec<TrafficVehicleRenderSnapshot>,
+    previous_vehicle_snapshots: Vec<TrafficVehicleRenderSnapshot>,
     gateway_spawn_sequence: u64,
     last_error: Option<String>,
 }
@@ -494,6 +495,11 @@ impl TrafficRuntime {
     /// Presentation-only vehicle poses sampled from authoritative fixed-tick state.
     pub fn vehicle_snapshots(&self) -> &[TrafficVehicleRenderSnapshot] {
         &self.vehicle_snapshots
+    }
+
+    /// Previous fixed-tick vehicle poses for presentation interpolation.
+    pub fn previous_vehicle_snapshots(&self) -> &[TrafficVehicleRenderSnapshot] {
+        &self.previous_vehicle_snapshots
     }
 }
 
@@ -588,10 +594,12 @@ fn advance_traffic(
             .as_ref()
             .map(|simulation| build_vehicle_render_snapshots(simulation, &runtime.render_paths))
             .unwrap_or_default();
+        runtime.previous_vehicle_snapshots = runtime.vehicle_snapshots.clone();
         runtime.last_error = None;
     }
 
     if game_time.paused || !config.has_valid_simulation_tick_hz() {
+        runtime.previous_vehicle_snapshots = runtime.vehicle_snapshots.clone();
         return;
     }
 
@@ -603,6 +611,7 @@ fn advance_traffic(
         signal_snapshots,
         render_paths,
         vehicle_snapshots,
+        previous_vehicle_snapshots,
     ) = (
         &mut runtime.simulation,
         &runtime.controls,
@@ -610,10 +619,12 @@ fn advance_traffic(
         &mut runtime.signal_snapshots,
         &runtime.render_paths,
         &mut runtime.vehicle_snapshots,
+        &mut runtime.previous_vehicle_snapshots,
     );
     let Some(simulation) = simulation_slot.as_mut() else {
         return;
     };
+    *previous_vehicle_snapshots = vehicle_snapshots.clone();
     let controls = control_network.edge_controls(simulation, tick_hz);
     simulation.step(&|edge| controls.get(&edge).copied().unwrap_or(EdgeEndControl::Free));
     *signal_snapshots = control_network.signal_snapshots(simulation.tick());
