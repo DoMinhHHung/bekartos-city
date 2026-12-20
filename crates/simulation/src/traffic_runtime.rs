@@ -3,8 +3,8 @@ use std::collections::BTreeMap;
 
 use bevy_ecs::prelude::{MessageReader, Res, ResMut, Resource};
 use game_shared::{
-    AppConfig, MapResource, RoadClass, RoadGeometryNetwork, RoadGraph, RoadGraphChanged,
-    RoadPoint, RoadProfileCatalog, RoadTopologyEdge, RoadTopologyPlan, TimeResource,
+    AppConfig, MapResource, RoadClass, RoadGeometryNetwork, RoadGraph, RoadGraphChanged, RoadPoint,
+    RoadProfileCatalog, RoadTopologyEdge, RoadTopologyPlan, TimeResource,
 };
 
 use crate::{HighwayGatewayFlow, SimulationFixedSet, StarterScenario};
@@ -430,12 +430,7 @@ fn advance_traffic(
     }
 
     let runtime = &mut *runtime;
-    let (
-        simulation_slot,
-        control_network,
-        gateway_spawn_sequence,
-        signal_snapshots,
-    ) = (
+    let (simulation_slot, control_network, gateway_spawn_sequence, signal_snapshots) = (
         &mut runtime.simulation,
         &runtime.controls,
         &mut runtime.gateway_spawn_sequence,

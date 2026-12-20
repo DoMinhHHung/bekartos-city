@@ -175,11 +175,7 @@ fn sync_traffic_signals(
     }
 }
 
-fn signal_transform(
-    point: RoadPoint,
-    outward: (i64, i64),
-    tile_size_meters: f32,
-) -> (Vec3, f32) {
+fn signal_transform(point: RoadPoint, outward: (i64, i64), tile_size_meters: f32) -> (Vec3, f32) {
     let junction = road_point_to_world(point, tile_size_meters);
     let length = (outward.0 as f64).hypot(outward.1 as f64).max(1.0);
     let outward_x = outward.0 as f64 / length;
@@ -211,21 +207,22 @@ mod tests {
 
     #[test]
     fn signal_head_faces_the_approaching_traffic_lane() {
-        let (east, yaw) = signal_transform(
-            RoadPoint::new(0, 0).unwrap(),
-            (256, 0),
-            16.0,
+        let (east, yaw) = signal_transform(RoadPoint::new(0, 0).unwrap(), (256, 0), 16.0);
+        assert!(
+            east.x > 8.0,
+            "east approach head is placed east of junction"
         );
-        assert!(east.x > 8.0, "east approach head is placed east of junction");
         let facing = Quat::from_rotation_y(yaw) * Vec3::NEG_Z;
-        assert!(facing.x < -0.99, "east approach head faces west toward junction");
-
-        let (_, north_yaw) = signal_transform(
-            RoadPoint::new(0, 0).unwrap(),
-            (0, 256),
-            16.0,
+        assert!(
+            facing.x < -0.99,
+            "east approach head faces west toward junction"
         );
+
+        let (_, north_yaw) = signal_transform(RoadPoint::new(0, 0).unwrap(), (0, 256), 16.0);
         let north_facing = Quat::from_rotation_y(north_yaw) * Vec3::NEG_Z;
-        assert!(north_facing.z > 0.99, "north approach head faces south toward junction");
+        assert!(
+            north_facing.z > 0.99,
+            "north approach head faces south toward junction"
+        );
     }
 }
