@@ -88,9 +88,7 @@ pub fn detect_arms(incident: &[IncidentEdge]) -> Result<Vec<Arm>, SignalError> {
             a.edge_keys.push(e.edge_key);
             a.has_inbound |= e.inbound;
             a.has_outbound |= e.outbound;
-            if e.kind == JunctionRoadKind::HighwayRamp
-                || a.kind == JunctionRoadKind::HighwayRamp
-            {
+            if e.kind == JunctionRoadKind::HighwayRamp || a.kind == JunctionRoadKind::HighwayRamp {
                 a.kind = JunctionRoadKind::HighwayRamp;
             } else if e.kind == JunctionRoadKind::HighwayMainline
                 || a.kind == JunctionRoadKind::HighwayMainline
@@ -126,9 +124,7 @@ pub fn classify_junction(arms: &[Arm]) -> JunctionControl {
     let has_ramp = arms
         .iter()
         .any(|arm| arm.kind == JunctionRoadKind::HighwayRamp);
-    let has_urban = arms
-        .iter()
-        .any(|arm| arm.kind == JunctionRoadKind::Urban);
+    let has_urban = arms.iter().any(|arm| arm.kind == JunctionRoadKind::Urban);
 
     // A shallow-angle ramp may share a geometric ray with its mainline approach.
     // It remains a distinct logical inbound flow and must retain merge priority.
@@ -314,7 +310,11 @@ mod tests {
             edge(3, (100, 0), JunctionRoadKind::HighwayMainline),
         ])
         .unwrap();
-        assert_eq!(arms.len(), 2, "the ramp and upstream mainline share one ray");
+        assert_eq!(
+            arms.len(),
+            2,
+            "the ramp and upstream mainline share one ray"
+        );
         assert_eq!(classify_junction(&arms), JunctionControl::HighwayPriority);
     }
 

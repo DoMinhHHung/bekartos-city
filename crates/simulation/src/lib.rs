@@ -2,8 +2,8 @@ use std::collections::VecDeque;
 
 mod buildings;
 mod starter_scenario;
-mod traffic_runtime;
 pub mod traffic;
+mod traffic_runtime;
 
 pub use traffic_runtime::TrafficRuntime;
 

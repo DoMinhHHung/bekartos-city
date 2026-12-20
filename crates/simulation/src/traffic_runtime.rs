@@ -211,16 +211,15 @@ impl TrafficControlNetwork {
                         let aspect = junction
                             .signal
                             .as_ref()
-                            .map_or(SignalAspect::Red, |signal| signal.aspect(*arm, simulation.tick()));
+                            .map_or(SignalAspect::Red, |signal| {
+                                signal.aspect(*arm, simulation.tick())
+                            });
                         controls.insert(*edge, EdgeEndControl::Signal(aspect));
                     }
                 }
                 JunctionControl::HighwayPriority | JunctionControl::RampTerminalYield => {
-                    let nearest_eta = nearest_priority_eta(
-                        simulation,
-                        &junction.priority_edges,
-                        tick_hz,
-                    );
+                    let nearest_eta =
+                        nearest_priority_eta(simulation, &junction.priority_edges, tick_hz);
                     let blocked = junction.priority_edges.is_empty()
                         || !merge_gap_clear(nearest_eta, minimum_gap_ticks);
                     let state = if blocked {
@@ -279,10 +278,7 @@ fn nearest_priority_eta(
                     .unwrap_or(0)
                     .saturating_mul(u128::from(tick_hz));
                 let denominator = u128::from(vehicle.speed_mmps).saturating_mul(1_000);
-                Some(
-                    u64::try_from(numerator.div_ceil(denominator))
-                        .unwrap_or(u64::MAX),
-                )
+                Some(u64::try_from(numerator.div_ceil(denominator)).unwrap_or(u64::MAX))
             };
             if let Some(eta) = eta {
                 nearest = Some(nearest.map_or(eta, |current: u64| current.min(eta)));
@@ -332,7 +328,7 @@ fn advance_traffic(
     scenario: Option<Res<StarterScenario>>,
     mut runtime: ResMut<TrafficRuntime>,
 ) {
-    let topology_changed = road_changes.read().next().is_some();
+    let topology_changed = road_changes.read().count() != 0;
     let tick_hz = config
         .effective_simulation_tick_hz()
         .round()
@@ -377,24 +373,19 @@ fn advance_traffic(
         return;
     }
 
-    let Some(simulation) = runtime.simulation.as_mut() else {
+    let (simulation_slot, control_network, gateway_spawn_sequence) = (
+        &mut runtime.simulation,
+        &runtime.controls,
+        &mut runtime.gateway_spawn_sequence,
+    );
+    let Some(simulation) = simulation_slot.as_mut() else {
         return;
     };
-    let controls = runtime.controls.edge_controls(simulation, tick_hz);
-    simulation.step(&|edge| {
-        controls
-            .get(&edge)
-            .copied()
-            .unwrap_or(EdgeEndControl::Free)
-    });
+    let controls = control_network.edge_controls(simulation, tick_hz);
+    simulation.step(&|edge| controls.get(&edge).copied().unwrap_or(EdgeEndControl::Free));
 
     if let Some(scenario) = scenario.as_deref() {
-        spawn_gateway_trip(
-            simulation,
-            scenario,
-            &mut runtime.gateway_spawn_sequence,
-            tick_hz,
-        );
+        spawn_gateway_trip(simulation, scenario, gateway_spawn_sequence, tick_hz);
     }
 }
 
@@ -436,8 +427,7 @@ fn spawn_gateway_trip(
     let target_count = u64::try_from(leaving.len()).unwrap_or(1);
     let class_index = usize::try_from(current % class_count).unwrap_or(0);
     let source_offset = usize::try_from(current % source_count).unwrap_or(0);
-    let target_offset =
-        usize::try_from((current / source_count) % target_count).unwrap_or(0);
+    let target_offset = usize::try_from((current / source_count) % target_count).unwrap_or(0);
     let class = classes[class_index];
     let attempts = entering.len().saturating_mul(leaving.len());
 
