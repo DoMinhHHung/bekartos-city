@@ -4,7 +4,8 @@ use bevy_ecs::{
     schedule::IntoScheduleConfigs,
 };
 use game_shared::{
-    MapResource, RoadCurve, RoadGeometryNetwork, RoadGraph, RoadPoint, RoadSegmentId, profile_ids,
+    MapResource, RoadCurve, RoadGeometryNetwork, RoadGraph, RoadPoint, RoadProfileId,
+    RoadSegmentId, profile_ids,
 };
 
 use crate::SimulationStartupSet;
@@ -12,7 +13,7 @@ use crate::SimulationStartupSet;
 const QUANTA_PER_TILE: i64 = 256;
 const CARRIAGEWAY_OFFSET_QUANTA: i64 = 160;
 const RAMP_OFFSET_QUANTA: i64 = 640;
-const RAMP_TERMINAL_APPROACH_OFFSET_QUANTA: i64 = 96;
+const RAMP_TERMINAL_CLEARANCE_QUANTA: i64 = 20;
 const MAINLINE_LIMIT_TILES: i64 = 36;
 const RAMP_JOIN_TILES: i64 = 18;
 
@@ -42,11 +43,19 @@ pub struct HighwayGateway {
     pub flow: HighwayGatewayFlow,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HighwayRamp {
+    /// Segment IDs in the direction vehicles travel along this ramp.
+    pub segment_ids: [RoadSegmentId; 2],
+    pub direction: HighwayTravelDirection,
+    pub flow: HighwayGatewayFlow,
+}
+
 #[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
 pub struct StarterScenario {
     pub initialized: bool,
     pub mainline_segments: Vec<RoadSegmentId>,
-    pub ramp_segments: Vec<RoadSegmentId>,
+    pub ramps: Vec<HighwayRamp>,
     pub gateways: Vec<HighwayGateway>,
 }
 
@@ -69,6 +78,25 @@ fn tile_point(x_tiles: i64, y_quanta: i64) -> RoadPoint {
     point(x_tiles * QUANTA_PER_TILE, y_quanta)
 }
 
+fn stage_scenario_segment(
+    map: &MapResource,
+    roads: &mut RoadGraph,
+    geometry: &mut RoadGeometryNetwork,
+    curve: RoadCurve,
+    profile_id: RoadProfileId,
+) -> Result<RoadSegmentId, String> {
+    let segment_id = roads
+        .reserve_segment_id()
+        .map_err(|error| format!("segment ID reservation failed: {error:?}"))?;
+    let plan = geometry
+        .prepare_add(map, roads, segment_id, curve, profile_id)
+        .map_err(|error| format!("road planning failed: {error:?}"))?;
+    geometry
+        .commit_add(map, roads, plan)
+        .map_err(|error| format!("road commit failed: {error:?}"))?;
+    Ok(segment_id)
+}
+
 fn seed_starter_scenario(
     map: Res<MapResource>,
     mut roads: ResMut<RoadGraph>,
@@ -89,7 +117,10 @@ fn seed_starter_scenario(
     let limit = MAINLINE_LIMIT_TILES;
     let join = RAMP_JOIN_TILES;
 
-    let seeds = [
+    let upper_terminal_y = mainline_y + RAMP_TERMINAL_CLEARANCE_QUANTA;
+    let lower_terminal_y = -mainline_y - RAMP_TERMINAL_CLEARANCE_QUANTA;
+
+    let mainline_seeds = [
         (
             RoadCurve::line(
                 tile_point(-limit, mainline_y),
@@ -106,79 +137,142 @@ fn seed_starter_scenario(
             .expect("westbound highway is non-degenerate"),
             profile_ids::HIGHWAY_ONE_WAY_CARRIAGEWAY,
         ),
+    ];
+
+    // Each physical ramp is represented by a broad cubic body and a short,
+    // explicit terminal link. Keeping the curved body outside the topology
+    // near-contact envelope avoids quantized false contacts at the merge point.
+    // The segment ID pair is stored in the order vehicles travel along the ramp.
+    let ramp_seeds = [
         (
             RoadCurve::cubic(
                 tile_point(-limit, ramp_y),
-                tile_point(-30, ramp_y),
-                tile_point(-24, mainline_y + RAMP_TERMINAL_APPROACH_OFFSET_QUANTA),
+                tile_point(-32, ramp_y),
+                tile_point(-24, upper_terminal_y),
+                tile_point(-20, upper_terminal_y),
+            )
+            .expect("eastbound on-ramp curve is non-degenerate"),
+            RoadCurve::line(
+                tile_point(-20, upper_terminal_y),
                 tile_point(-join, mainline_y),
             )
-            .expect("eastbound on-ramp is non-degenerate"),
-            profile_ids::HIGHWAY_ONE_WAY_RAMP,
+            .expect("eastbound on-ramp terminal is non-degenerate"),
+            HighwayTravelDirection::Eastbound,
+            HighwayGatewayFlow::EnteringMap,
+            true,
         ),
         (
             RoadCurve::cubic(
-                tile_point(join, mainline_y),
-                tile_point(24, mainline_y + RAMP_TERMINAL_APPROACH_OFFSET_QUANTA),
-                tile_point(30, ramp_y),
+                tile_point(20, upper_terminal_y),
+                tile_point(24, upper_terminal_y),
+                tile_point(32, ramp_y),
                 tile_point(limit, ramp_y),
             )
-            .expect("eastbound off-ramp is non-degenerate"),
-            profile_ids::HIGHWAY_ONE_WAY_RAMP,
+            .expect("eastbound off-ramp curve is non-degenerate"),
+            RoadCurve::line(
+                tile_point(join, mainline_y),
+                tile_point(20, upper_terminal_y),
+            )
+            .expect("eastbound off-ramp terminal is non-degenerate"),
+            HighwayTravelDirection::Eastbound,
+            HighwayGatewayFlow::LeavingMap,
+            false,
         ),
         (
             RoadCurve::cubic(
                 tile_point(limit, -ramp_y),
-                tile_point(30, -ramp_y),
-                tile_point(24, -mainline_y - RAMP_TERMINAL_APPROACH_OFFSET_QUANTA),
+                tile_point(32, -ramp_y),
+                tile_point(24, lower_terminal_y),
+                tile_point(20, lower_terminal_y),
+            )
+            .expect("westbound on-ramp curve is non-degenerate"),
+            RoadCurve::line(
+                tile_point(20, lower_terminal_y),
                 tile_point(join, -mainline_y),
             )
-            .expect("westbound on-ramp is non-degenerate"),
-            profile_ids::HIGHWAY_ONE_WAY_RAMP,
+            .expect("westbound on-ramp terminal is non-degenerate"),
+            HighwayTravelDirection::Westbound,
+            HighwayGatewayFlow::EnteringMap,
+            true,
         ),
         (
             RoadCurve::cubic(
-                tile_point(-join, -mainline_y),
-                tile_point(-24, -mainline_y - RAMP_TERMINAL_APPROACH_OFFSET_QUANTA),
-                tile_point(-30, -ramp_y),
+                tile_point(-20, lower_terminal_y),
+                tile_point(-24, lower_terminal_y),
+                tile_point(-32, -ramp_y),
                 tile_point(-limit, -ramp_y),
             )
-            .expect("westbound off-ramp is non-degenerate"),
-            profile_ids::HIGHWAY_ONE_WAY_RAMP,
+            .expect("westbound off-ramp curve is non-degenerate"),
+            RoadCurve::line(
+                tile_point(-join, -mainline_y),
+                tile_point(-20, lower_terminal_y),
+            )
+            .expect("westbound off-ramp terminal is non-degenerate"),
+            HighwayTravelDirection::Westbound,
+            HighwayGatewayFlow::LeavingMap,
+            false,
         ),
     ];
 
     let mut staged_roads = roads.clone();
     let mut staged_geometry = geometry.clone();
     let mut mainline_segments = Vec::with_capacity(2);
-    let mut ramp_segments = Vec::with_capacity(4);
+    let mut ramps = Vec::with_capacity(4);
 
-    for (index, (curve, profile_id)) in seeds.into_iter().enumerate() {
-        let segment_id = match staged_roads.reserve_segment_id() {
-            Ok(id) => id,
+    for (curve, profile_id) in mainline_seeds {
+        let segment_id = match stage_scenario_segment(
+            map,
+            &mut staged_roads,
+            &mut staged_geometry,
+            curve,
+            profile_id,
+        ) {
+            Ok(segment_id) => segment_id,
             Err(error) => {
-                eprintln!("starter scenario rejected: segment ID reservation failed: {error:?}");
+                eprintln!("starter scenario rejected: {error}");
                 return;
             }
         };
-        let plan =
-            match staged_geometry.prepare_add(map, &staged_roads, segment_id, curve, profile_id) {
-                Ok(plan) => plan,
-                Err(error) => {
-                    eprintln!("starter scenario rejected: road planning failed: {error:?}");
-                    return;
-                }
-            };
-        if let Err(error) = staged_geometry.commit_add(map, &staged_roads, plan) {
-            eprintln!("starter scenario rejected: road commit failed: {error:?}");
-            return;
-        }
+        mainline_segments.push(segment_id);
+    }
 
-        if index < 2 {
-            mainline_segments.push(segment_id);
+    for (curve, terminal, direction, flow, curve_first) in ramp_seeds {
+        let curve_segment_id = match stage_scenario_segment(
+            map,
+            &mut staged_roads,
+            &mut staged_geometry,
+            curve,
+            profile_ids::HIGHWAY_ONE_WAY_RAMP,
+        ) {
+            Ok(segment_id) => segment_id,
+            Err(error) => {
+                eprintln!("starter scenario rejected: {error}");
+                return;
+            }
+        };
+        let terminal_segment_id = match stage_scenario_segment(
+            map,
+            &mut staged_roads,
+            &mut staged_geometry,
+            terminal,
+            profile_ids::HIGHWAY_ONE_WAY_RAMP,
+        ) {
+            Ok(segment_id) => segment_id,
+            Err(error) => {
+                eprintln!("starter scenario rejected: {error}");
+                return;
+            }
+        };
+        let segment_ids = if curve_first {
+            [curve_segment_id, terminal_segment_id]
         } else {
-            ramp_segments.push(segment_id);
-        }
+            [terminal_segment_id, curve_segment_id]
+        };
+        ramps.push(HighwayRamp {
+            segment_ids,
+            direction,
+            flow,
+        });
     }
 
     *roads = staged_roads;
@@ -186,7 +280,7 @@ fn seed_starter_scenario(
     *scenario = StarterScenario {
         initialized: true,
         mainline_segments,
-        ramp_segments,
+        ramps,
         gateways: vec![
             HighwayGateway {
                 point: tile_point(-limit, mainline_y),
@@ -261,10 +355,10 @@ mod tests {
 
         assert!(scenario.initialized);
         assert_eq!(scenario.mainline_segments.len(), 2);
-        assert_eq!(scenario.ramp_segments.len(), 4);
+        assert_eq!(scenario.ramps.len(), 4);
         assert_eq!(scenario.gateways.len(), 8);
         assert_eq!(roads.segment_count(), 0);
-        assert_eq!(geometry.segment_count(), 6);
+        assert_eq!(geometry.segment_count(), 10);
 
         let catalog = RoadProfileCatalog::builtin();
         for id in &scenario.mainline_segments {
@@ -274,20 +368,45 @@ mod tests {
             assert_eq!(profile.lanes.forward, 3);
             assert_eq!(profile.lanes.reverse, 0);
         }
-        for id in &scenario.ramp_segments {
-            let segment = geometry.segment(*id).expect("ramp segment exists");
-            let profile = catalog.get(segment.profile_id()).expect("profile exists");
-            assert_eq!(profile.id, profile_ids::HIGHWAY_ONE_WAY_RAMP);
-            assert_eq!(profile.lanes.forward, 1);
-            assert_eq!(profile.lanes.reverse, 0);
+        for ramp in &scenario.ramps {
+            for id in ramp.segment_ids {
+                let segment = geometry.segment(id).expect("ramp segment exists");
+                let profile = catalog.get(segment.profile_id()).expect("profile exists");
+                assert_eq!(profile.id, profile_ids::HIGHWAY_ONE_WAY_RAMP);
+                assert_eq!(profile.lanes.forward, 1);
+                assert_eq!(profile.lanes.reverse, 0);
+            }
         }
         let topology = geometry.topology().expect("starter topology is built");
-        assert_eq!(topology.junctions().len(), 4);
+        assert_eq!(topology.junctions().len(), 8);
         assert!(
             topology
                 .junctions()
                 .iter()
                 .all(|junction| junction.incidents().len() == 2)
+        );
+        let mainline_ramp_joins = topology
+            .junctions()
+            .iter()
+            .filter(|junction| {
+                junction
+                    .incidents()
+                    .iter()
+                    .any(|incident| incident.profile_id() == profile_ids::HIGHWAY_ONE_WAY_CARRIAGEWAY)
+                    && junction
+                        .incidents()
+                        .iter()
+                        .any(|incident| incident.profile_id() == profile_ids::HIGHWAY_ONE_WAY_RAMP)
+            })
+            .count();
+        assert_eq!(mainline_ramp_joins, 4);
+        assert_eq!(
+            scenario
+                .ramps
+                .iter()
+                .filter(|ramp| ramp.flow == HighwayGatewayFlow::EnteringMap)
+                .count(),
+            2
         );
     }
 }
