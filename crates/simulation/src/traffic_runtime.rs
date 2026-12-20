@@ -473,7 +473,11 @@ mod tests {
             "reachable starter gateways should produce deterministic traffic"
         );
         assert!(simulation.vehicle_count() <= super::super::traffic::MAX_TRAFFIC_VEHICLES);
-        assert!(simulation.vehicles().all(|vehicle| !vehicle.route.is_empty()));
+        assert!(
+            simulation
+                .vehicles()
+                .all(|vehicle| !vehicle.route.is_empty())
+        );
     }
 
     #[test]
