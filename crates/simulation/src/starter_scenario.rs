@@ -3,7 +3,9 @@ use bevy_ecs::{
     prelude::{Res, ResMut, Resource},
     schedule::IntoScheduleConfigs,
 };
-use game_shared::{MapResource, RoadCurve, RoadGeometryNetwork, RoadGraph, RoadPoint, RoadSegmentId, profile_ids};
+use game_shared::{
+    MapResource, RoadCurve, RoadGeometryNetwork, RoadGraph, RoadPoint, RoadSegmentId, profile_ids,
+};
 
 use crate::SimulationStartupSet;
 
