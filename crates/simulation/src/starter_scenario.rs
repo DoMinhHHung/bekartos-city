@@ -3,10 +3,7 @@ use bevy_ecs::{
     prelude::{Res, ResMut, Resource},
     schedule::IntoScheduleConfigs,
 };
-use game_shared::{
-    MapResource, RoadCurve, RoadGeometryNetwork, RoadGraph, RoadPoint, RoadSegmentId,
-    profile_ids,
-};
+use game_shared::{MapResource, RoadCurve, RoadGeometryNetwork, RoadGraph, RoadPoint, RoadSegmentId, profile_ids};
 
 use crate::SimulationStartupSet;
 
@@ -161,19 +158,14 @@ fn seed_starter_scenario(
                 return;
             }
         };
-        let plan = match staged_geometry.prepare_add(
-            map,
-            &staged_roads,
-            segment_id,
-            curve,
-            profile_id,
-        ) {
-            Ok(plan) => plan,
-            Err(error) => {
-                eprintln!("starter scenario rejected: road planning failed: {error:?}");
-                return;
-            }
-        };
+        let plan =
+            match staged_geometry.prepare_add(map, &staged_roads, segment_id, curve, profile_id) {
+                Ok(plan) => plan,
+                Err(error) => {
+                    eprintln!("starter scenario rejected: road planning failed: {error:?}");
+                    return;
+                }
+            };
         if let Err(error) = staged_geometry.commit_add(map, &staged_roads, plan) {
             eprintln!("starter scenario rejected: road commit failed: {error:?}");
             return;
