@@ -318,6 +318,7 @@ pub(crate) fn install_traffic_runtime(app: &mut bevy_app::App) {
     );
 }
 
+#[allow(clippy::too_many_arguments)]
 fn advance_traffic(
     mut road_changes: MessageReader<RoadGraphChanged>,
     map: Res<MapResource>,
@@ -397,7 +398,7 @@ fn spawn_gateway_trip(
     tick_hz: u32,
 ) {
     let interval = GATEWAY_SPAWN_INTERVAL_SECONDS.saturating_mul(u64::from(tick_hz));
-    if interval == 0 || simulation.tick() % interval != 0 {
+    if interval == 0 || !simulation.tick().is_multiple_of(interval) {
         return;
     }
 
