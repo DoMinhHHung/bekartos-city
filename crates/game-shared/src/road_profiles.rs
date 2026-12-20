@@ -2774,7 +2774,7 @@ mod profile_catalog_tests {
 
     #[test]
     fn builtin_profile_ids_and_names_are_a_stable_golden_contract() {
-        let expected: [(u16, &str); 29] = [
+        let expected: [(u16, &str); 31] = [
             (1, "Dirt Local Two-Way"),
             (2, "Gravel Local Two-Way"),
             (3, "Gravel One-Way"),
