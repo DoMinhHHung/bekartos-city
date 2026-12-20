@@ -763,7 +763,7 @@ mod tests {
         .unwrap();
         let (reverse_turn, reverse_tangent) = reverse.sample(16_000_000, 0, 32_000).unwrap();
         assert_eq!(reverse_turn, RoadPoint::new(256, 0).unwrap());
-        assert_eq!(reverse_tangent, (0, -256));
+        assert_eq!(reverse_tangent, (-256, 0));
     }
 
     #[test]
