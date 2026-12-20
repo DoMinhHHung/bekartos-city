@@ -23,7 +23,15 @@ fn arc_length(line:&RoadPolyline,start:u32,end:u32)->Result<u64,TopologyAdapterE
     u64::try_from(total).map_err(|_|TopologyAdapterError::LengthOverflow)
 }
 fn road_speed(s:SpeedClass)->u32{match s{SpeedClass::Walking=>2_000,SpeedClass::Low=>8_000,SpeedClass::Medium=>12_000,SpeedClass::High=>16_000,SpeedClass::Highway=>28_000}}
-fn road_access(p:&game_shared::RoadProfile)->VehicleAccessMask{let a=p.access;let mut m=0;if a.allows_private_vehicles{m|=VehicleAccessMask::PRIVATE.0;}if a.allows_service{m|=VehicleAccessMask::SERVICE.0;}if a.allows_bus{m|=VehicleAccessMask::BUS.0;}if a.allows_delivery{m|=VehicleAccessMask::DELIVERY.0;}VehicleAccessMask(m)}
+fn road_access(p:&game_shared::RoadProfile)->VehicleAccessMask{
+    let a=p.access;
+    let mut m=0;
+    if a.allows_private_vehicles { m|=VehicleAccessMask::PRIVATE.0; }
+    if a.allows_service { m|=VehicleAccessMask::SERVICE.0; }
+    if a.allows_bus { m|=VehicleAccessMask::BUS.0; }
+    if a.allows_delivery { m|=VehicleAccessMask::DELIVERY.0; }
+    VehicleAccessMask(m)
+}
 fn topology_plan(roads:&RoadGraph,geometry:&RoadGeometryNetwork)->Result<RoadTopologyPlan,TopologyAdapterError>{
     if let Some(plan)=geometry.topology(){return Ok(plan.clone());}
     let mut segments:Vec<_>=roads.segments().map(RoadTopologySegment::from_record).collect();
@@ -47,7 +55,12 @@ pub fn build_route_graph(map:&MapResource,roads:&RoadGraph,geometry:&RoadGeometr
         let range=edge.source_range();let q=arc_length(line,range.start(),range.end())?;
         let length=u32::try_from((u128::from(q)*u128::from(tile_mm)).div_ceil(256).max(1)).map_err(|_|TopologyAdapterError::LengthOverflow)?;
         let from=node_id(edge.start());let to=node_id(edge.end());
-        for (id,p) in [(from,edge.start()),(to,edge.end())]{if let Some(old)=point_ids.insert(id,(p.x(),p.y())){if old!=(p.x(),p.y()){return Err(TopologyAdapterError::StableIdCollision);}}}
+        for (id,p) in [(from,edge.start()),(to,edge.end())] {
+            match point_ids.insert(id,(p.x(),p.y())) {
+                Some(old) if old!=(p.x(),p.y()) => return Err(TopologyAdapterError::StableIdCollision),
+                _ => {}
+            }
+        }
         let topo_id=topology_id(sid.value(),range.start(),range.end());let mask=road_access(profile);let speed=road_speed(profile.speed);
         let make=|reverse:bool,a:u64,b:u64|RouteEdge{id:RouteEdgeId(edge_id(sid.value(),range.start(),range.end(),reverse)),segment_id:sid.value(),topology_edge_id:topo_id,reverse,source_start:range.start(),source_end:range.end(),from:RouteNodeId(a),to:RouteNodeId(b),length_mm:length,speed_mmps:speed,access:mask};
         if profile.lanes.forward>0{let e=make(false,from,to);if !used.insert(e.id){return Err(TopologyAdapterError::DuplicateStableEdge);}revision.extend([e.id.0,e.from.0,e.to.0,u64::from(e.length_mm),u64::from(e.speed_mmps),u64::from(e.access.0)]);result.push(e);}

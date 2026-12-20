@@ -112,21 +112,17 @@ impl TrafficSim{
         let control=if last{EdgeEndControl::Free}else{controls(edge_id)};
         // Find same-edge leader; gap is distance from our front to its rear.
         let mut gap:Option<i64>=None;
-        if let Some(list)=occ.get(&edge_id){
-            if let Some((p,id))=list.iter().find(|(p,id)|(*p,*id)>(v.position_um,v.id)){
-                let leader_len=self.vehicles.get(id).map_or(0,TrafficVehicle::length_um);
-                gap=Some((*p-leader_len-v.position_um).max(0));
-            }
+        let leader=occ.get(&edge_id).and_then(|list|list.iter().find(|(p,id)|(*p,*id)>(v.position_um,v.id)));
+        if let Some((p,id))=leader {
+            let leader_len=self.vehicles.get(id).map_or(0,TrafficVehicle::length_um);
+            gap=Some((*p-leader_len-v.position_um).max(0));
         }
         let mut exit_blocked=false;
-        if !last{
-            if let Some(next_list)=occ.get(&v.route[v.cursor+1]){
-                if let Some((p,id))=next_list.first(){
-                    let leader_len=self.vehicles.get(id).map_or(0,TrafficVehicle::length_um);
-                    let room=*p-leader_len;
-                    exit_blocked=room<v.length_um()+MIN_GAP_UM;
-                }
-            }
+        let next_occupant=if last { None } else { occ.get(&v.route[v.cursor+1]).and_then(|list|list.first()) };
+        if let Some((p,id))=next_occupant {
+            let leader_len=self.vehicles.get(id).map_or(0,TrafficVehicle::length_um);
+            let room=*p-leader_len;
+            exit_blocked=room<v.length_um()+MIN_GAP_UM;
         }
         let must_stop=match control{
             EdgeEndControl::Free|EdgeEndControl::Signal(SignalAspect::Green)=>{decision=LightDecision::Undecided;false}
