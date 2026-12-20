@@ -6,8 +6,7 @@ use game_shared::{
     AppConfig, BuildingId, BuildingKind, BuildingSnapshot, ConstructionState, MapResource,
     RoadClass, RoadFootprintFrontage, RoadGeometryNetwork, RoadGraph, RoadGraphChanged,
     RoadNodeId, RoadPoint, RoadProfileCatalog, RoadSegmentId, RoadTopologyEdge,
-    RoadTopologyPlan, TimeResource,
-    TileCoord, ZoneKind,
+    RoadTopologyPlan, TimeResource, TileCoord, ZoneKind,
 };
 
 use crate::{HighwayGatewayFlow, SimulationFixedSet, StarterScenario};
@@ -17,7 +16,7 @@ use super::traffic::{
     RouteEdgeId,
     SignalAspect, SignalController, SignalError, SignalTiming, TickRate, TrafficSim, VehicleClass,
     YieldState, authoritative_topology_plan,
-    build_phases, build_route_graph_with_access_points,
+    build_phases, build_route_graph, build_route_graph_with_access_points,
     build_route_render_paths_with_access_points, classify_junction, detect_arms,
     merge_gap_clear, point_at_source_parameter, route_edge_id_for_source,
     route_node_id_for_point,
@@ -95,6 +94,7 @@ impl TrafficControlNetwork {
             let point = junction.point();
             let mut incidents = Vec::new();
             let mut pending_incoming = Vec::new();
+            let mut pending_approach = Vec::new();
 
             for incident in junction.incidents() {
                 let Some(profile) = catalog.get(incident.profile_id()) else {
@@ -157,14 +157,13 @@ impl TrafficControlNetwork {
                         {
                             for route_edge in route_edges.iter().copied().filter(|candidate| {
                                 candidate.reverse == reverse
-                                    && candidate.to == junction_node
-                                    && if at_start {
-                                        candidate.source_start == range.start()
-                                    } else {
-                                        candidate.source_end == range.end()
-                                    }
+                                    && candidate.source_start >= range.start()
+                                    && candidate.source_end <= range.end()
                             }) {
-                                pending_incoming.push((edge_key, route_edge.id, kind));
+                                pending_approach.push((route_edge.id, kind));
+                                if route_edge.to == junction_node {
+                                    pending_incoming.push((edge_key, route_edge.id, kind));
+                                }
                             }
                         }
                     }
@@ -212,20 +211,26 @@ impl TrafficControlNetwork {
             let mut yielding_edges = Vec::new();
             match control {
                 JunctionControl::HighwayPriority => {
+                    for (edge, kind) in &pending_approach {
+                        if *kind == JunctionRoadKind::HighwayMainline {
+                            priority_edges.push(*edge);
+                        }
+                    }
                     for (edge, _, kind) in &incoming {
-                        match kind {
-                            JunctionRoadKind::HighwayMainline => priority_edges.push(*edge),
-                            JunctionRoadKind::HighwayRamp => yielding_edges.push(*edge),
-                            JunctionRoadKind::Urban => {}
+                        if *kind == JunctionRoadKind::HighwayRamp {
+                            yielding_edges.push(*edge);
                         }
                     }
                 }
                 JunctionControl::RampTerminalYield => {
+                    for (edge, kind) in &pending_approach {
+                        if *kind == JunctionRoadKind::Urban {
+                            priority_edges.push(*edge);
+                        }
+                    }
                     for (edge, _, kind) in &incoming {
-                        match kind {
-                            JunctionRoadKind::Urban => priority_edges.push(*edge),
-                            JunctionRoadKind::HighwayRamp => yielding_edges.push(*edge),
-                            JunctionRoadKind::HighwayMainline => {}
+                        if *kind == JunctionRoadKind::HighwayRamp {
+                            yielding_edges.push(*edge);
                         }
                     }
                 }
