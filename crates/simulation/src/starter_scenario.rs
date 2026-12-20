@@ -12,6 +12,7 @@ use crate::SimulationStartupSet;
 const QUANTA_PER_TILE: i64 = 256;
 const CARRIAGEWAY_OFFSET_QUANTA: i64 = 160;
 const RAMP_OFFSET_QUANTA: i64 = 640;
+const RAMP_TERMINAL_APPROACH_OFFSET_QUANTA: i64 = 96;
 const MAINLINE_LIMIT_TILES: i64 = 36;
 const RAMP_JOIN_TILES: i64 = 18;
 
@@ -109,7 +110,7 @@ fn seed_starter_scenario(
             RoadCurve::cubic(
                 tile_point(-limit, ramp_y),
                 tile_point(-30, ramp_y),
-                tile_point(-24, mainline_y),
+                tile_point(-24, mainline_y + RAMP_TERMINAL_APPROACH_OFFSET_QUANTA),
                 tile_point(-join, mainline_y),
             )
             .expect("eastbound on-ramp is non-degenerate"),
@@ -118,7 +119,7 @@ fn seed_starter_scenario(
         (
             RoadCurve::cubic(
                 tile_point(join, mainline_y),
-                tile_point(24, mainline_y),
+                tile_point(24, mainline_y + RAMP_TERMINAL_APPROACH_OFFSET_QUANTA),
                 tile_point(30, ramp_y),
                 tile_point(limit, ramp_y),
             )
@@ -129,7 +130,7 @@ fn seed_starter_scenario(
             RoadCurve::cubic(
                 tile_point(limit, -ramp_y),
                 tile_point(30, -ramp_y),
-                tile_point(24, -mainline_y),
+                tile_point(24, -mainline_y - RAMP_TERMINAL_APPROACH_OFFSET_QUANTA),
                 tile_point(join, -mainline_y),
             )
             .expect("westbound on-ramp is non-degenerate"),
@@ -138,7 +139,7 @@ fn seed_starter_scenario(
         (
             RoadCurve::cubic(
                 tile_point(-join, -mainline_y),
-                tile_point(-24, -mainline_y),
+                tile_point(-24, -mainline_y - RAMP_TERMINAL_APPROACH_OFFSET_QUANTA),
                 tile_point(-30, -ramp_y),
                 tile_point(-limit, -ramp_y),
             )
@@ -280,6 +281,13 @@ mod tests {
             assert_eq!(profile.lanes.forward, 1);
             assert_eq!(profile.lanes.reverse, 0);
         }
-        assert!(geometry.topology().is_some());
+        let topology = geometry.topology().expect("starter topology is built");
+        assert_eq!(topology.junctions().len(), 4);
+        assert!(
+            topology
+                .junctions()
+                .iter()
+                .all(|junction| junction.incidents().len() == 2)
+        );
     }
 }
