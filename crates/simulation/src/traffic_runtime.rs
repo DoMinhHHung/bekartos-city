@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use bevy_ecs::prelude::{MessageReader, Res, ResMut, Resource};
 use game_shared::{
     AppConfig, MapResource, RoadClass, RoadGeometryNetwork, RoadGraph, RoadGraphChanged,
-    RoadProfileCatalog, RoadTopologyEdge, RoadTopologyPlan, TimeResource,
+    RoadPoint, RoadProfileCatalog, RoadTopologyEdge, RoadTopologyPlan, TimeResource,
 };
 
 use crate::{HighwayGatewayFlow, SimulationFixedSet, StarterScenario};
@@ -24,7 +24,9 @@ const GATEWAY_SPAWN_INTERVAL_SECONDS: u64 = 2;
 
 #[derive(Clone, Debug)]
 struct JunctionRuntime {
+    point: RoadPoint,
     control: JunctionControl,
+    signal_arms: Vec<(ArmId, (i64, i64))>,
     incoming: Vec<(RouteEdgeId, ArmId, JunctionRoadKind)>,
     priority_edges: Vec<RouteEdgeId>,
     yielding_edges: Vec<RouteEdgeId>,
@@ -156,6 +158,12 @@ impl TrafficControlNetwork {
                 None
             };
 
+            let signal_arms = arms
+                .iter()
+                .filter(|arm| arm.has_inbound)
+                .map(|arm| (arm.id, arm.outward))
+                .collect();
+
             let mut priority_edges = Vec::new();
             let mut yielding_edges = Vec::new();
             match control {
@@ -185,7 +193,9 @@ impl TrafficControlNetwork {
             yielding_edges.dedup();
 
             junctions.push(JunctionRuntime {
+                point,
                 control,
+                signal_arms,
                 incoming,
                 priority_edges,
                 yielding_edges,
@@ -194,6 +204,28 @@ impl TrafficControlNetwork {
         }
 
         Ok(Self { junctions })
+    }
+
+    fn signal_snapshots(&self, tick: u64) -> Vec<TrafficJunctionSignalSnapshot> {
+        self.junctions
+            .iter()
+            .filter(|junction| junction.control == JunctionControl::Signalized)
+            .map(|junction| TrafficJunctionSignalSnapshot {
+                point: junction.point,
+                arms: junction
+                    .signal_arms
+                    .iter()
+                    .map(|(id, outward)| TrafficSignalArmSnapshot {
+                        id: *id,
+                        outward: *outward,
+                        aspect: junction
+                            .signal
+                            .as_ref()
+                            .map_or(SignalAspect::Red, |signal| signal.aspect(*id, tick)),
+                    })
+                    .collect(),
+            })
+            .collect()
     }
 
     fn edge_controls(
@@ -288,11 +320,27 @@ fn nearest_priority_eta(
     nearest
 }
 
+/// One inbound approach signal aspect at a fixed simulation tick.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TrafficSignalArmSnapshot {
+    pub id: ArmId,
+    pub outward: (i64, i64),
+    pub aspect: SignalAspect,
+}
+
+/// Presentation snapshot for an authoritative signalized junction.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TrafficJunctionSignalSnapshot {
+    pub point: RoadPoint,
+    pub arms: Vec<TrafficSignalArmSnapshot>,
+}
+
 /// Simulation-owned runtime state. Client entities are never authoritative.
 #[derive(Resource, Debug, Default)]
 pub struct TrafficRuntime {
     simulation: Option<TrafficSim>,
     controls: TrafficControlNetwork,
+    signal_snapshots: Vec<TrafficJunctionSignalSnapshot>,
     gateway_spawn_sequence: u64,
     last_error: Option<String>,
 }
@@ -304,6 +352,11 @@ impl TrafficRuntime {
 
     pub fn last_error(&self) -> Option<&str> {
         self.last_error.as_deref()
+    }
+
+    /// Signal states used by the authoritative traffic step at its current tick.
+    pub fn signal_snapshots(&self) -> &[TrafficJunctionSignalSnapshot] {
+        &self.signal_snapshots
     }
 }
 
@@ -367,6 +420,8 @@ fn advance_traffic(
             return;
         }
         runtime.controls = control_network;
+        let signal_tick = runtime.simulation.as_ref().map_or(0, TrafficSim::tick);
+        runtime.signal_snapshots = runtime.controls.signal_snapshots(signal_tick);
         runtime.last_error = None;
     }
 
@@ -375,14 +430,21 @@ fn advance_traffic(
     }
 
     let runtime = &mut *runtime;
-    let (simulation_slot, control_network, gateway_spawn_sequence) = (
+    let (
+        simulation_slot,
+        control_network,
+        gateway_spawn_sequence,
+        signal_snapshots,
+    ) = (
         &mut runtime.simulation,
         &runtime.controls,
         &mut runtime.gateway_spawn_sequence,
+        &mut runtime.signal_snapshots,
     );
     let Some(simulation) = simulation_slot.as_mut() else {
         return;
     };
+    *signal_snapshots = control_network.signal_snapshots(simulation.tick());
     let controls = control_network.edge_controls(simulation, tick_hz);
     simulation.step(&|edge| controls.get(&edge).copied().unwrap_or(EdgeEndControl::Free));
 
