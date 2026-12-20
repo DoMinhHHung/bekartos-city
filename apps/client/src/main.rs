@@ -1,7 +1,10 @@
 mod plugins;
 
 use bevy::prelude::*;
-use plugins::{BuildingsPlugin, CameraPlugin, InputPlugin, MapPlugin, TrafficSignalsPlugin};
+use plugins::{
+    BuildingsPlugin, CameraPlugin, InputPlugin, MapPlugin, TrafficSignalsPlugin,
+    TrafficVehiclesPlugin,
+};
 use simulation::{SimulationPlugin, StarterScenarioPlugin};
 
 fn main() {
@@ -20,6 +23,7 @@ fn main() {
             CameraPlugin,
             MapPlugin,
             TrafficSignalsPlugin,
+            TrafficVehiclesPlugin,
             BuildingsPlugin,
             InputPlugin,
         ))

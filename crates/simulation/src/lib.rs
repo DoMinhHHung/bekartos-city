@@ -5,7 +5,10 @@ mod starter_scenario;
 pub mod traffic;
 mod traffic_runtime;
 
-pub use traffic_runtime::TrafficRuntime;
+pub use traffic_runtime::{
+    TrafficJunctionSignalSnapshot, TrafficRuntime, TrafficSignalArmSnapshot,
+    TrafficVehicleRenderSnapshot,
+};
 
 pub use starter_scenario::{
     HighwayGateway, HighwayGatewayFlow, HighwayGatewayKind, HighwayTravelDirection,

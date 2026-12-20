@@ -13,7 +13,8 @@ use super::traffic::{
     ArmId, EdgeEndControl, IncidentEdge, JunctionControl, JunctionRoadKind, RouteEdgeId,
     SignalAspect, SignalController, SignalError, SignalTiming, TickRate, TrafficSim, VehicleClass,
     YieldState, authoritative_topology_plan, build_phases, build_route_graph, classify_junction,
-    detect_arms, merge_gap_clear, route_edge_id_for_source, route_node_id_for_point,
+    build_route_render_paths, detect_arms, merge_gap_clear, route_edge_id_for_source,
+    route_node_id_for_point,
 };
 
 const SIGNAL_GREEN_MILLIS: u32 = 8_000;
@@ -335,12 +336,143 @@ pub struct TrafficJunctionSignalSnapshot {
     pub arms: Vec<TrafficSignalArmSnapshot>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct TrafficRenderPath {
+    points: Vec<RoadPoint>,
+    cumulative_quanta: Vec<u64>,
+    total_quanta: u64,
+}
+
+impl TrafficRenderPath {
+    fn new(points: Vec<RoadPoint>) -> Option<Self> {
+        if points.len() < 2 {
+            return None;
+        }
+        let mut cumulative_quanta = Vec::with_capacity(points.len());
+        cumulative_quanta.push(0_u64);
+        let mut total = 0_u64;
+        for pair in points.windows(2) {
+            let dx = i128::from(pair[1].x()) - i128::from(pair[0].x());
+            let dy = i128::from(pair[1].y()) - i128::from(pair[0].y());
+            let squared = u128::try_from(dx * dx + dy * dy).ok()?;
+            let floor = integer_sqrt(squared);
+            let length = if floor * floor == squared {
+                floor
+            } else {
+                floor.checked_add(1)?
+            };
+            if length == 0 {
+                return None;
+            }
+            total = total.checked_add(u64::try_from(length).ok()?)?;
+            cumulative_quanta.push(total);
+        }
+        (total > 0).then_some(Self {
+            points,
+            cumulative_quanta,
+            total_quanta: total,
+        })
+    }
+
+    fn sample(
+        &self,
+        position_um: i64,
+        vehicle_length_mm: u32,
+        edge_length_mm: u32,
+    ) -> Option<(RoadPoint, (i64, i64))> {
+        let edge_length_um = u128::from(edge_length_mm).checked_mul(1_000)?;
+        if edge_length_um == 0 {
+            return None;
+        }
+        let center_um = position_um
+            .saturating_sub(i64::from(vehicle_length_mm).saturating_mul(500))
+            .max(0) as u128;
+        let center_um = center_um.min(edge_length_um);
+        let distance = u128::from(self.total_quanta)
+            .checked_mul(center_um)?
+            .div_ceil(edge_length_um)
+            .min(u128::from(self.total_quanta));
+        let distance = u64::try_from(distance).ok()?;
+
+        let index = self
+            .cumulative_quanta
+            .partition_point(|value| *value <= distance)
+            .saturating_sub(1)
+            .min(self.points.len() - 2);
+        let start_distance = self.cumulative_quanta[index];
+        let end_distance = self.cumulative_quanta[index + 1];
+        let span = i128::from(end_distance - start_distance);
+        if span <= 0 {
+            return None;
+        }
+        let local = i128::from(distance.saturating_sub(start_distance));
+        let start = self.points[index];
+        let end = self.points[index + 1];
+        let dx = end.x().checked_sub(start.x())?;
+        let dy = end.y().checked_sub(start.y())?;
+        let x = i64::try_from(i128::from(start.x()) + i128::from(dx) * local / span).ok()?;
+        let y = i64::try_from(i128::from(start.y()) + i128::from(dy) * local / span).ok()?;
+        let point = RoadPoint::new(x, y).ok()?;
+        Some((point, (dx, dy)))
+    }
+}
+
+fn integer_sqrt(value: u128) -> u128 {
+    if value < 2 {
+        return value;
+    }
+    let mut x = value;
+    let mut y = x.div_ceil(2);
+    while y < x {
+        x = y;
+        y = (x + value / x) / 2;
+    }
+    x
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TrafficVehicleRenderSnapshot {
+    pub id: super::traffic::VehicleId,
+    pub class: VehicleClass,
+    pub position: RoadPoint,
+    pub direction: (i64, i64),
+    pub speed_mmps: u32,
+}
+
+fn build_vehicle_render_snapshots(
+    simulation: &TrafficSim,
+    render_paths: &BTreeMap<RouteEdgeId, TrafficRenderPath>,
+) -> Vec<TrafficVehicleRenderSnapshot> {
+    simulation
+        .vehicles()
+        .filter_map(|vehicle| {
+            let edge_id = vehicle.current_edge()?;
+            let edge = simulation.graph().edge(edge_id)?;
+            let path = render_paths.get(&edge_id)?;
+            let (position, direction) = path.sample(
+                vehicle.position_um,
+                vehicle.class.length_mm(),
+                edge.length_mm,
+            )?;
+            Some(TrafficVehicleRenderSnapshot {
+                id: vehicle.id,
+                class: vehicle.class,
+                position,
+                direction,
+                speed_mmps: vehicle.speed_mmps,
+            })
+        })
+        .collect()
+}
+
 /// Simulation-owned runtime state. Client entities are never authoritative.
 #[derive(Resource, Debug, Default)]
 pub struct TrafficRuntime {
     simulation: Option<TrafficSim>,
     controls: TrafficControlNetwork,
     signal_snapshots: Vec<TrafficJunctionSignalSnapshot>,
+    render_paths: BTreeMap<RouteEdgeId, TrafficRenderPath>,
+    vehicle_snapshots: Vec<TrafficVehicleRenderSnapshot>,
     gateway_spawn_sequence: u64,
     last_error: Option<String>,
 }
@@ -357,6 +489,11 @@ impl TrafficRuntime {
     /// Signal states used by the authoritative traffic step at its current tick.
     pub fn signal_snapshots(&self) -> &[TrafficJunctionSignalSnapshot] {
         &self.signal_snapshots
+    }
+
+    /// Presentation-only vehicle poses sampled from authoritative fixed-tick state.
+    pub fn vehicle_snapshots(&self) -> &[TrafficVehicleRenderSnapshot] {
+        &self.vehicle_snapshots
     }
 }
 
@@ -403,6 +540,29 @@ fn advance_traffic(
                 return;
             }
         };
+        let render_points = match build_route_render_paths(&topology, &roads, &geometry) {
+            Ok(paths) => paths,
+            Err(error) => {
+                runtime.last_error = Some(format!("vehicle render path build failed: {error:?}"));
+                return;
+            }
+        };
+        if render_points.len() != graph.edges().len() {
+            runtime.last_error = Some(format!(
+                "vehicle render path count mismatch: {} paths for {} route edges",
+                render_points.len(),
+                graph.edges().len()
+            ));
+            return;
+        }
+        let render_paths: Option<BTreeMap<_, _>> = render_points
+            .into_iter()
+            .map(|(id, points)| TrafficRenderPath::new(points).map(|path| (id, path)))
+            .collect();
+        let Some(render_paths) = render_paths else {
+            runtime.last_error = Some("invalid or degenerate vehicle render path".to_owned());
+            return;
+        };
         let control_network = match TrafficControlNetwork::build(&topology, &graph, tick_hz) {
             Ok(network) => network,
             Err(error) => {
@@ -420,8 +580,14 @@ fn advance_traffic(
             return;
         }
         runtime.controls = control_network;
+        runtime.render_paths = render_paths;
         let signal_tick = runtime.simulation.as_ref().map_or(0, TrafficSim::tick);
         runtime.signal_snapshots = runtime.controls.signal_snapshots(signal_tick);
+        runtime.vehicle_snapshots = runtime
+            .simulation
+            .as_ref()
+            .map(|simulation| build_vehicle_render_snapshots(simulation, &runtime.render_paths))
+            .unwrap_or_default();
         runtime.last_error = None;
     }
 
@@ -430,11 +596,20 @@ fn advance_traffic(
     }
 
     let runtime = &mut *runtime;
-    let (simulation_slot, control_network, gateway_spawn_sequence, signal_snapshots) = (
+    let (
+        simulation_slot,
+        control_network,
+        gateway_spawn_sequence,
+        signal_snapshots,
+        render_paths,
+        vehicle_snapshots,
+    ) = (
         &mut runtime.simulation,
         &runtime.controls,
         &mut runtime.gateway_spawn_sequence,
         &mut runtime.signal_snapshots,
+        &runtime.render_paths,
+        &mut runtime.vehicle_snapshots,
     );
     let Some(simulation) = simulation_slot.as_mut() else {
         return;
@@ -446,6 +621,7 @@ fn advance_traffic(
     if let Some(scenario) = scenario.as_deref() {
         spawn_gateway_trip(simulation, scenario, gateway_spawn_sequence, tick_hz);
     }
+    *vehicle_snapshots = build_vehicle_render_snapshots(simulation, render_paths);
 }
 
 fn spawn_gateway_trip(
@@ -534,6 +710,13 @@ mod tests {
             simulation
                 .vehicles()
                 .all(|vehicle| !vehicle.route.is_empty())
+        );
+        assert_eq!(runtime.vehicle_snapshots().len(), simulation.vehicle_count());
+        assert!(
+            runtime
+                .vehicle_snapshots()
+                .iter()
+                .all(|snapshot| snapshot.direction != (0, 0))
         );
     }
 

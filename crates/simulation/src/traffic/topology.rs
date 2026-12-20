@@ -162,6 +162,86 @@ fn topology_plan(
     RoadTopologyPlan::build(&segments, &candidates, &matrix)
         .map_err(|_| TopologyAdapterError::TopologyBuild)
 }
+/// Builds centerline paths for every directed route edge. These paths are presentation
+/// data derived from the same topology intervals as routing; they are never route authority.
+pub fn build_route_render_paths(
+    topology: &RoadTopologyPlan,
+    roads: &RoadGraph,
+    geometry: &RoadGeometryNetwork,
+) -> Result<BTreeMap<RouteEdgeId, Vec<RoadPoint>>, TopologyAdapterError> {
+    let mut sources: BTreeMap<RoadSegmentId, (RoadProfileId, &RoadPolyline)> = BTreeMap::new();
+    for record in roads.segments() {
+        sources.insert(record.id(), (record.profile_id(), record.centerline()));
+    }
+    for record in geometry.segments() {
+        sources.insert(record.id(), (record.profile_id(), record.centerline()));
+    }
+
+    let catalog = RoadProfileCatalog::builtin();
+    let mut paths = BTreeMap::new();
+    for edge in topology.topology_edges() {
+        let segment_id = edge.segment_id();
+        let Some((profile_id, centerline)) = sources.get(&segment_id).copied() else {
+            return Err(TopologyAdapterError::MissingSegment(segment_id.value()));
+        };
+        let Some(profile) = catalog.get(profile_id) else {
+            return Err(TopologyAdapterError::InvalidProfile(profile_id.0));
+        };
+        let range = edge.source_range();
+        if range.start() >= range.end() {
+            return Err(TopologyAdapterError::InvalidSourceRange);
+        }
+
+        let mut forward = Vec::new();
+        forward.push(edge.start());
+        for (point, parameter) in centerline
+            .points()
+            .iter()
+            .copied()
+            .zip(centerline.source_parameters().iter().copied())
+        {
+            if parameter > range.start()
+                && parameter < range.end()
+                && forward.last().copied() != Some(point)
+            {
+                forward.push(point);
+            }
+        }
+        if forward.last().copied() != Some(edge.end()) {
+            forward.push(edge.end());
+        }
+        if forward.len() < 2 {
+            return Err(TopologyAdapterError::InvalidSourceRange);
+        }
+
+        if profile.lanes.forward > 0 {
+            let id = route_edge_id_for_source(
+                segment_id.value(),
+                range.start(),
+                range.end(),
+                false,
+            );
+            if paths.insert(id, forward.clone()).is_some() {
+                return Err(TopologyAdapterError::DuplicateStableEdge);
+            }
+        }
+        if profile.lanes.reverse > 0 {
+            let id = route_edge_id_for_source(
+                segment_id.value(),
+                range.start(),
+                range.end(),
+                true,
+            );
+            let mut reverse = forward;
+            reverse.reverse();
+            if paths.insert(id, reverse).is_some() {
+                return Err(TopologyAdapterError::DuplicateStableEdge);
+            }
+        }
+    }
+    Ok(paths)
+}
+
 pub fn build_route_graph(
     map: &MapResource,
     roads: &RoadGraph,
@@ -290,6 +370,46 @@ mod tests {
         .unwrap();
         assert!(!graph.edges().is_empty());
     }
+    #[test]
+    fn render_paths_match_directed_route_edges_and_reverse_lane_orientation() {
+        let map = MapResource::from_config(&AppConfig {
+            map_width_tiles: 24,
+            map_height_tiles: 24,
+            infinite_world: false,
+            ..AppConfig::default()
+        });
+        let mut roads = RoadGraph::default();
+        let plan = roads
+            .plan_profile_segment(
+                &map,
+                TileCoord { x: 4, y: 8 },
+                TileCoord { x: 12, y: 8 },
+                profile_ids::SMALL_TWO_LANE_TWO_WAY,
+            )
+            .unwrap();
+        let mut staged = map.clone();
+        roads.apply_segment(&mut staged, plan).unwrap();
+        let geometry = RoadGeometryNetwork::default();
+        let topology = authoritative_topology_plan(&roads, &geometry).unwrap();
+        let graph =
+            build_route_graph(&staged, &roads, &geometry, RoutingPolicy::default()).unwrap();
+        let paths = build_route_render_paths(&topology, &roads, &geometry).unwrap();
+
+        assert_eq!(paths.len(), graph.edges().len());
+        for route_edge in graph.edges() {
+            let path = paths.get(&route_edge.id).expect("every route edge has a render path");
+            assert!(path.len() >= 2);
+            assert_eq!(
+                route_edge.from,
+                route_node_id_for_point(*path.first().unwrap())
+            );
+            assert_eq!(
+                route_edge.to,
+                route_node_id_for_point(*path.last().unwrap())
+            );
+        }
+    }
+
     #[test]
     fn repeated_snapshots_have_stable_ids() {
         let map = MapResource::from_config(&AppConfig {
