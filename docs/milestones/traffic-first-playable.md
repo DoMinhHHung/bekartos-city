@@ -41,7 +41,7 @@ Spawn trips between gateways and seeded activity locations. A disconnected playe
 
 The current road geometry kernel and topology are two-dimensional and have no elevation/layer metadata. Therefore A1 deliberately uses non-crossing, tangential ramp merges. It must not draw an apparent overpass that the authoritative topology treats as an at-grade crossing. A true diamond, stack, cloverleaf or trumpet interchange with bridge decks, retaining walls and vertical clearances requires a separate elevation/layer design and rendering slice before implementation.
 
-The new one-way motorway profiles use new stable IDs. Existing profile IDs 1–29 and their behavior are preserved. Highway connections remain constrained by the current highway-class compatibility policy; a later road-access slice must introduce explicit ramp-terminal compatibility before ordinary local streets may attach to motorway ramps.
+The new one-way motorway profiles use new stable IDs. Existing profile IDs 1–29 and their behavior are preserved. Mainline carriageway profile 30 remains isolated from ordinary streets. Ramp profile 31 may connect only to eligible Small, Medium or Large motor-road profiles that permit private vehicles, service vehicles and buses; pedestrian, transit-only, bus/service-only and alley profiles remain excluded. This is a constrained at-grade ramp-terminal exception, not general highway-to-street compatibility.
 
 ## Traffic signals
 
