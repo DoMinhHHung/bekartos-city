@@ -12,19 +12,19 @@ pub const MAX_ROAD_TOPOLOGY_CANDIDATE_PAIRS: usize = 4_096;
 pub const MAX_ROAD_TOPOLOGY_TOTAL_PAIR_WORK: usize = 262_144;
 
 const BUILTIN_COMPATIBILITY_MASKS: [u32; BUILTIN_ROAD_PROFILE_COUNT] = [
-    527_441_919,
-    527_441_919,
-    527_441_919,
+    1_601_183_743,
+    1_601_183_743,
+    1_601_183_743,
     523_247_615,
     523_247_615,
-    527_441_919,
-    527_441_919,
-    527_441_919,
-    527_441_919,
-    527_441_919,
-    527_441_919,
-    527_441_919,
-    527_441_919,
+    1_601_183_743,
+    1_601_183_743,
+    1_601_183_743,
+    1_601_183_743,
+    1_601_183_743,
+    1_601_183_743,
+    1_601_183_743,
+    1_601_183_743,
     1_611_653_120,
     1_611_653_120,
     1_611_653_120,
@@ -36,13 +36,13 @@ const BUILTIN_COMPATIBILITY_MASKS: [u32; BUILTIN_ROAD_PROFILE_COUNT] = [
     535_830_527,
     527_441_895,
     11_534_336,
-    527_441_919,
-    527_441_919,
-    527_441_919,
-    527_441_919,
-    527_441_919,
+    1_601_183_743,
+    1_601_183_743,
+    1_601_183_743,
+    1_601_183_743,
+    1_601_183_743,
     1_611_653_120,
-    1_611_653_120,
+    2_131_754_983,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -133,7 +133,19 @@ fn profiles_are_at_grade_compatible(
     second: &crate::RoadProfile,
 ) -> bool {
     if first.class == RoadClass::Highway || second.class == RoadClass::Highway {
-        return first.class == RoadClass::Highway && second.class == RoadClass::Highway;
+        if first.class == RoadClass::Highway && second.class == RoadClass::Highway {
+            return true;
+        }
+        // Narrow ramp-terminal exception: only the one-way ramp profile may meet an
+        // ordinary motor road. Mainline carriageways and every other highway profile
+        // stay isolated from urban at-grade intersections.
+        let (highway, other) = if first.class == RoadClass::Highway {
+            (first, second)
+        } else {
+            (second, first)
+        };
+        return highway.id == crate::profile_ids::HIGHWAY_ONE_WAY_RAMP
+            && is_ramp_terminal_motor_road(other);
     }
 
     if first.class == RoadClass::Pedestrian || second.class == RoadClass::Pedestrian {
@@ -152,6 +164,17 @@ fn profiles_are_at_grade_compatible(
         second.class,
         RoadClass::Small | RoadClass::Medium | RoadClass::Large
     )
+}
+
+/// Ordinary road profiles that may meet a highway ramp terminal: general motor roads
+/// that carry the same private, service and bus traffic as the ramp itself.
+fn is_ramp_terminal_motor_road(profile: &crate::RoadProfile) -> bool {
+    matches!(
+        profile.class,
+        RoadClass::Small | RoadClass::Medium | RoadClass::Large
+    ) && profile.access.allows_private_vehicles
+        && profile.access.allows_service
+        && profile.access.allows_bus
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -884,7 +907,7 @@ mod tests {
     }
 
     #[test]
-    fn compatibility_matrix_matches_all_29_golden_rows_and_is_symmetric() {
+    fn compatibility_matrix_matches_all_31_golden_rows_and_is_symmetric() {
         let matrix = RoadConnectionMatrix::builtin().unwrap();
         assert_eq!(matrix.rows(), &BUILTIN_COMPATIBILITY_MASKS);
         for first in 1..=BUILTIN_ROAD_PROFILE_COUNT {
@@ -893,6 +916,40 @@ mod tests {
                 let second = RoadProfileId(second as u16);
                 assert_eq!(matrix.allows(first, second), matrix.allows(second, first));
             }
+        }
+    }
+
+    #[test]
+    fn ramp_terminal_accepts_local_roads_but_mainline_stays_isolated() {
+        use crate::profile_ids::*;
+        let matrix = RoadConnectionMatrix::builtin().unwrap();
+        for local in [
+            SMALL_TWO_LANE_TWO_WAY,
+            SMALL_TWO_LANE_ONE_WAY,
+            MEDIUM_FOUR_LANE_TWO_WAY,
+            LARGE_SIX_LANE_TWO_WAY,
+            MEDIUM_PARKING_AVENUE,
+        ] {
+            assert!(matrix.allows(HIGHWAY_ONE_WAY_RAMP, local));
+            assert!(matrix.allows(local, HIGHWAY_ONE_WAY_RAMP));
+            assert!(!matrix.allows(HIGHWAY_ONE_WAY_CARRIAGEWAY, local));
+            assert!(!matrix.allows(local, HIGHWAY_ONE_WAY_CARRIAGEWAY));
+            assert!(!matrix.allows(HIGHWAY_THREE_LANE, local));
+        }
+        // Ramp-to-mainline connections remain valid.
+        assert!(matrix.allows(HIGHWAY_ONE_WAY_RAMP, HIGHWAY_ONE_WAY_CARRIAGEWAY));
+        assert!(matrix.allows(HIGHWAY_ONE_WAY_CARRIAGEWAY, HIGHWAY_ONE_WAY_RAMP));
+        // Pedestrian, transit and alley profiles must not reach the ramp.
+        for other in [
+            PEDESTRIAN_PATH,
+            PEDESTRIAN_STREET,
+            BUS_SERVICE_ONLY,
+            TRAM_ONLY,
+            ALLEY_TWO_WAY,
+            ALLEY_ONE_WAY,
+        ] {
+            assert!(!matrix.allows(HIGHWAY_ONE_WAY_RAMP, other));
+            assert!(!matrix.allows(other, HIGHWAY_ONE_WAY_RAMP));
         }
     }
 
