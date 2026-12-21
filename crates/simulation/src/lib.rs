@@ -1,6 +1,20 @@
 use std::collections::VecDeque;
 
 mod buildings;
+mod starter_scenario;
+pub mod traffic;
+mod traffic_runtime;
+
+pub use traffic_runtime::{
+    TrafficJunctionSignalSnapshot, TrafficRuntime, TrafficSignalArmSnapshot,
+    TrafficVehicleRenderSnapshot,
+};
+
+pub use starter_scenario::{
+    HighwayGateway, HighwayGatewayFlow, HighwayGatewayKind, HighwayTravelDirection,
+    StarterScenario, StarterScenarioPlugin,
+};
+
 use buildings::{BuildingRegistry, BuildingRegistryError};
 
 use bevy_app::{App, FixedUpdate, Plugin, Startup};
@@ -177,6 +191,7 @@ impl Plugin for SimulationPlugin {
                 FixedUpdate,
                 advance_simulation_time.in_set(SimulationFixedSet::AdvanceClock),
             );
+        traffic_runtime::install_traffic_runtime(app);
     }
 }
 

@@ -328,7 +328,7 @@ pub fn ray_to_ground_xz(ray: Ray3d) -> Option<Vec2> {
         return None;
     }
     let t = -ray.origin.y / denom;
-    if t < 0.0 || t > CAMERA_FAR - CAMERA_NEAR || !t.is_finite() {
+    if !(0.0..=CAMERA_FAR - CAMERA_NEAR).contains(&t) || !t.is_finite() {
         return None;
     }
     let hit = ray.origin + ray.direction.as_vec3() * t;
