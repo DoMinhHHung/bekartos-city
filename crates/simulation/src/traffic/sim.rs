@@ -1,5 +1,8 @@
 //! Fixed-tick authoritative traffic simulation. At most one edge transition is allowed per tick.
-use super::route::{Route, RouteEdgeId, RouteError, RouteGraph, RouteNodeId, VehicleAccessMask};
+use super::route::{
+    Route, RouteEdgeId, RouteError, RouteGraph, RouteLaneProfile, RouteNodeId,
+    VehicleAccessMask,
+};
 use super::signals::SignalAspect;
 use std::collections::BTreeMap;
 use std::num::NonZeroU64;
@@ -106,6 +109,7 @@ pub struct TrafficVehicle {
     pub route: Vec<RouteEdgeId>,
     pub cursor: usize,
     pub destination: RouteNodeId,
+    pub lane_index: u8,
     pub position_um: i64,
     pub speed_mmps: u32,
     pub spawn_tick: u64,
@@ -119,11 +123,24 @@ impl TrafficVehicle {
         i64::from(self.class.length_mm()) * UM_PER_MM
     }
 }
+fn preferred_lane_index(
+    graph: &RouteGraph,
+    vehicle_id: VehicleId,
+    edge_id: RouteEdgeId,
+) -> u8 {
+    let lane_count = graph
+        .lane_profile(edge_id)
+        .map_or(1, |profile| profile.lane_count.max(1));
+    u8::try_from((vehicle_id.0.get().saturating_sub(1)) % u64::from(lane_count))
+        .unwrap_or(0)
+}
+
 #[derive(Clone, Copy)]
 struct Update {
     position_um: i64,
     speed_mmps: u32,
     cursor: usize,
+    lane_index: u8,
     arrived: bool,
     decision: LightDecision,
 }
@@ -284,6 +301,8 @@ impl TrafficSim {
             .graph
             .edge(first)
             .ok_or(SpawnError::NoRoute(RouteError::NoRoute))?;
+        let id = VehicleId(NonZeroU64::new(self.next_id).ok_or(SpawnError::AtCapacity)?);
+        let lane_index = preferred_lane_index(&self.graph, id, first);
         let length = i64::from(e.length_mm) * UM_PER_MM;
         let vehicle_len = i64::from(class.length_mm()) * UM_PER_MM;
         if length < vehicle_len + MIN_GAP_UM {
@@ -293,12 +312,11 @@ impl TrafficSim {
         if self
             .vehicles
             .values()
-            .filter(|v| v.current_edge() == Some(first))
+            .filter(|v| v.current_edge() == Some(first) && v.lane_index == lane_index)
             .any(|v| v.position_um - v.length_um() < pos + MIN_GAP_UM)
         {
             return Err(SpawnError::EntryBlocked);
         }
-        let id = VehicleId(NonZeroU64::new(self.next_id).ok_or(SpawnError::AtCapacity)?);
         self.next_id = self.next_id.checked_add(1).ok_or(SpawnError::AtCapacity)?;
         self.vehicles.insert(
             id,
@@ -308,6 +326,7 @@ impl TrafficSim {
                 route: route.edges,
                 cursor: 0,
                 destination: route.to,
+                lane_index,
                 position_um: pos,
                 speed_mmps: 0,
                 spawn_tick: self.tick,
@@ -321,10 +340,13 @@ impl TrafficSim {
         &mut self,
         controls: &dyn Fn(RouteEdgeId) -> EdgeEndControl,
     ) -> Vec<(VehicleId, DespawnReason)> {
-        let mut occupancy: BTreeMap<RouteEdgeId, Vec<(i64, VehicleId)>> = BTreeMap::new();
+        let mut occupancy: BTreeMap<(RouteEdgeId, u8), Vec<(i64, VehicleId)>> = BTreeMap::new();
         for v in self.vehicles.values() {
             if let Some(e) = v.current_edge() {
-                occupancy.entry(e).or_default().push((v.position_um, v.id));
+                occupancy
+                    .entry((e, v.lane_index))
+                    .or_default()
+                    .push((v.position_um, v.id));
             }
         }
         for list in occupancy.values_mut() {
@@ -345,6 +367,7 @@ impl TrafficSim {
                 v.position_um = u.position_um;
                 v.speed_mmps = u.speed_mmps;
                 v.cursor = u.cursor;
+                v.lane_index = u.lane_index;
                 v.light_decision = u.decision;
             }
         }
@@ -354,7 +377,7 @@ impl TrafficSim {
     fn plan(
         &self,
         v: &TrafficVehicle,
-        occ: &BTreeMap<RouteEdgeId, Vec<(i64, VehicleId)>>,
+        occ: &BTreeMap<(RouteEdgeId, u8), Vec<(i64, VehicleId)>>,
         controls: &dyn Fn(RouteEdgeId) -> EdgeEndControl,
     ) -> Option<Update> {
         let edge_id = v.current_edge()?;
@@ -368,9 +391,11 @@ impl TrafficSim {
         } else {
             controls(edge_id)
         };
-        // Find same-edge leader; gap is distance from our front to its rear.
+        let next_edge = if last { None } else { v.route.get(v.cursor + 1).copied() };
+        let next_lane_index = next_edge.map(|next| preferred_lane_index(&self.graph, v.id, next));
+        // Find the nearest leader in the same physical lane.
         let mut gap: Option<i64> = None;
-        let leader = occ.get(&edge_id).and_then(|list| {
+        let leader = occ.get(&(edge_id, v.lane_index)).and_then(|list| {
             list.iter()
                 .find(|(p, id)| (*p, *id) > (v.position_um, v.id))
         });
@@ -379,12 +404,10 @@ impl TrafficSim {
             gap = Some((*p - leader_len - v.position_um).max(0));
         }
         let mut exit_blocked = false;
-        let next_occupant = if last {
-            None
-        } else {
-            occ.get(&v.route[v.cursor + 1])
-                .and_then(|list| list.first())
-        };
+        let next_occupant = next_edge
+            .zip(next_lane_index)
+            .and_then(|(next, lane)| occ.get(&(next, lane)))
+            .and_then(|list| list.first());
         if let Some((p, id)) = next_occupant {
             let leader_len = self.vehicles.get(id).map_or(0, TrafficVehicle::length_um);
             let room = *p - leader_len;
@@ -444,6 +467,7 @@ impl TrafficSim {
         let mut new_speed = if advance == 0 { 0 } else { speed };
         let mut new_pos = v.position_um.saturating_add(advance);
         let mut cursor = v.cursor;
+        let mut lane_index = v.lane_index;
         let mut arrived = false;
         if new_pos >= len {
             // Never carry remainder across another edge in the same tick. A
@@ -455,6 +479,7 @@ impl TrafficSim {
                 && !exit_blocked
             {
                 cursor += 1;
+                lane_index = next_lane_index.unwrap_or(v.lane_index);
                 new_pos = 0;
                 decision = LightDecision::Undecided;
             } else {
@@ -471,6 +496,7 @@ impl TrafficSim {
             position_um: new_pos,
             speed_mmps: new_speed,
             cursor,
+            lane_index,
             arrived,
             decision,
         })
@@ -530,6 +556,7 @@ impl TrafficSim {
                 if let Some(updated) = self.vehicles.get_mut(&id) {
                     updated.position_um =
                         current_position.min(i64::from(current.length_mm) * UM_PER_MM);
+                    updated.lane_index = preferred_lane_index(&graph, id, old_edge_id);
                 }
                 continue;
             }
@@ -551,6 +578,7 @@ impl TrafficSim {
                 if let Some(updated) = self.vehicles.get_mut(&id) {
                     updated.route = route;
                     updated.cursor = 0;
+                    updated.lane_index = preferred_lane_index(&graph, id, current.id);
                     updated.position_um =
                         current_position.min(i64::from(current.length_mm) * UM_PER_MM);
                     updated.light_decision = LightDecision::Undecided;
@@ -593,6 +621,43 @@ mod tests {
     fn free(_: RouteEdgeId) -> EdgeEndControl {
         EdgeEndControl::Free
     }
+    #[test]
+    fn multi_lane_edges_separate_occupancy_and_allow_parallel_overtaking() {
+        let route_edge = edge(90, 1, 2, 1_000_000);
+        let profile = RouteLaneProfile::new(2, 0, 3_000).unwrap();
+        let graph = RouteGraph::new_with_lane_profiles(
+            1,
+            vec![route_edge],
+            RoutingPolicy::default(),
+            std::collections::BTreeMap::from([(RouteEdgeId(90), profile)]),
+        )
+        .unwrap();
+        let mut simulation = TrafficSim::new(graph, TickRate::new(20).unwrap());
+        let bus = simulation
+            .spawn(VehicleClass::Bus, RouteNodeId(1), RouteNodeId(2))
+            .unwrap();
+        let car = simulation
+            .spawn(VehicleClass::PrivateCar, RouteNodeId(1), RouteNodeId(2))
+            .unwrap();
+
+        assert_eq!(simulation.vehicle(bus).unwrap().lane_index, 0);
+        assert_eq!(simulation.vehicle(car).unwrap().lane_index, 1);
+        assert_eq!(
+            simulation.spawn(VehicleClass::PrivateCar, RouteNodeId(1), RouteNodeId(2)),
+            Err(SpawnError::EntryBlocked),
+            "the third vehicle maps to the occupied first lane"
+        );
+
+        for _ in 0..1_000 {
+            simulation.step(&free);
+        }
+        let bus_position = simulation.vehicle(bus).unwrap().position_um;
+        let car_position = simulation.vehicle(car).unwrap().position_um;
+        assert!(car_position > bus_position);
+        assert_eq!(simulation.vehicle(bus).unwrap().lane_index, 0);
+        assert_eq!(simulation.vehicle(car).unwrap().lane_index, 1);
+    }
+
     #[test]
     fn adding_a_frontage_split_remaps_a_vehicle_to_the_matching_child_edge() {
         let old = sim(vec![edge(10, 1, 3, 400_000)]);

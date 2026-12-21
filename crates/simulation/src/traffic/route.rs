@@ -46,6 +46,50 @@ impl RouteEdge {
     }
 }
 
+/// Physical motor-lane layout attached to one directed route edge.
+/// Lane 0 is curb-most on the vehicle's right-hand side of travel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RouteLaneProfile {
+    pub lane_count: u8,
+    pub opposing_lane_count: u8,
+    pub lane_width_mm: u32,
+}
+
+impl RouteLaneProfile {
+    pub const DEFAULT: Self = Self {
+        lane_count: 1,
+        opposing_lane_count: 0,
+        lane_width_mm: 3_000,
+    };
+
+    pub fn new(lane_count: u8, opposing_lane_count: u8, lane_width_mm: u32) -> Option<Self> {
+        let profile = Self { lane_count, opposing_lane_count, lane_width_mm };
+        profile.is_valid().then_some(profile)
+    }
+
+    fn is_valid(self) -> bool {
+        (1..=8).contains(&self.lane_count)
+            && self.opposing_lane_count <= 8
+            && (500..=10_000).contains(&self.lane_width_mm)
+    }
+
+    /// Signed distance from centerline along this direction's right-hand normal.
+    pub fn lateral_offset_mm(self, lane_index: u8) -> Option<i64> {
+        if !self.is_valid() || lane_index >= self.lane_count {
+            return None;
+        }
+        let width = i64::from(self.lane_width_mm);
+        let total_lanes = i64::from(self.lane_count) + i64::from(self.opposing_lane_count);
+        let half_total_width = total_lanes.checked_mul(width)? / 2;
+        let lane_center = i64::from(lane_index).checked_mul(width)?.checked_add(width / 2)?;
+        half_total_width.checked_sub(lane_center)
+    }
+}
+
+impl Default for RouteLaneProfile {
+    fn default() -> Self { Self::DEFAULT }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RoutingPolicy {
     pub allow_u_turns: bool,
@@ -70,6 +114,8 @@ pub enum RouteGraphError {
     ZeroSpeed(RouteEdgeId),
     SelfLoop(RouteEdgeId),
     InvalidAccessMask(RouteEdgeId),
+    InvalidLaneProfile(RouteEdgeId),
+    LaneProfileForUnknownEdge(RouteEdgeId),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RouteError {
@@ -97,12 +143,22 @@ pub struct RouteGraph {
     index: BTreeMap<RouteEdgeId, usize>,
     outgoing: BTreeMap<RouteNodeId, Vec<usize>>,
     nodes: BTreeSet<RouteNodeId>,
+    lane_profiles: BTreeMap<RouteEdgeId, RouteLaneProfile>,
 }
 impl RouteGraph {
     pub fn new(
         revision: u64,
+        edges: Vec<RouteEdge>,
+        policy: RoutingPolicy,
+    ) -> Result<Self, RouteGraphError> {
+        Self::new_with_lane_profiles(revision, edges, policy, BTreeMap::new())
+    }
+
+    pub fn new_with_lane_profiles(
+        revision: u64,
         mut edges: Vec<RouteEdge>,
         policy: RoutingPolicy,
+        lane_profiles: BTreeMap<RouteEdgeId, RouteLaneProfile>,
     ) -> Result<Self, RouteGraphError> {
         if edges.len() > MAX_ROUTE_GRAPH_EDGES {
             return Err(RouteGraphError::TooManyEdges);
@@ -131,6 +187,19 @@ impl RouteGraph {
             nodes.insert(edge.from);
             nodes.insert(edge.to);
         }
+        for edge_id in lane_profiles.keys() {
+            if !index.contains_key(edge_id) {
+                return Err(RouteGraphError::LaneProfileForUnknownEdge(*edge_id));
+            }
+        }
+        let mut stored_lane_profiles = BTreeMap::new();
+        for edge in &edges {
+            let profile = lane_profiles.get(&edge.id).copied().unwrap_or_default();
+            if !profile.is_valid() {
+                return Err(RouteGraphError::InvalidLaneProfile(edge.id));
+            }
+            stored_lane_profiles.insert(edge.id, profile);
+        }
         Ok(Self {
             revision,
             policy,
@@ -138,6 +207,7 @@ impl RouteGraph {
             index,
             outgoing,
             nodes,
+            lane_profiles: stored_lane_profiles,
         })
     }
     pub const fn revision(&self) -> u64 {
@@ -151,6 +221,9 @@ impl RouteGraph {
     }
     pub fn edge(&self, id: RouteEdgeId) -> Option<&RouteEdge> {
         self.index.get(&id).map(|i| &self.edges[*i])
+    }
+    pub fn lane_profile(&self, id: RouteEdgeId) -> Option<&RouteLaneProfile> {
+        self.lane_profiles.get(&id)
     }
     pub fn has_node(&self, node: RouteNodeId) -> bool {
         self.nodes.contains(&node)
@@ -326,6 +399,40 @@ mod tests {
             access: VehicleAccessMask(access),
         }
     }
+    #[test]
+    fn lane_profile_offsets_are_direction_relative_and_bounded() {
+        let profile = RouteLaneProfile::new(2, 2, 3_000).unwrap();
+        assert_eq!(profile.lateral_offset_mm(0), Some(4_500));
+        assert_eq!(profile.lateral_offset_mm(1), Some(1_500));
+        assert_eq!(profile.lateral_offset_mm(2), None);
+        assert!(RouteLaneProfile::new(0, 1, 3_000).is_none());
+        assert!(RouteLaneProfile::new(9, 1, 3_000).is_none());
+        assert!(RouteLaneProfile::new(1, 1, 0).is_none());
+    }
+
+    #[test]
+    fn lane_profiles_are_stored_for_each_stable_route_edge() {
+        let route_edge = edge(21, 21, 1, 2, VehicleAccessMask::ALL.0);
+        let profile = RouteLaneProfile::new(3, 1, 3_500).unwrap();
+        let graph = RouteGraph::new_with_lane_profiles(
+            1,
+            vec![route_edge],
+            RoutingPolicy::default(),
+            BTreeMap::from([(RouteEdgeId(21), profile)]),
+        )
+        .unwrap();
+        assert_eq!(graph.lane_profile(RouteEdgeId(21)), Some(&profile));
+        assert!(matches!(
+            RouteGraph::new_with_lane_profiles(
+                1,
+                vec![edge(22, 22, 1, 2, VehicleAccessMask::ALL.0)],
+                RoutingPolicy::default(),
+                BTreeMap::from([(RouteEdgeId(21), profile)]),
+            ),
+            Err(RouteGraphError::LaneProfileForUnknownEdge(RouteEdgeId(21)))
+        ));
+    }
+
     #[test]
     fn route_endpoints_are_validated() {
         let g = RouteGraph::new(1, vec![edge(1, 1, 1, 2, 15)], RoutingPolicy::default()).unwrap();

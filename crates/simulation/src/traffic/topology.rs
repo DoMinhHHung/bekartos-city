@@ -1,7 +1,7 @@
 //! Adapter from authoritative road stores to a stable directed traffic graph.
 use super::route::{
-    RouteEdge, RouteEdgeId, RouteGraph, RouteGraphError, RouteNodeId, RoutingPolicy,
-    VehicleAccessMask,
+    RouteEdge, RouteEdgeId, RouteGraph, RouteGraphError, RouteLaneProfile, RouteNodeId,
+    RoutingPolicy, VehicleAccessMask,
 };
 use game_shared::{
     MapResource, RoadConnectionMatrix, RoadGeometryNetwork, RoadGraph, RoadPoint, RoadPolyline,
@@ -15,6 +15,7 @@ pub enum TopologyAdapterError {
     InvalidTileSize,
     MissingSegment(u64),
     InvalidProfile(u16),
+    InvalidLaneProfile(u16),
     InvalidSourceRange,
     LengthOverflow,
     StableIdCollision,
@@ -411,6 +412,7 @@ pub fn build_route_graph_with_access_points(
     let access_parameters = access_parameters_by_segment(access_points)?;
     let catalog = RoadProfileCatalog::builtin();
     let mut result = Vec::new();
+    let mut lane_profiles = BTreeMap::new();
     let mut used = BTreeSet::new();
     let mut point_ids: BTreeMap<u64, (i64, i64)> = BTreeMap::new();
     let mut revision = Vec::new();
@@ -461,6 +463,12 @@ pub fn build_route_graph_with_access_points(
                 access,
             };
             if profile.lanes.forward > 0 {
+                let lane_profile = RouteLaneProfile::new(
+                    profile.lanes.forward,
+                    profile.lanes.reverse,
+                    profile.cross_section.motor_lane_width_mm,
+                )
+                .ok_or(TopologyAdapterError::InvalidLaneProfile(profile_id.0))?;
                 let edge = make(false, from, to);
                 if !used.insert(edge.id) {
                     return Err(TopologyAdapterError::DuplicateStableEdge);
@@ -472,10 +480,20 @@ pub fn build_route_graph_with_access_points(
                     u64::from(edge.length_mm),
                     u64::from(edge.speed_mmps),
                     u64::from(edge.access.0),
+                    u64::from(lane_profile.lane_count),
+                    u64::from(lane_profile.opposing_lane_count),
+                    u64::from(lane_profile.lane_width_mm),
                 ]);
+                lane_profiles.insert(edge.id, lane_profile);
                 result.push(edge);
             }
             if profile.lanes.reverse > 0 {
+                let lane_profile = RouteLaneProfile::new(
+                    profile.lanes.reverse,
+                    profile.lanes.forward,
+                    profile.cross_section.motor_lane_width_mm,
+                )
+                .ok_or(TopologyAdapterError::InvalidLaneProfile(profile_id.0))?;
                 let edge = make(true, to, from);
                 if !used.insert(edge.id) {
                     return Err(TopologyAdapterError::DuplicateStableEdge);
@@ -487,12 +505,17 @@ pub fn build_route_graph_with_access_points(
                     u64::from(edge.length_mm),
                     u64::from(edge.speed_mmps),
                     u64::from(edge.access.0),
+                    u64::from(lane_profile.lane_count),
+                    u64::from(lane_profile.opposing_lane_count),
+                    u64::from(lane_profile.lane_width_mm),
                 ]);
+                lane_profiles.insert(edge.id, lane_profile);
                 result.push(edge);
             }
         }
     }
-    RouteGraph::new(hash_words(&revision), result, policy).map_err(Into::into)
+    RouteGraph::new_with_lane_profiles(hash_words(&revision), result, policy, lane_profiles)
+        .map_err(Into::into)
 }
 
 #[cfg(test)]
@@ -567,6 +590,47 @@ mod tests {
                 route_node_id_for_point(*path.last().unwrap())
             );
         }
+    }
+
+    #[test]
+    fn asymmetric_profiles_preserve_forward_and_reverse_lane_counts() {
+        let map = MapResource::from_config(&AppConfig {
+            map_width_tiles: 24,
+            map_height_tiles: 24,
+            infinite_world: false,
+            ..AppConfig::default()
+        });
+        let mut roads = RoadGraph::default();
+        let profile_id = profile_ids::MEDIUM_ASYMMETRIC_3_1;
+        let plan = roads
+            .plan_profile_segment(
+                &map,
+                TileCoord { x: 4, y: 8 },
+                TileCoord { x: 12, y: 8 },
+                profile_id,
+            )
+            .unwrap();
+        let mut staged = map.clone();
+        roads.apply_segment(&mut staged, plan).unwrap();
+        let graph = build_route_graph(
+            &staged,
+            &roads,
+            &RoadGeometryNetwork::default(),
+            RoutingPolicy::default(),
+        )
+        .unwrap();
+        let forward = graph.edges().iter().find(|edge| !edge.reverse).unwrap();
+        let reverse = graph.edges().iter().find(|edge| edge.reverse).unwrap();
+        let forward_lanes = graph.lane_profile(forward.id).unwrap();
+        let reverse_lanes = graph.lane_profile(reverse.id).unwrap();
+        let profile = RoadProfileCatalog::builtin().get(profile_id).unwrap();
+
+        assert_eq!(forward_lanes.lane_count, profile.lanes.forward);
+        assert_eq!(forward_lanes.opposing_lane_count, profile.lanes.reverse);
+        assert_eq!(reverse_lanes.lane_count, profile.lanes.reverse);
+        assert_eq!(reverse_lanes.opposing_lane_count, profile.lanes.forward);
+        assert_eq!(forward_lanes.lane_width_mm, profile.cross_section.motor_lane_width_mm);
+        assert_eq!(reverse_lanes.lane_width_mm, profile.cross_section.motor_lane_width_mm);
     }
 
     #[test]

@@ -12,6 +12,7 @@ use game_shared::{
 use crate::{HighwayGatewayFlow, SimulationFixedSet, StarterScenario};
 
 use super::traffic::demand::{demand_cadence_at, weighted_index};
+use super::traffic::route::RouteLaneProfile;
 use super::traffic::{
     ArmId, EdgeEndControl, IncidentEdge, JunctionControl, JunctionRoadKind, RoadAccessPoint,
     RouteEdgeId, SignalAspect, SignalController, SignalError, SignalTiming, TickRate, TrafficSim,
@@ -747,18 +748,68 @@ fn integer_sqrt(value: u128) -> u128 {
     x
 }
 
+fn rounded_division(numerator: i128, denominator: i128) -> Option<i128> {
+    if denominator <= 0 {
+        return None;
+    }
+    let magnitude = numerator.checked_abs()?;
+    let rounded = magnitude.checked_add(denominator / 2)?.checked_div(denominator)?;
+    if numerator < 0 {
+        rounded.checked_neg()
+    } else {
+        Some(rounded)
+    }
+}
+
+fn offset_road_point_for_lane(
+    point: RoadPoint,
+    tangent: (i64, i64),
+    profile: RouteLaneProfile,
+    lane_index: u8,
+    tile_size_meters: f32,
+) -> Option<RoadPoint> {
+    let lateral_offset_mm = profile.lateral_offset_mm(lane_index)?;
+    if lateral_offset_mm == 0 {
+        return Some(point);
+    }
+    let tile_size_mm = (f64::from(tile_size_meters) * 1_000.0).round();
+    if !tile_size_mm.is_finite() || tile_size_mm < 1.0 || tile_size_mm > i128::MAX as f64 {
+        return None;
+    }
+    let tile_size_mm = tile_size_mm as i128;
+    let offset_quanta = rounded_division(
+        i128::from(lateral_offset_mm).checked_mul(256)?,
+        tile_size_mm,
+    )?;
+    let dx = i128::from(tangent.0);
+    let dy = i128::from(tangent.1);
+    let squared = dx.checked_mul(dx)?.checked_add(dy.checked_mul(dy)?)?;
+    let tangent_length = integer_sqrt(u128::try_from(squared).ok()?);
+    if tangent_length == 0 {
+        return None;
+    }
+    let tangent_length = i128::try_from(tangent_length).ok()?;
+    let offset_x = rounded_division(dy.checked_mul(offset_quanta)?, tangent_length)?;
+    let offset_y = rounded_division(dx.checked_neg()?.checked_mul(offset_quanta)?, tangent_length)?;
+    let x = i64::try_from(i128::from(point.x()).checked_add(offset_x)?).ok()?;
+    let y = i64::try_from(i128::from(point.y()).checked_add(offset_y)?).ok()?;
+    RoadPoint::new(x, y).ok()
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TrafficVehicleRenderSnapshot {
     pub id: super::traffic::VehicleId,
     pub class: VehicleClass,
     pub position: RoadPoint,
     pub direction: (i64, i64),
+    pub lane_index: u8,
     pub speed_mmps: u32,
 }
 
 fn build_vehicle_render_snapshots(
     simulation: &TrafficSim,
     render_paths: &BTreeMap<RouteEdgeId, TrafficRenderPath>,
+    tile_size_meters: f32,
 ) -> Vec<TrafficVehicleRenderSnapshot> {
     simulation
         .vehicles()
@@ -766,16 +817,25 @@ fn build_vehicle_render_snapshots(
             let edge_id = vehicle.current_edge()?;
             let edge = simulation.graph().edge(edge_id)?;
             let path = render_paths.get(&edge_id)?;
-            let (position, direction) = path.sample(
+            let (centerline_position, direction) = path.sample(
                 vehicle.position_um,
                 vehicle.class.length_mm(),
                 edge.length_mm,
+            )?;
+            let lane_profile = simulation.graph().lane_profile(edge_id)?;
+            let position = offset_road_point_for_lane(
+                centerline_position,
+                direction,
+                *lane_profile,
+                vehicle.lane_index,
+                tile_size_meters,
             )?;
             Some(TrafficVehicleRenderSnapshot {
                 id: vehicle.id,
                 class: vehicle.class,
                 position,
                 direction,
+                lane_index: vehicle.lane_index,
                 speed_mmps: vehicle.speed_mmps,
             })
         })
@@ -858,6 +918,7 @@ fn advance_traffic(
         .round()
         .clamp(1.0, 1_000.0) as u32;
 
+    let tile_size_meters = map.tile_size_meters;
     let building_snapshot_changed = runtime.building_snapshot_revision != Some(buildings.revision);
     if runtime.simulation.is_none() || topology_changed || building_snapshot_changed {
         let activity_inputs = collect_activity_inputs(&buildings, &roads, &geometry);
@@ -939,7 +1000,9 @@ fn advance_traffic(
         runtime.vehicle_snapshots = runtime
             .simulation
             .as_ref()
-            .map(|simulation| build_vehicle_render_snapshots(simulation, &runtime.render_paths))
+            .map(|simulation| {
+                build_vehicle_render_snapshots(simulation, &runtime.render_paths, tile_size_meters)
+            })
             .unwrap_or_default();
         runtime.previous_vehicle_snapshots = runtime.vehicle_snapshots.clone();
         runtime.last_error = None;
@@ -998,7 +1061,7 @@ fn advance_traffic(
         tick_hz,
         game_seconds,
     );
-    *vehicle_snapshots = build_vehicle_render_snapshots(simulation, render_paths);
+    *vehicle_snapshots = build_vehicle_render_snapshots(simulation, render_paths, tile_size_meters);
 }
 
 fn spawn_gateway_trip(
@@ -1442,6 +1505,33 @@ mod tests {
         let runtime = app.world().resource::<TrafficRuntime>();
         assert_eq!(runtime.simulation().map(TrafficSim::tick), Some(0));
         assert_eq!(app.world().resource::<TimeResource>().tick, 0);
+    }
+
+    #[test]
+    fn lane_render_offsets_place_opposing_directions_on_their_right_sides() {
+        let profile = RouteLaneProfile::new(1, 1, 3_000).unwrap();
+        let center = RoadPoint::new(0, 0).unwrap();
+        let forward =
+            offset_road_point_for_lane(center, (256, 0), profile, 0, 16.0).unwrap();
+        let reverse =
+            offset_road_point_for_lane(center, (-256, 0), profile, 0, 16.0).unwrap();
+
+        assert_eq!(forward, RoadPoint::new(0, -24).unwrap());
+        assert_eq!(reverse, RoadPoint::new(0, 24).unwrap());
+        assert_ne!(forward, reverse);
+    }
+
+    #[test]
+    fn lane_render_offsets_separate_multiple_lanes_in_one_direction() {
+        let profile = RouteLaneProfile::new(2, 2, 3_000).unwrap();
+        let center = RoadPoint::new(100, 100).unwrap();
+        let outer =
+            offset_road_point_for_lane(center, (256, 0), profile, 0, 16.0).unwrap();
+        let inner =
+            offset_road_point_for_lane(center, (256, 0), profile, 1, 16.0).unwrap();
+
+        assert_eq!(outer, RoadPoint::new(100, 28).unwrap());
+        assert_eq!(inner, RoadPoint::new(100, 76).unwrap());
     }
 
     #[test]

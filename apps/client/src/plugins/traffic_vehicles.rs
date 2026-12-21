@@ -234,6 +234,7 @@ mod tests {
             class: VehicleClass::PrivateCar,
             position: RoadPoint::new(0, 0).unwrap(),
             direction,
+            lane_index: 0,
             speed_mmps: 5_000,
         }
     }
