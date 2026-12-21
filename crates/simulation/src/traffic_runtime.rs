@@ -568,25 +568,32 @@ fn spawn_activity_trip(
     let current = *sequence;
     let home_weights: Vec<_> = homes.iter().map(|anchor| anchor.weight).collect();
     let workplace_weights: Vec<_> = workplaces.iter().map(|anchor| anchor.weight).collect();
-    let trip = match (homes.as_slice(), workplaces.as_slice()) {
-        ([], []) => return,
-        (homes, workplaces) if !homes.is_empty() && !workplaces.is_empty() => {
-            let source_index = weighted_index(&home_weights, current).unwrap_or(0);
-            let target_ticket = current
-                .wrapping_mul(0x9e3779b97f4a7c15)
-                .wrapping_add(0xd1b54a32d192ed03);
-            let target_index = weighted_index(&workplace_weights, target_ticket).unwrap_or(0);
-            (homes[source_index].node, workplaces[target_index].node)
-        }
-        (homes, []) if !homes.is_empty() && !leaving.is_empty() => {
-            let source_index = weighted_index(&home_weights, current).unwrap_or(0);
+    let home_node = weighted_index(&home_weights, current)
+        .and_then(|index| homes.get(index).map(|anchor| anchor.node));
+    let workplace_ticket = current
+        .wrapping_mul(0x9e3779b97f4a7c15)
+        .wrapping_add(0xd1b54a32d192ed03);
+    let workplace_node = weighted_index(&workplace_weights, workplace_ticket)
+        .and_then(|index| workplaces.get(index).map(|anchor| anchor.node));
+    let trip = match (home_node, workplace_node) {
+        (Some(home), Some(workplace)) => match cadence.commute_direction {
+            super::traffic::demand::CommuteDirection::HomeToWork => (home, workplace),
+            super::traffic::demand::CommuteDirection::WorkToHome => (workplace, home),
+            super::traffic::demand::CommuteDirection::Balanced => {
+                if current % 2 == 0 {
+                    (home, workplace)
+                } else {
+                    (workplace, home)
+                }
+            }
+        },
+        (Some(home), None) if !leaving.is_empty() => {
             let target = leaving[usize::try_from(current % leaving.len() as u64).unwrap_or(0)];
-            (homes[source_index].node, target)
+            (home, target)
         }
-        ([], workplaces) if !workplaces.is_empty() && !entering.is_empty() => {
+        (None, Some(workplace)) if !entering.is_empty() => {
             let source = entering[usize::try_from(current % entering.len() as u64).unwrap_or(0)];
-            let target_index = weighted_index(&workplace_weights, current).unwrap_or(0);
-            (source, workplaces[target_index].node)
+            (source, workplace)
         }
         _ => return,
     };
@@ -1230,11 +1237,33 @@ mod tests {
         .unwrap();
         assert_eq!(render_paths.len(), graph.edges().len());
 
-        let mut simulation = TrafficSim::new(graph, TickRate::new(20).unwrap());
-        let mut sequence = 0;
-        spawn_activity_trip(&mut simulation, &anchors, None, &mut sequence, 20, 0.0);
-        assert_eq!(simulation.vehicle_count(), 1);
-        assert_eq!(sequence, 1);
+        let mut morning_simulation = TrafficSim::new(graph.clone(), TickRate::new(20).unwrap());
+        let mut morning_sequence = 0;
+        spawn_activity_trip(
+            &mut morning_simulation,
+            &anchors,
+            None,
+            &mut morning_sequence,
+            20,
+            6.0 * 3_600.0,
+        );
+        let morning_vehicle = morning_simulation.vehicles().next().unwrap();
+        assert_eq!(morning_vehicle.destination, work.node);
+        assert_eq!(morning_sequence, 1);
+
+        let mut evening_simulation = TrafficSim::new(graph, TickRate::new(20).unwrap());
+        let mut evening_sequence = 0;
+        spawn_activity_trip(
+            &mut evening_simulation,
+            &anchors,
+            None,
+            &mut evening_sequence,
+            20,
+            17.0 * 3_600.0,
+        );
+        let evening_vehicle = evening_simulation.vehicles().next().unwrap();
+        assert_eq!(evening_vehicle.destination, home.node);
+        assert_eq!(evening_sequence, 1);
     }
 
     #[test]

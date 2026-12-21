@@ -12,8 +12,16 @@ pub enum DemandPeriod {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CommuteDirection {
+    HomeToWork,
+    WorkToHome,
+    Balanced,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DemandCadence {
     pub period: DemandPeriod,
+    pub commute_direction: CommuteDirection,
     pub gateway_interval_seconds: u64,
     pub activity_interval_seconds: u64,
 }
@@ -31,26 +39,31 @@ pub fn demand_cadence_at(game_seconds: f64) -> DemandCadence {
     match hour {
         6..=9 => DemandCadence {
             period: DemandPeriod::MorningPeak,
+            commute_direction: CommuteDirection::HomeToWork,
             gateway_interval_seconds: 1,
             activity_interval_seconds: 3,
         },
         10..=15 => DemandCadence {
             period: DemandPeriod::Midday,
+            commute_direction: CommuteDirection::Balanced,
             gateway_interval_seconds: 2,
             activity_interval_seconds: 5,
         },
         16..=19 => DemandCadence {
             period: DemandPeriod::EveningPeak,
+            commute_direction: CommuteDirection::WorkToHome,
             gateway_interval_seconds: 1,
             activity_interval_seconds: 3,
         },
         20..=21 => DemandCadence {
             period: DemandPeriod::LateEvening,
+            commute_direction: CommuteDirection::Balanced,
             gateway_interval_seconds: 3,
             activity_interval_seconds: 8,
         },
         _ => DemandCadence {
             period: DemandPeriod::Overnight,
+            commute_direction: CommuteDirection::Balanced,
             gateway_interval_seconds: 6,
             activity_interval_seconds: 12,
         },
@@ -91,6 +104,7 @@ mod tests {
         let morning_peak = demand_cadence_at(6.0 * 3_600.0);
         assert_eq!(morning_peak.gateway_interval_seconds, 1);
         assert_eq!(morning_peak.activity_interval_seconds, 3);
+        assert_eq!(morning_peak.commute_direction, CommuteDirection::HomeToWork);
         assert_eq!(
             demand_cadence_at(6.0 * 3_600.0).period,
             DemandPeriod::MorningPeak
@@ -99,9 +113,12 @@ mod tests {
             demand_cadence_at(10.0 * 3_600.0).period,
             DemandPeriod::Midday
         );
+        let evening_peak = demand_cadence_at(16.0 * 3_600.0);
+        assert_eq!(evening_peak.period, DemandPeriod::EveningPeak);
+        assert_eq!(evening_peak.commute_direction, CommuteDirection::WorkToHome);
         assert_eq!(
-            demand_cadence_at(16.0 * 3_600.0).period,
-            DemandPeriod::EveningPeak
+            demand_cadence_at(10.0 * 3_600.0).commute_direction,
+            CommuteDirection::Balanced
         );
         assert_eq!(
             demand_cadence_at(20.0 * 3_600.0).period,
