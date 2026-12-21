@@ -63,7 +63,11 @@ impl RouteLaneProfile {
     };
 
     pub fn new(lane_count: u8, opposing_lane_count: u8, lane_width_mm: u32) -> Option<Self> {
-        let profile = Self { lane_count, opposing_lane_count, lane_width_mm };
+        let profile = Self {
+            lane_count,
+            opposing_lane_count,
+            lane_width_mm,
+        };
         profile.is_valid().then_some(profile)
     }
 
@@ -81,13 +85,17 @@ impl RouteLaneProfile {
         let width = i64::from(self.lane_width_mm);
         let total_lanes = i64::from(self.lane_count) + i64::from(self.opposing_lane_count);
         let half_total_width = total_lanes.checked_mul(width)? / 2;
-        let lane_center = i64::from(lane_index).checked_mul(width)?.checked_add(width / 2)?;
+        let lane_center = i64::from(lane_index)
+            .checked_mul(width)?
+            .checked_add(width / 2)?;
         half_total_width.checked_sub(lane_center)
     }
 }
 
 impl Default for RouteLaneProfile {
-    fn default() -> Self { Self::DEFAULT }
+    fn default() -> Self {
+        Self::DEFAULT
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

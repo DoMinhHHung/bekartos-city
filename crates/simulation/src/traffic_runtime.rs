@@ -753,7 +753,9 @@ fn rounded_division(numerator: i128, denominator: i128) -> Option<i128> {
         return None;
     }
     let magnitude = numerator.checked_abs()?;
-    let rounded = magnitude.checked_add(denominator / 2)?.checked_div(denominator)?;
+    let rounded = magnitude
+        .checked_add(denominator / 2)?
+        .checked_div(denominator)?;
     if numerator < 0 {
         rounded.checked_neg()
     } else {
@@ -790,7 +792,10 @@ fn offset_road_point_for_lane(
     }
     let tangent_length = i128::try_from(tangent_length).ok()?;
     let offset_x = rounded_division(dy.checked_mul(offset_quanta)?, tangent_length)?;
-    let offset_y = rounded_division(dx.checked_neg()?.checked_mul(offset_quanta)?, tangent_length)?;
+    let offset_y = rounded_division(
+        dx.checked_neg()?.checked_mul(offset_quanta)?,
+        tangent_length,
+    )?;
     let x = i64::try_from(i128::from(point.x()).checked_add(offset_x)?).ok()?;
     let y = i64::try_from(i128::from(point.y()).checked_add(offset_y)?).ok()?;
     RoadPoint::new(x, y).ok()
@@ -1511,10 +1516,8 @@ mod tests {
     fn lane_render_offsets_place_opposing_directions_on_their_right_sides() {
         let profile = RouteLaneProfile::new(1, 1, 3_000).unwrap();
         let center = RoadPoint::new(0, 0).unwrap();
-        let forward =
-            offset_road_point_for_lane(center, (256, 0), profile, 0, 16.0).unwrap();
-        let reverse =
-            offset_road_point_for_lane(center, (-256, 0), profile, 0, 16.0).unwrap();
+        let forward = offset_road_point_for_lane(center, (256, 0), profile, 0, 16.0).unwrap();
+        let reverse = offset_road_point_for_lane(center, (-256, 0), profile, 0, 16.0).unwrap();
 
         assert_eq!(forward, RoadPoint::new(0, -24).unwrap());
         assert_eq!(reverse, RoadPoint::new(0, 24).unwrap());
@@ -1525,10 +1528,8 @@ mod tests {
     fn lane_render_offsets_separate_multiple_lanes_in_one_direction() {
         let profile = RouteLaneProfile::new(2, 2, 3_000).unwrap();
         let center = RoadPoint::new(100, 100).unwrap();
-        let outer =
-            offset_road_point_for_lane(center, (256, 0), profile, 0, 16.0).unwrap();
-        let inner =
-            offset_road_point_for_lane(center, (256, 0), profile, 1, 16.0).unwrap();
+        let outer = offset_road_point_for_lane(center, (256, 0), profile, 0, 16.0).unwrap();
+        let inner = offset_road_point_for_lane(center, (256, 0), profile, 1, 16.0).unwrap();
 
         assert_eq!(outer, RoadPoint::new(100, 28).unwrap());
         assert_eq!(inner, RoadPoint::new(100, 76).unwrap());

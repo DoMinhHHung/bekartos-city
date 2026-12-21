@@ -629,8 +629,14 @@ mod tests {
         assert_eq!(forward_lanes.opposing_lane_count, profile.lanes.reverse);
         assert_eq!(reverse_lanes.lane_count, profile.lanes.reverse);
         assert_eq!(reverse_lanes.opposing_lane_count, profile.lanes.forward);
-        assert_eq!(forward_lanes.lane_width_mm, profile.cross_section.motor_lane_width_mm);
-        assert_eq!(reverse_lanes.lane_width_mm, profile.cross_section.motor_lane_width_mm);
+        assert_eq!(
+            forward_lanes.lane_width_mm,
+            profile.cross_section.motor_lane_width_mm
+        );
+        assert_eq!(
+            reverse_lanes.lane_width_mm,
+            profile.cross_section.motor_lane_width_mm
+        );
     }
 
     #[test]

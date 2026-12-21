@@ -1,7 +1,6 @@
 //! Fixed-tick authoritative traffic simulation. At most one edge transition is allowed per tick.
 use super::route::{
-    Route, RouteEdgeId, RouteError, RouteGraph, RouteLaneProfile, RouteNodeId,
-    VehicleAccessMask,
+    Route, RouteEdgeId, RouteError, RouteGraph, RouteNodeId, VehicleAccessMask,
 };
 use super::signals::SignalAspect;
 use std::collections::BTreeMap;
@@ -131,8 +130,7 @@ fn preferred_lane_index(
     let lane_count = graph
         .lane_profile(edge_id)
         .map_or(1, |profile| profile.lane_count.max(1));
-    u8::try_from((vehicle_id.0.get().saturating_sub(1)) % u64::from(lane_count))
-        .unwrap_or(0)
+    u8::try_from((vehicle_id.0.get().saturating_sub(1)) % u64::from(lane_count)).unwrap_or(0)
 }
 
 #[derive(Clone, Copy)]
@@ -391,7 +389,11 @@ impl TrafficSim {
         } else {
             controls(edge_id)
         };
-        let next_edge = if last { None } else { v.route.get(v.cursor + 1).copied() };
+        let next_edge = if last {
+            None
+        } else {
+            v.route.get(v.cursor + 1).copied()
+        };
         let next_lane_index = next_edge.map(|next| preferred_lane_index(&self.graph, v.id, next));
         // Find the nearest leader in the same physical lane.
         let mut gap: Option<i64> = None;
