@@ -1,4 +1,5 @@
 //! Deterministic authoritative traffic core.
+pub mod demand;
 pub mod route;
 pub mod signals;
 pub mod sim;

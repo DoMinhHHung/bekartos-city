@@ -11,6 +11,7 @@ use game_shared::{
 
 use crate::{HighwayGatewayFlow, SimulationFixedSet, StarterScenario};
 
+use super::traffic::demand::{demand_cadence_at, weighted_index};
 use super::traffic::{
     ArmId, EdgeEndControl, IncidentEdge, JunctionControl, JunctionRoadKind, RoadAccessPoint,
     RouteEdgeId, SignalAspect, SignalController, SignalError, SignalTiming, TickRate, TrafficSim,
@@ -41,6 +42,7 @@ struct ActivityAnchor {
     building_id: BuildingId,
     node: super::traffic::RouteNodeId,
     role: ActivityRole,
+    weight: u16,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -498,10 +500,15 @@ fn collect_activity_inputs(
                 continue;
             };
             inputs.access_points.push(candidate);
+            let population = match role {
+                ActivityRole::Home => record.state.residents,
+                ActivityRole::Workplace => record.state.jobs,
+            };
             inputs.anchors.push(ActivityAnchor {
                 building_id: record.id,
                 node: route_node_id_for_point(point),
                 role,
+                weight: u16::try_from(population.clamp(1, 100)).unwrap_or(100),
             });
             break;
         }
@@ -529,8 +536,12 @@ fn spawn_activity_trip(
     scenario: Option<&StarterScenario>,
     sequence: &mut u64,
     tick_hz: u32,
+    game_seconds: f64,
 ) {
-    let interval = ACTIVITY_TRIP_INTERVAL_SECONDS.saturating_mul(u64::from(tick_hz));
+    let cadence = demand_cadence_at(game_seconds);
+    let interval = cadence
+        .activity_interval_seconds
+        .saturating_mul(u64::from(tick_hz));
     if interval == 0 || !simulation.tick().is_multiple_of(interval) {
         return;
     }
@@ -557,26 +568,27 @@ fn spawn_activity_trip(
         .collect();
 
     let current = *sequence;
+    let home_weights: Vec<_> = homes.iter().map(|anchor| anchor.weight).collect();
+    let workplace_weights: Vec<_> = workplaces.iter().map(|anchor| anchor.weight).collect();
     let trip = match (homes.as_slice(), workplaces.as_slice()) {
         ([], []) => return,
         (homes, workplaces) if !homes.is_empty() && !workplaces.is_empty() => {
-            let source = homes[usize::try_from(current % homes.len() as u64).unwrap_or(0)];
-            let target = workplaces[usize::try_from(
-                (current / homes.len() as u64) % workplaces.len() as u64,
-            )
-            .unwrap_or(0)];
-            (source.node, target.node)
+            let source_index = weighted_index(&home_weights, current).unwrap_or(0);
+            let target_ticket = current
+                .wrapping_mul(0x9e3779b97f4a7c15)
+                .wrapping_add(0xd1b54a32d192ed03);
+            let target_index = weighted_index(&workplace_weights, target_ticket).unwrap_or(0);
+            (homes[source_index].node, workplaces[target_index].node)
         }
         (homes, []) if !homes.is_empty() && !leaving.is_empty() => {
-            let source = homes[usize::try_from(current % homes.len() as u64).unwrap_or(0)];
+            let source_index = weighted_index(&home_weights, current).unwrap_or(0);
             let target = leaving[usize::try_from(current % leaving.len() as u64).unwrap_or(0)];
-            (source.node, target)
+            (homes[source_index].node, target)
         }
         ([], workplaces) if !workplaces.is_empty() && !entering.is_empty() => {
             let source = entering[usize::try_from(current % entering.len() as u64).unwrap_or(0)];
-            let target =
-                workplaces[usize::try_from(current % workplaces.len() as u64).unwrap_or(0)];
-            (source, target.node)
+            let target_index = weighted_index(&workplace_weights, current).unwrap_or(0);
+            (source, workplaces[target_index].node)
         }
         _ => return,
     };
@@ -959,12 +971,19 @@ fn advance_traffic(
         return;
     };
     *previous_vehicle_snapshots = vehicle_snapshots.clone();
+    let game_seconds = game_time.game_seconds;
     let controls = control_network.edge_controls(simulation, tick_hz);
     simulation.step(&|edge| controls.get(&edge).copied().unwrap_or(EdgeEndControl::Free));
     *signal_snapshots = control_network.signal_snapshots(simulation.tick());
 
     if let Some(scenario) = scenario.as_deref() {
-        spawn_gateway_trip(simulation, scenario, gateway_spawn_sequence, tick_hz);
+        spawn_gateway_trip(
+            simulation,
+            scenario,
+            gateway_spawn_sequence,
+            tick_hz,
+            game_seconds,
+        );
     }
     spawn_activity_trip(
         simulation,
@@ -972,6 +991,7 @@ fn advance_traffic(
         scenario.as_deref(),
         activity_spawn_sequence,
         tick_hz,
+        game_seconds,
     );
     *vehicle_snapshots = build_vehicle_render_snapshots(simulation, render_paths);
 }
@@ -981,8 +1001,12 @@ fn spawn_gateway_trip(
     scenario: &StarterScenario,
     sequence: &mut u64,
     tick_hz: u32,
+    game_seconds: f64,
 ) {
-    let interval = GATEWAY_SPAWN_INTERVAL_SECONDS.saturating_mul(u64::from(tick_hz));
+    let cadence = demand_cadence_at(game_seconds);
+    let interval = cadence
+        .gateway_interval_seconds
+        .saturating_mul(u64::from(tick_hz));
     if interval == 0 || !simulation.tick().is_multiple_of(interval) {
         return;
     }
@@ -1129,6 +1153,13 @@ mod tests {
         let inputs = collect_activity_inputs(&buildings, &roads, &geometry);
         assert_eq!(inputs.anchors.len(), 2);
         assert_eq!(inputs.access_points.len(), 2);
+        let weights: BTreeMap<_, _> = inputs
+            .anchors
+            .iter()
+            .map(|anchor| (anchor.building_id.get(), anchor.weight))
+            .collect();
+        assert_eq!(weights.get(&1), Some(&5));
+        assert_eq!(weights.get(&2), Some(&8));
         assert_eq!(
             inputs
                 .anchors
@@ -1203,7 +1234,7 @@ mod tests {
 
         let mut simulation = TrafficSim::new(graph, TickRate::new(20).unwrap());
         let mut sequence = 0;
-        spawn_activity_trip(&mut simulation, &anchors, None, &mut sequence, 20);
+        spawn_activity_trip(&mut simulation, &anchors, None, &mut sequence, 20, 0.0);
         assert_eq!(simulation.vehicle_count(), 1);
         assert_eq!(sequence, 1);
     }
@@ -1262,14 +1293,14 @@ mod tests {
         app.add_plugins(SimulationPlugin);
         app.update();
 
-        for _ in 0..5 {
+        for _ in 0..12 {
             app.world_mut().run_schedule(bevy_app::FixedUpdate);
         }
 
         let runtime = app.world().resource::<TrafficRuntime>();
         assert_eq!(runtime.activity_anchor_count(), 2);
         let simulation = runtime.simulation().unwrap();
-        assert_eq!(simulation.tick(), 5);
+        assert_eq!(simulation.tick(), 12);
         assert_eq!(simulation.vehicle_count(), 1);
     }
 
@@ -1325,7 +1356,7 @@ mod tests {
 
         let mut simulation = TrafficSim::new(graph, TickRate::new(20).unwrap());
         let mut sequence = 0;
-        spawn_activity_trip(&mut simulation, &anchors, None, &mut sequence, 20);
+        spawn_activity_trip(&mut simulation, &anchors, None, &mut sequence, 20, 0.0);
         assert_eq!(simulation.vehicle_count(), 0);
         assert_eq!(sequence, 1);
     }
@@ -1336,7 +1367,7 @@ mod tests {
         app.add_plugins((TimePlugin, SimulationPlugin, StarterScenarioPlugin));
         app.update();
 
-        for _ in 0..40 {
+        for _ in 0..120 {
             app.world_mut().run_schedule(bevy_app::FixedUpdate);
         }
 
@@ -1344,7 +1375,7 @@ mod tests {
         let simulation = runtime
             .simulation()
             .expect("fixed-tick runtime should initialize its route graph");
-        assert!(simulation.tick() >= 40);
+        assert!(simulation.tick() >= 120);
         assert!(
             simulation.vehicle_count() > 0,
             "reachable starter gateways should produce deterministic traffic"

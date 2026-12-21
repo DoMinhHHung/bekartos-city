@@ -110,3 +110,8 @@ The initial deterministic building-to-road demand loop is implemented on this br
 This is a bounded first demand model, not a full economic simulation. It does not yet model per-building departure schedules, weighted population/job demand, lane selection, transit timetables, pedestrian activity or dynamic peak-hour elasticity.
 
 The implementation is not considered complete until the current PR head passes workspace CI, MSRV, WASM and all desktop checks. CI now includes a headless native smoke test; manual visual review on a supported desktop GPU is still pending.
+
+
+## A4 time-of-day demand cadence and population-weighted trip selection
+
+The initial activity/gateway spawners now use a deterministic 24-hour demand cadence derived from `TimeResource.game_seconds`: overnight is quiet, morning/evening peaks increase departures, and midday/late evening use intermediate rates. Cadence is quantized to fixed ticks; there are no wall-clock timers or random-number dependencies. Activity anchors carry a bounded integer weight derived from resident or job counts (1–100), and trip endpoints are selected with deterministic weighted tickets. The existing 1,024-building scan, 256-anchor cap, route reachability checks and vehicle population limit remain in force. This improves temporal and population sensitivity but is not yet a full origin-destination matrix, departure schedule per building, or lane-level traffic model.
