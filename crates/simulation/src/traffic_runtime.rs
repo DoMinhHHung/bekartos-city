@@ -580,7 +580,7 @@ fn spawn_activity_trip(
             super::traffic::demand::CommuteDirection::HomeToWork => (home, workplace),
             super::traffic::demand::CommuteDirection::WorkToHome => (workplace, home),
             super::traffic::demand::CommuteDirection::Balanced => {
-                if current % 2 == 0 {
+                if current.is_multiple_of(2) {
                     (home, workplace)
                 } else {
                     (workplace, home)
