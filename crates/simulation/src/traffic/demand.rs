@@ -84,7 +84,13 @@ mod tests {
 
     #[test]
     fn demand_cadence_changes_at_day_period_boundaries_and_wraps() {
-        assert_eq!(demand_cadence_at(0.0).period, DemandPeriod::Overnight);
+        let overnight = demand_cadence_at(0.0);
+        assert_eq!(overnight.period, DemandPeriod::Overnight);
+        assert!(overnight.gateway_interval_seconds > 1);
+        assert!(overnight.activity_interval_seconds > 3);
+        let morning_peak = demand_cadence_at(6.0 * 3_600.0);
+        assert_eq!(morning_peak.gateway_interval_seconds, 1);
+        assert_eq!(morning_peak.activity_interval_seconds, 3);
         assert_eq!(
             demand_cadence_at(6.0 * 3_600.0).period,
             DemandPeriod::MorningPeak

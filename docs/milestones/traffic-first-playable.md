@@ -103,11 +103,11 @@ The initial deterministic building-to-road demand loop is implemented on this br
 - Only completed residential buildings with residents and completed commercial/industrial buildings with jobs are considered active.
 - Each active building must have a permitted private-vehicle road frontage. Legacy grid roads use the authoritative road-edge owner/source range; geometry roads use the recorded frontage source parameter.
 - The route graph and presentation paths are split at those exact segment/source-parameter access points. Building anchors attach to real route nodes on the road centerline rather than teleporting to a segment endpoint or nearest intersection.
-- Anchor discovery is bounded to 1,024 building records and at most 256 active anchors. A fixed deterministic activity trip is considered every five seconds; the current starter policy sends home/work pairs between each other, or to/from an external gateway when only one activity role exists.
+- Anchor discovery is bounded to 1,024 building records and at most 256 active anchors. Deterministic departure cadence follows the current 24-hour demand period; the starter policy sends home/work pairs between each other, or to/from an external gateway when only one activity role exists. Active building anchors are weighted by residents or jobs (clamped to 1–100), so larger populations receive proportionally more selection tickets.
 - A trip is spawned only when the class-filtered route graph can connect its origin and destination. Disconnected road islands and access-restricted links do not create phantom vehicles.
 - When a frontage addition splits a road edge, an existing vehicle is remapped to the matching child interval using segment identity, direction and source-parameter progress, then its remaining route is replanned. Removed roads or truly unreachable destinations still despawn safely.
 
-This is a bounded first demand model, not a full economic simulation. It does not yet model per-building departure schedules, weighted population/job demand, lane selection, transit timetables, pedestrian activity or dynamic peak-hour elasticity.
+This is a bounded first demand model, not a full economic simulation. It does not yet model per-building departure windows, an origin-destination matrix, congestion-sensitive demand elasticity, lane selection, transit timetables or pedestrian activity.
 
 The implementation is not considered complete until the current PR head passes workspace CI, MSRV, WASM and all desktop checks. CI now includes a headless native smoke test; manual visual review on a supported desktop GPU is still pending.
 

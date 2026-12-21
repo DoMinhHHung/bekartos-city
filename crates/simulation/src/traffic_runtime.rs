@@ -25,11 +25,9 @@ const SIGNAL_GREEN_MILLIS: u32 = 8_000;
 const SIGNAL_AMBER_MILLIS: u32 = 3_000;
 const SIGNAL_ALL_RED_MILLIS: u32 = 1_000;
 const RAMP_MINIMUM_GAP_SECONDS: u64 = 3;
-const GATEWAY_SPAWN_INTERVAL_SECONDS: u64 = 2;
 
 const MAX_ACTIVITY_BUILDINGS_SCANNED: usize = 1_024;
 const MAX_ACTIVITY_ANCHORS: usize = 256;
-const ACTIVITY_TRIP_INTERVAL_SECONDS: u64 = 5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ActivityRole {
