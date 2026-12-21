@@ -6,8 +6,7 @@ use super::route::{
 use game_shared::{
     MapResource, RoadConnectionMatrix, RoadGeometryNetwork, RoadGraph, RoadPoint, RoadPolyline,
     RoadProfileCatalog, RoadProfileId, RoadSegmentId, RoadTopologyEdge, RoadTopologyPlan,
-    RoadTopologySegment,
-    SpeedClass,
+    RoadTopologySegment, SpeedClass,
 };
 use std::collections::{BTreeMap, BTreeSet};
 

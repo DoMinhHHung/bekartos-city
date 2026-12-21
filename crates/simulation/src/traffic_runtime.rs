@@ -1085,8 +1085,7 @@ mod tests {
 
     #[test]
     fn only_complete_occupied_buildings_with_road_frontage_create_activity_anchors() {
-        let (map, roads) =
-            test_road_map(&[(TileCoord { x: 4, y: 8 }, TileCoord { x: 20, y: 8 })]);
+        let (map, roads) = test_road_map(&[(TileCoord { x: 4, y: 8 }, TileCoord { x: 20, y: 8 })]);
         let geometry = RoadGeometryNetwork::default();
         let mut buildings = BuildingSnapshot::default();
         buildings.replace([
@@ -1152,10 +1151,7 @@ mod tests {
 
     #[test]
     fn connected_home_and_workplace_frontages_create_a_real_route_and_trip() {
-        let (map, roads) = test_road_map(&[(
-            TileCoord { x: 4, y: 8 },
-            TileCoord { x: 20, y: 8 },
-        )]);
+        let (map, roads) = test_road_map(&[(TileCoord { x: 4, y: 8 }, TileCoord { x: 20, y: 8 })]);
         let geometry = RoadGeometryNetwork::default();
         let mut buildings = BuildingSnapshot::default();
         buildings.replace([
@@ -1425,7 +1421,7 @@ mod tests {
         let geometry = app.world().resource::<RoadGeometryNetwork>().clone();
         let config = app.world().resource::<AppConfig>().clone();
         let graph =
-            super::traffic::build_route_graph(&map, &roads, &geometry, Default::default()).unwrap();
+            crate::traffic::build_route_graph(&map, &roads, &geometry, Default::default()).unwrap();
         let topology = authoritative_topology_plan(&roads, &geometry).unwrap();
         let controls = TrafficControlNetwork::build(
             &topology,
