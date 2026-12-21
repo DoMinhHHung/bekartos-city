@@ -1,7 +1,5 @@
 //! Fixed-tick authoritative traffic simulation. At most one edge transition is allowed per tick.
-use super::route::{
-    Route, RouteEdgeId, RouteError, RouteGraph, RouteNodeId, VehicleAccessMask,
-};
+use super::route::{Route, RouteEdgeId, RouteError, RouteGraph, RouteNodeId, VehicleAccessMask};
 use super::signals::SignalAspect;
 use std::collections::BTreeMap;
 use std::num::NonZeroU64;
@@ -122,11 +120,7 @@ impl TrafficVehicle {
         i64::from(self.class.length_mm()) * UM_PER_MM
     }
 }
-fn preferred_lane_index(
-    graph: &RouteGraph,
-    vehicle_id: VehicleId,
-    edge_id: RouteEdgeId,
-) -> u8 {
+fn preferred_lane_index(graph: &RouteGraph, vehicle_id: VehicleId, edge_id: RouteEdgeId) -> u8 {
     let lane_count = graph
         .lane_profile(edge_id)
         .map_or(1, |profile| profile.lane_count.max(1));
@@ -597,7 +591,7 @@ impl TrafficSim {
 
 #[cfg(test)]
 mod tests {
-    use super::super::route::{RouteEdge, RoutingPolicy, VehicleAccessMask};
+    use super::super::route::{RouteEdge, RouteLaneProfile, RoutingPolicy, VehicleAccessMask};
     use super::*;
     fn edge(id: u64, from: u64, to: u64, len: u32) -> RouteEdge {
         RouteEdge {
