@@ -60,9 +60,9 @@ pub fn demand_cadence_at(game_seconds: f64) -> DemandCadence {
 /// Selects an index by positive integer weight using a deterministic ticket.
 /// Zero-weight entries are ignored; an empty or all-zero set has no selection.
 pub fn weighted_index(weights: &[u16], ticket: u64) -> Option<usize> {
-    let total = weights.iter().try_fold(0_u64, |sum, weight| {
-        sum.checked_add(u64::from(*weight))
-    })?;
+    let total = weights
+        .iter()
+        .try_fold(0_u64, |sum, weight| sum.checked_add(u64::from(*weight)))?;
     if total == 0 {
         return None;
     }
